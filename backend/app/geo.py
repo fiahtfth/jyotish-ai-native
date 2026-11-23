@@ -1,6 +1,6 @@
 """Offline geocoding + historical timezone resolution.
 
-Uses PyJHora's bundled GeoNames CSV (~68k cities) for place lookup and
+Uses the bundled GeoNames CSV (data/geonames_places_5k.csv) for place lookup and
 zoneinfo + timezonefinder for the *historical* UTC offset at the birth
 datetime (the CSV only stores the current offset).
 """
@@ -16,27 +16,7 @@ from timezonefinder import TimezoneFinder
 _CSV = os.path.join(
     os.path.dirname(__file__), "..", "data", "geonames_places_5k.csv",
 )
-if not os.path.exists(_CSV):
-    _CSV = os.path.join(
-        os.path.dirname(__file__), "..", "..",
-        ".venv-libs", "jhora-data", "geonames_places_5k.csv",
-    )
 
-def _package_csv() -> str:
-    """Locate the CSV inside the installed jhora package (any Python version)."""
-    import importlib.util
-    spec = importlib.util.find_spec("jhora")
-    if spec and spec.submodule_search_locations:
-        for loc in spec.submodule_search_locations:
-            cand = os.path.join(loc, "data", "geonames_places_5k.csv")
-            if os.path.exists(cand):
-                return cand
-    return ""
-
-
-# Fall back to the installed package location
-if not os.path.exists(_CSV):
-    _CSV = _package_csv() or _CSV
 
 _tf = TimezoneFinder()
 _places: list[dict] = []

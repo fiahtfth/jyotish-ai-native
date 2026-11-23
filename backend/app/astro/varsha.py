@@ -28,6 +28,8 @@ from jhora.horoscope.dhasa.annual import mudda
 from jhora.horoscope.transit import tajaka
 
 from . import constants as K
+from . import ephem
+from . import jhora_compat
 from .engine import BirthInput, apply, birth_fingerprint, calc_lock
 
 log = logging.getLogger(__name__)
@@ -52,8 +54,8 @@ _PVB_THRESHOLD = const.pancha_vargeeya_bala_strength_threshold
 _ORB_NEAR = 1.0    # "poorna" / approaching-edge allowance used by PyJHora too
 
 
-def _place(birth: BirthInput):
-    return drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+def _place(birth: BirthInput) -> ephem.Place:
+    return ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
 
 
 def _pancha_vargeeya_bala(jd_val, place) -> dict:
@@ -68,17 +70,16 @@ def _pancha_vargeeya_bala(jd_val, place) -> dict:
 
 
 def _jd_birth(birth: BirthInput) -> float:
-    return utils.julian_day_number((birth.year, birth.month, birth.day),
-                                   (birth.hour, birth.minute, birth.second))
+    return ephem.jd_local(birth)
 
 
 def _ymd(jd_val) -> str:
-    y, m, d, _ = utils.jd_to_gregorian(jd_val)
+    y, m, d, _ = ephem.jd_to_ymdh(jd_val)
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
 def _local_stamp(jd_val) -> str:
-    y, m, d, fh = utils.jd_to_gregorian(jd_val)
+    y, m, d, fh = ephem.jd_to_ymdh(jd_val)
     total = round(fh * 3600)
     h, rem = divmod(total, 3600)
     return f"{y:04d}-{m:02d}-{d:02d} {int(h):02d}:{int(rem)//60:02d}:{int(rem)%60:02d}"
@@ -86,6 +87,23 @@ def _local_stamp(jd_val) -> str:
 
 def _lagna_of(positions) -> int:
     return next(int(s) for p, (s, d) in positions if p == "L")
+
+
+def _return_jd(birth: BirthInput, completed_years: int) -> float:
+    """Local-clock JD of the k-th solar return. Caller holds `calc_lock` with settings applied.
+
+    Topocentric frames stay on PyJHora's root-finder: it interpolates the Sun's
+    topocentric longitude over a day and lands up to ~7 min from the exact
+    return, so only its own answer reproduces the existing dates. Geocentric
+    frames agree with it to ~1e-6 day and use the Newton solver in `ephem`.
+    """
+    if completed_years == 0:
+        return _jd_birth(birth)
+    if birth.settings.center == "topocentric":
+        return drik.next_solar_date(_jd_birth(birth), jhora_compat.jplace(_place(birth)),
+                                    years=completed_years + 1)
+    return (ephem.solar_return(ephem.jd_ut(birth), completed_years, _place(birth))
+            + birth.tz_offset / 24.0)
 
 
 def return_jd(birth: BirthInput, completed_years: int) -> float:
@@ -97,7 +115,7 @@ def return_jd(birth: BirthInput, completed_years: int) -> float:
         jd0 = _jd_birth(birth)
         if completed_years == 0:
             return jd0
-        return drik.next_solar_date(jd0, _place(birth), years=completed_years + 1)
+        return _return_jd(birth, completed_years)
 
 
 def varsheshwara(annual_positions, return_jd_val, place, completed_years,
@@ -347,7 +365,7 @@ def mudda_periods(birth: BirthInput, year_of_life: int) -> list:
     """
     dob = (birth.year, birth.month, birth.day)
     tob = (birth.hour, birth.minute, birth.second)
-    rows = mudda.get_dhasa_antardhasa(dob, tob, _place(birth), year_of_life,
+    rows = mudda.get_dhasa_antardhasa(dob, tob, jhora_compat.jplace(_place(birth)), year_of_life,
                                       dhasa_level_index=2)
     out = []
     for i, (lords, start_tuple, dur) in enumerate(rows):
@@ -385,22 +403,22 @@ def varsha(birth: BirthInput, completed_years: int,
         return _varsha_cache[key]
 
     place = _place(birth)
+    jplace = jhora_compat.jplace(place)
     jd0 = _jd_birth(birth)
+    tz_days = birth.tz_offset / 24.0
     with calc_lock:
         apply(birth.settings)
-        r_jd = jd0 if completed_years == 0 else drik.next_solar_date(
-            jd0, place, years=completed_years + 1)
-        annual, _ = tajaka.annual_chart(jd0, place, years=completed_years + 1)
+        r_jd = jd0 if completed_years == 0 else _return_jd(birth, completed_years)
+        annual, _ = tajaka.annual_chart(jd0, jplace, years=completed_years + 1)
         positions = [[p, (int(s), float(d))] for p, (s, d) in annual]
         if natal_lagna_sign is None:
-            natal_lagna_sign = int(drik.ascendant(jd0, place)[0])
+            natal_lagna_sign = ephem.ascendant(jd0 - tz_days, birth.lat, birth.lon)[0]
         try:
-            retro = set(drik.planets_in_retrograde(r_jd, place))
+            retro = ephem.retrograde(r_jd - tz_days, place)
         except Exception:
             retro = set()
         try:
-            speeds = {p: float(v[3]) for p, v in
-                      drik.planets_speed_info(r_jd, place).items()}
+            speeds = ephem.speeds(r_jd - tz_days, place)
         except Exception:
             speeds = {}
 
@@ -428,8 +446,8 @@ def varsha(birth: BirthInput, completed_years: int,
             apply(birth.settings)
             rec["pancha_vargeeya_bala"] = {
                 K.PLANET_NAMES[p]: v for p, v in
-                _pancha_vargeeya_bala(r_jd, place).items()}
-            vl = varsheshwara(positions, r_jd, place, completed_years,
+                _pancha_vargeeya_bala(r_jd, jplace).items()}
+            vl = varsheshwara(positions, r_jd, jplace, completed_years,
                               natal_lagna_sign)
             rec["night"] = vl.pop("night")
             rec["office_bearers"] = vl.pop("office_bearers")

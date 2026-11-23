@@ -15,9 +15,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Optional
 
-from jhora import utils
-
 from .. import constants as K
+from .. import ephem
 from .. import precision, varsha
 from . import _ivl, links, rulepack
 from ._facts import unknown_time
@@ -78,8 +77,8 @@ def _link_evs(planet, houses, af, rule_note):
 
 
 def _year_bounds(birth, cy: int) -> tuple:
-    a = _ivl.to_date(utils.jd_to_gregorian(varsha.return_jd(birth, cy))[:3])
-    b = _ivl.to_date(utils.jd_to_gregorian(varsha.return_jd(birth, cy + 1))[:3])
+    a = _ivl.to_date(ephem.jd_to_ymdh(varsha.return_jd(birth, cy))[:3])
+    b = _ivl.to_date(ephem.jd_to_ymdh(varsha.return_jd(birth, cy + 1))[:3])
     return (a, _ivl.day_before(b))
 
 

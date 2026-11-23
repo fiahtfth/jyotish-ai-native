@@ -10,20 +10,17 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from jhora import utils
-from jhora.horoscope.chart import charts
 from jhora.horoscope.dhasa.graha import yogini
 from jhora.horoscope.transit import saham
-from jhora.panchanga import drik
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import geo
 from .astro import constants as K
 from .astro import jaimini as J
-from .astro import matching, muhurta, prashna, varsha
+from .astro import ephem, jhora_compat, matching, muhurta, prashna, varsha
 from .astro import vimshottari as native_vimshottari
-from .astro.engine import BirthInput, apply, calc_lock, engine
+from .astro.engine import BirthInput, _rasi_positions, apply, calc_lock, dasha_year_days, engine
 from .auth import current_user
 from .chat import orchestrator
 from .db import BirthProfile, User, get_db
@@ -66,7 +63,7 @@ def _location(p: BirthProfile | None, lat, lon, name):
 
 
 def _ymd(jd):
-    y, m, d, _ = utils.jd_to_gregorian(jd)
+    y, m, d, _ = ephem.jd_to_ymdh(jd)
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
@@ -190,7 +187,7 @@ def varsha_view(birth: BirthInput, facts: dict, year: int) -> dict:
         positions.append({"planet": names.get(pid, str(pid)), "sign": K.SIGN_NAMES[sign], "degree": round(deg, 2),
                           "house": (sign - lagna) % 12 + 1})
     sahams = []
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    place = jhora_compat.jplace((birth.place_label, birth.lat, birth.lon, birth.tz_offset))
     with calc_lock:
         apply(birth.settings)
         for nm, fn in SAHAMS:
@@ -282,10 +279,10 @@ def dasha_tree(facts: dict) -> list[dict]:
 
 
 def yogini_tree(birth: BirthInput) -> list[dict]:
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    place = jhora_compat.jplace((birth.place_label, birth.lat, birth.lon, birth.tz_offset))
     with calc_lock:
         apply(birth.settings)
-        rows = yogini.get_dhasa_antardhasa(drik.Date(birth.year, birth.month, birth.day),
+        rows = yogini.get_dhasa_antardhasa(jhora_compat.jdate(birth),
                                            (birth.hour, birth.minute, birth.second), place,
                                            dhasa_level_index=2)
     today = date.today().isoformat()
@@ -305,13 +302,13 @@ def yogini_tree(birth: BirthInput) -> list[dict]:
 
 
 def chara_tree(birth: BirthInput) -> list[dict]:
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
     cs = birth.settings
     with calc_lock:
         apply(cs)
-        jd = utils.julian_day_number((birth.year, birth.month, birth.day), (birth.hour, birth.minute, birth.second))
-        rasi = charts.rasi_chart(jd, place)
-        year_days = float(drik.dhasa_year_duration(jd=jd, place=place))
+        jd = ephem.jd_local(birth)
+        rasi = _rasi_positions(jd - place.timezone / 24.0, place, cs)[0]
+        year_days = dasha_year_days(cs, jd, place)
         periods = J.chara_periods(rasi, jd, cs.chara_school, year_days, colord_rule=cs.colord_rule)
     today = date.today().isoformat()
     out = []
@@ -334,11 +331,11 @@ def birth_panchang(facts: dict, birth: BirthInput) -> dict:
     k = int(elong // 6) + 1
     n = int(moon // K.NAK_SPAN) + 1
     y = int(((sun + moon) % 360) // K.NAK_SPAN) + 1
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
-    jd = utils.julian_day_number((birth.year, birth.month, birth.day), (birth.hour, birth.minute, birth.second))
+    place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    jd = ephem.jd_local(birth)
     with calc_lock:
         apply(birth.settings)
-        vaara = drik.vaara(jd, place)
+        vaara = ephem.weekday(jd, place)
     return {"tithi": {"index": t, "name": P._tithi_name(t), "paksha": "Shukla" if t <= 15 else "Krishna"},
             "vaara": P.VAARA_NAMES[vaara], "vaara_lord": P.VAARA_LORDS[vaara],
             "nakshatra": {"index": n, "name": K.NAKSHATRAS[n - 1],

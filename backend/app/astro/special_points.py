@@ -82,7 +82,7 @@ def bhrigu_bindu_transits(facts: dict, birth, today: date | None = None, days: i
     """Saturn / Jupiter against the Bhrigu Bindu: today's separation, same-sign /
     Parashari aspect, and exact crossings in the next `days`."""
     import swisseph as swe
-    from jhora.panchanga import drik
+    from . import ephem
     from .engine import apply, calc_lock
     today = today or date.today()
     p = facts["planets"]
@@ -95,7 +95,7 @@ def bhrigu_bindu_transits(facts: dict, birth, today: date | None = None, days: i
         apply(birth.settings)
         for name, body in bodies.items():
             def lon(jd):
-                return swe.calc_ut(jd, body, drik.PLANET_FLAGS)[0][0] % 360
+                return swe.calc_ut(jd, body, ephem.flags())[0][0] % 360
             now = lon(jd0)
             diff = ((now - bb + 180) % 360) - 180
             s = int(now // 30)

@@ -265,8 +265,8 @@ def test_failed_annual_chart_is_not_reported_as_applied(monkeypatch):
 def test_missing_precision_inputs_are_explicitly_unavailable(monkeypatch):
     b, facts = make_facts()
     monkeypatch.setattr(P, '_prastara', lambda *a: None)
-    monkeypatch.setattr(P.yogini, 'get_running_dhasa_for_given_date', lambda *a, **kw: [])
-    monkeypatch.setattr(P.drik, 'next_solar_eclipse', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('failed')))
+    monkeypatch.setattr(P, '_yogini_rows', lambda *a, **kw: [])
+    monkeypatch.setattr(P.ephem, 'next_eclipse', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('failed')))
     r = P.evaluate(facts, b, 'career', date(2027, 1, 1), date(2027, 12, 31), True)
     assert r['layer_verdicts']['kakshya_timing'] == 'unavailable'
     assert r['layer_verdicts']['yogini'] == 'unavailable'

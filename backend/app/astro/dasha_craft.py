@@ -112,9 +112,9 @@ def pravesh_chart(facts: dict, birth, start_jd_local: float, lord: str) -> dict 
     if birth is None or start_jd_local is None:
         return None
     try:
-        from jhora.panchanga import drik
+        from . import ephem
         from .engine import _rasi_positions, apply, calc_lock
-        place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+        place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
         with calc_lock:
             apply(birth.settings)
             rasi, _, _ = _rasi_positions(start_jd_local - birth.tz_offset / 24.0, place, birth.settings)

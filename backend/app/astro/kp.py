@@ -4,9 +4,9 @@ from datetime import date, timedelta
 from functools import lru_cache
 import logging
 
-from jhora.panchanga import drik
 import swisseph as swe
 
+from . import ephem
 from .constants import NAK_LORD_SEQUENCE, NAKSHATRAS, PLANET_NAMES, SIGN_LORD, SIGN_NAMES
 from .engine import _dms, _CLASSICAL_BODIES, BirthInput, apply, calc_lock
 from .vargas import UNITS_PER_DEGREE
@@ -31,6 +31,31 @@ def _segments() -> tuple[tuple[int, int, int, int], ...]:
             data.append((cursor, end, star, lord))
             cursor = end
     return tuple(data)
+
+
+# Un-split star / sub / sub-sub partition in 1/3 arc-second units: a star spans
+# 144000 units, a sub lord 1200 * years, a sub-sub 10 * years * years (exact integers).
+@lru_cache(maxsize=1)
+def _sub_sub_segments() -> tuple[tuple[int, int, int, int], ...]:
+    data = []
+    for star in range(27):
+        cursor = star * 144000
+        star_lord = NAK_LORD_SEQUENCE[star % 9]
+        for index in range(9):
+            sub = NAK_LORD_SEQUENCE[(star + index) % 9]
+            for j in range(9):
+                subsub = NAK_LORD_SEQUENCE[(star + index + j) % 9]
+                data.append((cursor, star_lord, sub, subsub))
+                cursor += 10 * YEARS[sub] * YEARS[subsub]
+    return tuple(data)
+
+
+def lords(longitude: float) -> tuple[int, int, int]:
+    """(star, sub, sub-sub) lord ids for a sidereal longitude (half-open segments)."""
+    arc = ((longitude % 360.0) * 10800.0) % 3_888_000
+    index = bisect_right(_sub_sub_segments(), arc, key=lambda row: row[0]) - 1
+    _, star, sub, subsub = _sub_sub_segments()[max(0, index)]
+    return star, sub, subsub
 
 
 def _point(longitude: float) -> dict[str, int | float | str]:
@@ -78,7 +103,7 @@ def calculate(birth: BirthInput) -> dict:
         except swe.Error as exc:
             raise ValueError("The requested location or time does not permit a KP Placidus chart.") from exc
         finally:
-            drik.set_ayanamsa_mode(birth.settings.ayanamsa)
+            ephem.set_ayanamsa(birth.settings.ayanamsa)
     planets = {name: {**_point(lon), "house": _house(lon, cusps)} for name, lon in longitudes.items()}
     houses = [{"house": i, **_point(lon)} for i, lon in enumerate(cusps, 1)]
     indicators = []

@@ -8,7 +8,6 @@ and carries no numerical probabilities.
 """
 from datetime import date, timedelta
 
-from jhora.panchanga import drik
 
 from . import constants as K
 from . import classical, dosha, inspection, panchang, precision, sensitivity, prediction

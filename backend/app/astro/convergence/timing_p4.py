@@ -17,9 +17,9 @@ from datetime import timedelta
 from typing import Optional
 
 import swisseph as swe
-from jhora.panchanga import drik
 
 from .. import constants as K
+from .. import ephem
 from .. import precision, transits
 from ..engine import apply, calc_lock
 from . import _ivl, links, rulepack
@@ -76,7 +76,7 @@ def _nak_stays(birth, planet, tr, jd_start) -> list:
     try:
         with calc_lock:
             apply(birth.settings)
-            lon = swe.calc_ut(jd_start, transits.BODIES[planet], drik.PLANET_FLAGS)[0][0] % 360
+            lon = swe.calc_ut(jd_start, transits.BODIES[planet], ephem.flags())[0][0] % 360
         first = K.NAKSHATRAS[int(lon // K.NAK_SPAN) % 27]
     except Exception:
         pass

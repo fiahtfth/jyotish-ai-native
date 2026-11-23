@@ -13,10 +13,8 @@ presented as a certain answer.
 """
 from datetime import date, datetime, timedelta, timezone
 
-from jhora import const, utils
-from jhora.panchanga import drik
-
 from . import constants as K
+from . import ephem
 from . import kp, muhurta, varsha
 from .engine import BirthInput, apply, calc_lock, engine
 
@@ -72,9 +70,8 @@ def _speeds(b: BirthInput) -> dict:
     try:
         with calc_lock:
             apply(b.settings)
-            jd = utils.julian_day_number((b.year, b.month, b.day), (b.hour, b.minute, b.second))
-            place = drik.Place(b.place_label, b.lat, b.lon, b.tz_offset)
-            return {p: float(v[3]) for p, v in drik.planets_speed_info(jd, place).items()}
+            place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+            return ephem.speeds(ephem.jd_ut(b), place)
     except Exception:
         return {}
 
@@ -243,7 +240,6 @@ def rectification_hint(prashna: dict, birth: BirthInput, settings=None) -> dict:
         return {"applicable": False}
     p_sign = K.SIGN_NAMES.index(prashna["lagna"]["sign"])
     trines = {p_sign, (p_sign + 4) % 12, (p_sign + 8) % 12}
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
     if precision == "approximate":
         lo = max(0.0, birth.hour + birth.minute / 60 - 2)
         hi = min(24.0, birth.hour + birth.minute / 60 + 2)
@@ -256,8 +252,8 @@ def rectification_hint(prashna: dict, birth: BirthInput, settings=None) -> dict:
         t = lo
         while t < hi - 1e-9:
             h, m = int(t), int(round((t - int(t)) * 60)) % 60
-            jd = utils.julian_day_number((birth.year, birth.month, birth.day), (h, m, 0))
-            sign = int(drik.ascendant(jd, place)[0])
+            jd = ephem.julian_day(birth.year, birth.month, birth.day, h, m, 0)
+            sign = ephem.ascendant(jd - birth.tz_offset / 24.0, birth.lat, birth.lon)[0]
             if cur and cur["sign"] == sign:
                 cur["end"] = t + step
             else:

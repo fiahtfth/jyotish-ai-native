@@ -6,7 +6,7 @@ contributes to the traditional convergence count n (dedup.converge ignores it).
 Frame: Placidus cusps in the SAME sidereal frame as the rest of the chart -- swe.houses_ex
 'P' with FLG_SIDEREAL after engine.apply(birth.settings), exactly as the engine computes the
 Lagna, so cusp 1 equals the chart's Lagna and KP shares the chart's ayanamsa. Star /
-sub / sub-sub lords come from PyJHora utils.kp_lords_for_longitude.
+sub / sub-sub lords come from kp.lords (Vimshottari proportional split, half-open segments).
 
 Significators (4 levels per house, KP Reader): 1 planets in the star of an occupant;
 2 occupants; 3 planets in the star of the cusp-sign owner; 4 the owner.
@@ -22,9 +22,9 @@ from datetime import date, timedelta
 from typing import Optional
 
 import swisseph as swe
-from jhora import utils
 
 from .. import constants as K
+from .. import ephem
 from .. import kp as legacy_kp
 from ..engine import BirthInput, apply, birth_fingerprint, calc_lock, engine
 from . import _ivl, links, rulepack
@@ -48,9 +48,8 @@ class KPUnavailable(ValueError):
 
 # ------------------------------------------------------------------ chart
 def lords_for(lon: float) -> dict:
-    """{star_lord, sub_lord, sub_sub_lord} for a sidereal longitude (PyJHora)."""
-    row = list(utils.kp_lords_for_longitude(0, lon % 360.0, include_kp_index=False, levels=2).values())[0]
-    star, sub, subsub = row[0], row[1], row[2]
+    """{star_lord, sub_lord, sub_sub_lord} for a sidereal longitude."""
+    star, sub, subsub = legacy_kp.lords(lon)
     return {"star_lord": K.PLANET_NAMES[star], "sub_lord": K.PLANET_NAMES[sub],
             "sub_sub_lord": K.PLANET_NAMES[subsub]}
 
@@ -63,8 +62,7 @@ def _point(lon: float) -> dict:
 
 
 def _jd_ut(birth: BirthInput) -> float:
-    return utils.julian_day_number((birth.year, birth.month, birth.day),
-                                   (birth.hour, birth.minute, birth.second)) - birth.tz_offset / 24.0
+    return ephem.jd_ut(birth)
 
 
 def placidus_cusps(birth: BirthInput) -> list:

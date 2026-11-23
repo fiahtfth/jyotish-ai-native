@@ -3,7 +3,7 @@ from calendar import monthrange
 from datetime import date
 import logging
 
-from . import constants as K, precision, stability, yogas
+from . import constants as K, ephem, precision, stability, yogas
 from .engine import _dignity, engine
 
 log = logging.getLogger(__name__)
@@ -217,9 +217,7 @@ def window_audit(facts, birth, domain, when, calibrated):
     vim = engine.running_vimshottari(birth, stamp)
     chara = engine.running_chara(birth, stamp)
     try:
-        with precision._frame(birth):
-            yog = precision.yogini.get_running_dhasa_for_given_date(
-                precision._jd_noon(when), precision._jd_birth(birth), precision._place(birth), dhasa_level_index=2)
+        yog = precision._yogini_rows(birth, when)
     except (ValueError, ArithmeticError, RuntimeError):
         yog = []
     timeline = [[label, " / ".join(row[key]), row["start"], row["end"]]
@@ -284,7 +282,8 @@ def window_audit(facts, birth, domain, when, calibrated):
         if transit_house in (6, 8, 12):
             blocked.append(f"transit H{transit_house}")
         with precision._frame(birth):
-            retro = precision.drik.planets_in_retrograde(precision._jd_noon(when), precision._place(birth))
+            place = precision._place(birth)
+            retro = ephem.retrograde(precision._jd_noon(when) - place.timezone / 24.0, place)
         orb = K.combust_orb(PID[ml], PID[ml] in retro, birth.settings.combust_table)
         if orb and "Sun" in transits and precision._sep(
                 precision._abs_long(transits[ml]), precision._abs_long(transits["Sun"])) < orb:

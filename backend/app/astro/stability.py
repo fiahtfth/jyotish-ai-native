@@ -10,11 +10,10 @@ sensitivity to the stated time; it says nothing about whether the time is right.
 from datetime import datetime
 from functools import partial
 
-from jhora import utils
-from jhora.panchanga import drik
 import swisseph as swe
 
 from . import constants as K
+from . import ephem
 from .engine import BirthInput, apply, calc_lock
 from .vargas import chart_functions, nakshatra_pada
 
@@ -92,8 +91,7 @@ def lagna_windows(birth: BirthInput, vargas=DEFAULT_VARGAS, span_s=900, grid_s=1
     unc = uncertainty_for(birth) if uncertainty_s is None else uncertainty_s
     span_s = max(span_s, unc)       # a margin can only be judged against the uncertainty if scanned that far
     names = [v if isinstance(v, str) else f"D{v}" for v in vargas]
-    jd0 = utils.julian_day_number((birth.year, birth.month, birth.day),
-                                  (birth.hour, birth.minute, birth.second)) - birth.tz_offset / 24
+    jd0 = ephem.jd_local(birth) - birth.tz_offset / 24
     with calc_lock:
         apply(birth.settings)
         funcs = _varga_funcs(birth)
@@ -137,14 +135,13 @@ def moon_pada_window(birth: BirthInput, span_s=86400, grid_s=600, tol_s=0.5,
                      uncertainty_s=None) -> dict:
     """Window around the birth time over which the Moon stays in one nakshatra pada."""
     unc = uncertainty_for(birth) if uncertainty_s is None else uncertainty_s
-    jd_utc0 = utils.julian_day_number((birth.year, birth.month, birth.day),
-                                      (birth.hour, birth.minute, birth.second)) - birth.tz_offset / 24.0
+    jd_utc0 = ephem.jd_local(birth) - birth.tz_offset / 24.0
     with calc_lock:
         apply(birth.settings)
         _observer(birth)
 
         def pada(t):
-            lon = swe.calc_ut(jd_utc0 + t / 86400.0, swe.MOON, drik.PLANET_FLAGS)[0][0] % 360
+            lon = swe.calc_ut(jd_utc0 + t / 86400.0, swe.MOON, ephem.flags())[0][0] % 360
             return nakshatra_pada(lon)
 
         _, _, changes = scan_changes(pada, span_s, grid_s, tol_s)
@@ -184,9 +181,7 @@ def planet_edge_windows(birth: BirthInput, vargas=("D9", "D60"), uncertainty_s=N
     if unc <= 0:
         return {"uncertainty_s": 0.0, "flips": {}, "flipping_planets": [],
                 "note": "no stated uncertainty window"}
-    jd_utc0 = utils.julian_day_number((birth.year, birth.month, birth.day),
-                                      (birth.hour, birth.minute, birth.second)) \
-        - birth.tz_offset / 24.0
+    jd_utc0 = ephem.jd_local(birth) - birth.tz_offset / 24.0
     node_body = swe.TRUE_NODE if birth.settings.node == "true" else swe.MEAN_NODE
     grid = max(10.0, unc / 60.0)
     flips: dict = {}
@@ -201,10 +196,10 @@ def planet_edge_windows(birth: BirthInput, vargas=("D9", "D60"), uncertainty_s=N
         def lon(pid, t):
             ju = jd_utc0 + t / 86400.0
             if pid == 7:
-                return swe.calc_ut(ju, node_body, drik.PLANET_FLAGS)[0][0] % 360
+                return swe.calc_ut(ju, node_body, ephem.flags())[0][0] % 360
             if pid == 8:
-                return (swe.calc_ut(ju, node_body, drik.PLANET_FLAGS)[0][0] + 180) % 360
-            return swe.calc_ut(ju, _SWE_BODIES[pid], drik.PLANET_FLAGS)[0][0] % 360
+                return (swe.calc_ut(ju, node_body, ephem.flags())[0][0] + 180) % 360
+            return swe.calc_ut(ju, _SWE_BODIES[pid], ephem.flags())[0][0] % 360
 
         def varga_sign(fn, pid, t):
             L = lon(pid, t)

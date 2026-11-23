@@ -7,15 +7,13 @@ that the orchestrator, the four-pillar engine and the verifier all read.
 import hashlib
 import json
 import logging
-import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 
 import swisseph as swe
 
-from jhora import const, utils
-from jhora.panchanga import drik
+from jhora import utils
 from jhora.horoscope.chart import charts, arudhas, ashtakavarga, strength
 from jhora.horoscope.chart import house as house_mod
 from jhora.horoscope.dhasa.graha import vimsottari
@@ -23,6 +21,8 @@ from jhora.horoscope.dhasa.raasi import chara as chara_dhasa
 from jhora.horoscope import main as hmain
 
 from . import constants as K
+from . import ephem
+from . import jhora_compat
 from . import jaimini as J
 from . import vargas as divisions
 from . import vimshottari as native_vimshottari
@@ -38,54 +38,21 @@ _lock = threading.RLock()
 calc_lock = _lock
 _configured = False
 _applied: CalcSettings | None = None
-_custom_year_days: float | None = None
-_orig_dhasa_year_duration = None
-_orig_end_jd = None
-_orig_start_jd = None
 
-EPHE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "ephe"))
+EPHE_DIR = ephem.EPHE_DIR
 PYJHORA_VERSION = "5.0.0"
-_CLASSICAL_BODIES = (swe.SUN, swe.MOON, swe.MARS, swe.MERCURY, swe.JUPITER, swe.VENUS, swe.SATURN)
+_CLASSICAL_BODIES = ephem.CLASSICAL_BODIES
 
 VARGA_FUNCS = divisions.chart_functions()
 navamsa_chart = VARGA_FUNCS["D9"]
 TIME_SENSITIVE_VARGAS = {"D10", "D12", "D16", "D20", "D24", "D30", "D40", "D45", "D60"}
 
-
-_EXTRA_AYANAMSAS = {"LAHIRI_1940": swe.SIDM_LAHIRI_1940, "LAHIRI_VP285": swe.SIDM_LAHIRI_VP285,
-                    "LAHIRI_ICRC": swe.SIDM_LAHIRI_ICRC}
-# PyJHora derives true_tropical / true_sidereal dasha dates from solar-arc
-# searches (native). Constant-length modes are applied by wrapping its
-# start/end-date helpers with plain arithmetic: days = years * constant.
-_YEAR_TYPES = {"true_tropical": const.DHASA_YEAR_DURATION.TRUE_TROPICAL_YEAR,
-               "true_sidereal": const.DHASA_YEAR_DURATION.TRUE_SIDEREAL_YEAR}
-_CUSTOM_YEARS = {"julian": 365.25, "gregorian": const.average_gregorian_year,
-                 "sidereal": const.sidereal_year, "savana_360": 360.0}
-_true_node_ok: bool | None = None
-
-
-def _dhasa_year_duration(dhasa_duration_type=None, *a, **kw):
-    if _custom_year_days is not None and dhasa_duration_type is None:
-        return _custom_year_days
-    return _orig_dhasa_year_duration(dhasa_duration_type, *a, **kw)
-
-
-def _dhasa_end_jd(start_jd, place, total_dasa_years):
-    if _custom_year_days is not None:
-        return start_jd + total_dasa_years * _custom_year_days
-    return _orig_end_jd(start_jd, place, total_dasa_years)
-
-
-def _dhasa_start_jd(jd_birth, place, fraction_elapsed, total_dasa_years, dasha_sesham_method=None):
-    if _custom_year_days is None:
-        return _orig_start_jd(jd_birth, place, fraction_elapsed, total_dasa_years, dasha_sesham_method)
-    if dasha_sesham_method is None:
-        dasha_sesham_method = const.default_dasha_sesham_method
-    if dasha_sesham_method == const.DASHA_SESHAM_METHOD.REVERSE:
-        fraction_elapsed = 1.0 - fraction_elapsed
-    elif dasha_sesham_method == const.DASHA_SESHAM_METHOD.NONE:
-        fraction_elapsed = 0.0
-    return jd_birth - fraction_elapsed * total_dasa_years * _custom_year_days
+# Constant-length dasha years (days). These equal the values PyJHora applies
+# for the same modes (its `sidereal_year` constant is 365.256364, which is what
+# the reported dasha-year length has always shown; DASHA_YEAR_DAYS carries the
+# 365.256363 used by the native Vimshottari arithmetic).
+_FIXED_YEAR_DAYS = {"julian": 365.25, "gregorian": 365.2425,
+                    "sidereal": 365.256364, "savana_360": 360.0}
 
 
 def ephemeris_in_use(jd_utc: float) -> str:
@@ -96,94 +63,40 @@ def ephemeris_in_use(jd_utc: float) -> str:
     return mode
 
 
-def _drik_globals() -> dict:
-    """The namespace drik's own functions resolve module globals in.
-
-    PyJHora loads `drik` into a private globals dict and re-exports a module
-    object whose __dict__ is a copy: `drik.X = v` updates only the copy, so
-    names read *inside* drik functions (PLANET_FLAGS, dhasa_year_duration)
-    would keep the stale value. Patch this dict — and the module attribute
-    too, for callers that read `drik.X` as an attribute.
-    """
-    return drik.sidereal_longitude.__globals__
-
-
 def configure():
-    """One-time process setup: ephemeris path, extra ayanamsa ids, dasha-year hook."""
-    global _configured, _orig_dhasa_year_duration, _orig_end_jd, _orig_start_jd
+    """One-time process setup: ephemeris path and the PyJHora hooks."""
+    global _configured
     with _lock:
         if _configured:
             return
-        swe.set_ephe_path(os.pathsep.join([EPHE_DIR, const._ephe_path]))
-        for k, v in _EXTRA_AYANAMSAS.items():
-            const.available_ayanamsa_modes[k] = v
-        dg = _drik_globals()
-        _orig_dhasa_year_duration = dg["dhasa_year_duration"]
-        dg["dhasa_year_duration"] = drik.dhasa_year_duration = _dhasa_year_duration
-        _orig_end_jd, _orig_start_jd = dg["_get_dhasa_end_jd"], dg["_get_dhasa_start_jd"]
-        dg["_get_dhasa_end_jd"], dg["_get_dhasa_start_jd"] = _dhasa_end_jd, _dhasa_start_jd
-        drik._get_dhasa_end_jd, drik._get_dhasa_start_jd = _dhasa_end_jd, _dhasa_start_jd
+        ephem.configure(jhora_compat.JHORA_EPHE_PATH)
+        jhora_compat.configure()
         _configured = True
         if ephemeris_in_use(2459580.5) != "swiss":
             log.warning("Swiss Ephemeris files not found in %s; falling back to the "
                         "Moshier ephemeris (lower precision).", EPHE_DIR)
 
 
-def _true_node_supported() -> bool:
-    """Smoke test: PyJHora true-node mode returns Rahu equal to swe TRUE_NODE."""
-    global _true_node_ok
-    if _true_node_ok is None:
-        prev = const._use_true_nodes_for_rahu_ketu
-        try:
-            drik.set_planet_list(set_rahu_ketu_as_true_nodes=True)
-            jd = 2459580.5
-            smoke = drik.Place("smoke", 25.4, 82.57, 5.5)
-            swe.set_topo(82.57, 25.4, 0.0)   # safe; needed only if TOPOCTR flag is on
-            rasi = charts.rasi_chart(jd, smoke)
-            rahu = next(p for p in rasi if p[0] == 7)[1]
-            got = rahu[0] * 30 + rahu[1]
-            want = swe.calc_ut(jd - 5.5 / 24, swe.TRUE_NODE, drik.PLANET_FLAGS)[0][0] % 360
-            d = abs(got - want) % 360
-            _true_node_ok = min(d, 360 - d) < 0.01
-        except Exception:
-            _true_node_ok = False
-        finally:
-            drik.set_planet_list(set_rahu_ketu_as_true_nodes=prev)
-    return _true_node_ok
-
-
 def apply(cs: CalcSettings) -> None:
-    """Push `cs` into PyJHora / swisseph globals (no-op when unchanged)."""
-    global _applied, _custom_year_days
+    """Push `cs` into swisseph / PyJHora globals (no-op when unchanged)."""
+    global _applied
     configure()
     with _lock:
         if _applied == cs:
             return
-        if cs.node == "true" and not _true_node_supported():
-            raise ValueError("node='true' is not supported: PyJHora's true-node mode failed "
-                             "its smoke test in this environment; use node='mean'.")
-        drik.set_ayanamsa_mode(cs.ayanamsa)
-        const._use_true_nodes_for_rahu_ketu = cs.node == "true"
-        drik.set_planet_list(set_rahu_ketu_as_true_nodes=cs.node == "true")
-        const.PLANET_POSITIONS_TRUE = cs.positions == "true"
-        # topocentric adds swe.FLG_TOPOCTR; drik._set_observer then feeds the
-        # chart's lat/lon to swe.set_topo before every place-aware call.
-        const.PLANET_POSITIONS_GEOCENTRIC = cs.center == "geocentric"
-        drik.refresh_planet_flags()
-        drik.PLANET_FLAGS = _drik_globals()["PLANET_FLAGS"]   # keep the copied module attr in sync
-        if cs.dasha_year in _CUSTOM_YEARS:
-            _custom_year_days = _CUSTOM_YEARS[cs.dasha_year]
-            const.dhasa_year_duration_default = const.DHASA_YEAR_DURATION.MEAN_SIDEREAL_YEAR
-        else:
-            _custom_year_days = None
-            const.dhasa_year_duration_default = _YEAR_TYPES[cs.dasha_year]
+        _applied = None
+        ephem.apply_frame(cs)
+        jhora_compat.sync(cs)
         _applied = cs
 
 
 def dasha_year_days(cs: CalcSettings, jd, place) -> float:
     with _lock:
         apply(cs)
-        return float(drik.dhasa_year_duration(jd=jd, place=place))
+        fixed = _FIXED_YEAR_DAYS.get(cs.dasha_year)
+        if fixed is not None:
+            return fixed
+        return jhora_compat.dhasa_year_days(jd, jhora_compat.jplace(place))
 
 
 def _dms(deg: float) -> str:
@@ -194,14 +107,11 @@ def _dms(deg: float) -> str:
 
 
 def _lagna_speed_deg_per_min(jd, place) -> float:
-    try:
-        return float(drik.ascendant_speed(jd, place)) / (24 * 60)
-    except Exception:
-        _, lat, lon, tz = place
-        jd_utc = jd - tz / 24.0
-        a = swe.houses_ex(jd_utc, lat, lon, b"W", swe.FLG_SIDEREAL)[1][0]
-        b = swe.houses_ex(jd_utc + 1 / 1440, lat, lon, b"W", swe.FLG_SIDEREAL)[1][0]
-        return ((b - a + 180) % 360) - 180
+    _, lat, lon, tz = place
+    jd_utc = jd - tz / 24.0
+    a = swe.houses_ex(jd_utc, lat, lon, b"W", swe.FLG_SIDEREAL)[1][0]
+    b = swe.houses_ex(jd_utc + 1 / 1440, lat, lon, b"W", swe.FLG_SIDEREAL)[1][0]
+    return ((b - a + 180) % 360) - 180
 
 
 def node_sensitivity(jd_utc: float, cs: CalcSettings = DEFAULT_SETTINGS, place=None) -> dict:
@@ -212,7 +122,7 @@ def node_sensitivity(jd_utc: float, cs: CalcSettings = DEFAULT_SETTINGS, place=N
             swe.set_topo(place.longitude, place.latitude, 0.0)
         out = {}
         for key, body in (("mean", swe.MEAN_NODE), ("true", swe.TRUE_NODE)):
-            lon = swe.calc_ut(jd_utc, body, drik.PLANET_FLAGS)[0][0] % 360
+            lon = swe.calc_ut(jd_utc, body, ephem.flags())[0][0] % 360
             sign, deg = divmod(lon, 30)
             out[key] = {"longitude": round(lon, 4), "sign": int(sign),
                         "d9_sign": divisions.position(9, int(sign), deg)[0]}
@@ -237,7 +147,7 @@ def node_chart_sensitivity(jd, place, rasi, cs: CalcSettings, year_days: float) 
     alt = replace(cs, node="true" if cs.node == "mean" else "mean")
     try:
         apply(alt)
-        alt_rasi = charts.rasi_chart(jd, place)
+        alt_rasi = _rasi_positions(jd - place.timezone / 24.0, place, alt)[0]
     finally:
         apply(cs)
     diffs = {}
@@ -312,7 +222,7 @@ def _pos_list_to_dict(positions) -> dict:
 def _planet_positions(jd_utc, place, cs):
     if cs.center == "topocentric":
         swe.set_topo(place.longitude, place.latitude, 0)
-    flags = drik.PLANET_FLAGS | swe.FLG_SPEED
+    flags = ephem.flags() | swe.FLG_SPEED
     node = swe.TRUE_NODE if cs.node == "true" else swe.MEAN_NODE
     result, returned, retro = [], {}, set()
     for pid, body in enumerate((*_CLASSICAL_BODIES, node)):
@@ -517,7 +427,7 @@ def _date_tuple(dt):
 
 
 def _ymd(jd_val) -> str:
-    y, m, d, h = utils.jd_to_gregorian(jd_val)
+    y, m, d, _ = ephem.jd_to_ymdh(jd_val)
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
@@ -580,9 +490,10 @@ class ChartEngine:
         return facts
 
     def _compute_locked(self, b: BirthInput) -> dict:
-        place = drik.Place(b.place_label, b.lat, b.lon, b.tz_offset)
-        jd = utils.julian_day_number((b.year, b.month, b.day), (b.hour, b.minute, b.second))
-        dob = drik.Date(b.year, b.month, b.day)
+        place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+        jplace = jhora_compat.jplace(place)      # every remaining PyJHora call takes this
+        jd = ephem.jd_local(b)
+        dob = jhora_compat.jdate(b)
         tob = (b.hour, b.minute, b.second)
 
         jd_utc = jd - b.tz_offset / 24.0
@@ -664,7 +575,7 @@ class ChartEngine:
                        for lords, start, end in native_vimshottari.antar_periods(moon_longitude, jd - offset, fixed_days)]
         else:
             _, rows = vimsottari.get_dhasa_antardhasa(
-                dob, tob, place, dhasa_level_index=2, return_exact_bounds=True)
+                dob, tob, jplace, dhasa_level_index=2, return_exact_bounds=True)
             periods = [(lords, start, end) for lords, start, end, _ in rows]
         md = []
         for lords, start_jd, end_jd in periods:
@@ -692,14 +603,14 @@ class ChartEngine:
 
         # shadbala (planetary strength) + bhava chalit houses — best effort
         try:
-            shad = strength.shad_bala(jd, place)
+            shad = strength.shad_bala(jd, jplace)
         except Exception:
             shad = None
         try:
             # rows: [bhava_start_sign, (start, mid, end) longitudes, planet ids]
             # entries are ordered from the lagna bhava — index+1 is the chalit house
             bhava = {}
-            for i, entry in enumerate(charts.bhava_chart(jd, place)):
+            for i, entry in enumerate(charts.bhava_chart(jd, jplace)):
                 for pid in entry[2]:
                     if isinstance(pid, int) and pid in K.PLANET_NAMES:
                         bhava[K.PLANET_NAMES[pid]] = i + 1
@@ -708,7 +619,7 @@ class ChartEngine:
 
         # additive facts for the convergence engine; an absent key means the
         # dependent promise factor is reported NE (never fabricated)
-        extra = _convergence_facts(jd, place, rasi)
+        extra = _convergence_facts(jd, jplace, rasi)
 
         cs = b.settings
         warnings = []
@@ -726,8 +637,7 @@ class ChartEngine:
         node_check = node_sensitivity(jd_utc, cs, place)
         try:
             node_check.update(node_chart_sensitivity(
-                jd, place, rasi, cs,
-                float(drik.dhasa_year_duration(jd=jd, place=place))))
+                jd, place, rasi, cs, dasha_year_days(cs, jd, place)))
         except Exception:
             node_check["chart_flags_unavailable"] = True
         node_check["flag"] = bool(node_check["flag"] or node_check.get("karaka_rank_differs")
@@ -740,7 +650,7 @@ class ChartEngine:
                 "ephemeris_flags": ephemeris_flags,
                 "center": cs.center,
                 "dasha_year": {"mode": cs.dasha_year,
-                               "days": round(float(drik.dhasa_year_duration(jd=jd, place=place)), 6)},
+                               "days": round(dasha_year_days(cs, jd, place), 6)},
                 "warnings": warnings,
                 "calc_settings": cs.fingerprint_dict(),
                 "varga_rule_version": divisions.VERSION,
@@ -791,7 +701,7 @@ class ChartEngine:
         except Exception:
             log.exception("yoga detection failed")
             facts["yogas"] = []
-        facts.update(_depth_facts(facts, b, jd, place, dob, tob))
+        facts.update(_depth_facts(facts, b, jd, jplace, dob, tob))
         return facts
 
     # ---------- jaimini ----------
@@ -825,9 +735,9 @@ class ChartEngine:
             return self._running_vimshottari(b, when)
 
     def _running_vimshottari(self, b: BirthInput, when) -> list:
-        place = drik.Place(b.place_label, b.lat, b.lon, b.tz_offset)
-        jd_birth = utils.julian_day_number((b.year, b.month, b.day), (b.hour, b.minute, b.second))
-        jd_now = utils.julian_day_number(when, (12, 0, 0))
+        place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+        jd_birth = ephem.jd_local(b)
+        jd_now = ephem.julian_day(*when, 12, 0, 0)
         fixed_days = DASHA_YEAR_DAYS.get(b.settings.dasha_year) if b.settings.dasha_year != "true_tropical" else None
         if fixed_days:
             offset = b.tz_offset / 24
@@ -838,7 +748,7 @@ class ChartEngine:
             return [{"lords": [K.PLANET_NAMES[l] for l in lords],
                      "start": _ymd(start + offset), "end": _ymd(end + offset)}
                     for lords, start, end in rows]
-        rows = vimsottari.get_running_dhasa_for_given_date(jd_now, jd_birth, place, dhasa_level_index=3)
+        rows = vimsottari.get_running_dhasa_for_given_date(jd_now, jd_birth, jhora_compat.jplace(place), dhasa_level_index=3)
         out = []
         for lords, start, end in rows:
             out.append({
@@ -856,13 +766,13 @@ class ChartEngine:
 
     def _running_chara(self, b: BirthInput, when) -> list:
         """Running Chara MD and AD for `when`, from jaimini.chara_periods."""
-        place = drik.Place(b.place_label, b.lat, b.lon, b.tz_offset)
-        jd_birth = utils.julian_day_number((b.year, b.month, b.day), (b.hour, b.minute, b.second))
-        jd_now = utils.julian_day_number(when, (12, 0, 0))
+        place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+        jd_birth = ephem.jd_local(b)
+        jd_now = ephem.julian_day(*when, 12, 0, 0)
         try:
-            rasi = charts.rasi_chart(jd_birth, place)
-            year_days = float(drik.dhasa_year_duration(jd=jd_birth, place=place))
             cs = b.settings
+            rasi = _rasi_positions(jd_birth - place.timezone / 24.0, place, cs)[0]
+            year_days = dasha_year_days(cs, jd_birth, place)
             periods = J.chara_periods(rasi, jd_birth, cs.chara_school, year_days,
                                       colord_rule=cs.colord_rule)
         except (ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
@@ -888,8 +798,9 @@ class ChartEngine:
             return self._transit_positions(when, place_tuple)
 
     def _transit_positions(self, when, place_tuple) -> dict:
-        jd_t = utils.julian_day_number(when, (12, 0, 0))
-        pos = drik.dhasavarga(jd_t, place_tuple, divisional_chart_factor=1)
+        jd_t = ephem.julian_day(*when, 12, 0, 0)
+        place = ephem.Place(*place_tuple)
+        pos = _planet_positions(jd_t - place.timezone / 24.0, place, _applied or DEFAULT_SETTINGS)[0]
         out = {}
         for pid, (sign, deg) in pos:
             key = "Lagna" if pid == "L" else K.PLANET_NAMES.get(pid)

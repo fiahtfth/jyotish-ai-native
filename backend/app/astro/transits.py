@@ -3,9 +3,9 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import logging
 
-from jhora.panchanga import drik
 import swisseph as swe
 
+from . import ephem
 from .constants import NAKSHATRAS, PLANET_NAMES, SIGN_NAMES
 from .engine import apply, calc_lock
 from .precision import kakshya_lord, _kakshya_charged
@@ -91,7 +91,7 @@ def _scan_uncached(birth, start, end, planet):
         try:
             def at(jd):
                 if jd not in samples:
-                    values, flags = swe.calc_ut(jd, body, drik.PLANET_FLAGS | swe.FLG_SPEED)
+                    values, flags = swe.calc_ut(jd, body, ephem.flags() | swe.FLG_SPEED)
                     flags_seen.add(flags)
                     log.debug("Transit %s jd_ut=%.8f Swiss flags=%s", planet, jd, flags)
                     samples[jd] = (values[0] + _KETU_OFFSET.get(planet, 0.0)) % 360, values[3]

@@ -26,14 +26,17 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
-from jhora import utils, const
-from jhora.panchanga import drik
+import swisseph as swe
+
+from jhora import utils
 from jhora.horoscope.chart import charts, ashtakavarga, strength
 from jhora.horoscope.dhasa.graha import yogini
 from jhora.horoscope.dhasa import sudharsana_chakra
 from jhora.horoscope.transit import tajaka, tajaka_yoga
 
 from . import constants as K
+from . import ephem
+from . import jhora_compat
 from . import pillars
 from . import varsha
 from .engine import BirthInput, apply as apply_settings, birth_fingerprint, calc_lock, engine
@@ -88,21 +91,20 @@ def _frame(birth: BirthInput):
         yield
 
 
-def _place(birth: BirthInput):
-    return drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+def _place(birth: BirthInput) -> ephem.Place:
+    return ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
 
 
 def _jd_birth(birth: BirthInput) -> float:
-    return utils.julian_day_number((birth.year, birth.month, birth.day),
-                                   (birth.hour, birth.minute, birth.second))
+    return ephem.jd_local(birth)
 
 
 def _jd_noon(d: date) -> float:
-    return utils.julian_day_number((d.year, d.month, d.day), (12, 0, 0))
+    return ephem.julian_day(d.year, d.month, d.day, 12, 0, 0)
 
 
 def _ymd(jd_val) -> str:
-    y, m, d, _ = utils.jd_to_gregorian(jd_val)
+    y, m, d, _ = ephem.jd_to_ymdh(jd_val)
     return f"{y:04d}-{m:02d}-{d:02d}"
 
 
@@ -160,7 +162,7 @@ def _prastara(facts, birth: BirthInput):
     out = None
     try:
         with _frame(birth):
-            rasi = charts.rasi_chart(_jd_birth(birth), _place(birth))
+            rasi = charts.rasi_chart(_jd_birth(birth), jhora_compat.jplace(_place(birth)))
             h2p = utils.get_house_planet_list_from_planet_positions(rasi)
             _, _, out = ashtakavarga.get_ashtaka_varga(h2p)
     except Exception:
@@ -232,10 +234,15 @@ def _yogini_score(facts, domain: str, lords: list[str]) -> tuple[int, list[str]]
     return score, ev
 
 
-def _yogini_at(facts, birth: BirthInput, domain: str, when: date) -> dict:
+def _yogini_rows(birth: BirthInput, when: date) -> list:
+    """Running Yogini MD/AD rows [(lords, start_ymd, end_ymd), ...] on `when`."""
     with _frame(birth):
-        rows = yogini.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), _place(birth), dhasa_level_index=2)
+        return yogini.get_running_dhasa_for_given_date(
+            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=2)
+
+
+def _yogini_at(facts, birth: BirthInput, domain: str, when: date) -> dict:
+    rows = _yogini_rows(birth, when)
     if not rows:
         raise ValueError("yogini dasha unavailable")
     lords = [K.PLANET_NAMES[p] for row in rows for p in row[0]]
@@ -253,7 +260,7 @@ def _sudarshana_at(facts, birth: BirthInput, domain: str, when: date,
     """
     with _frame(birth):
         rows = sudharsana_chakra.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), _place(birth), dhasa_level_index=2)
+            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=2)
     if not rows:
         raise ValueError("sudarshana chakra unavailable")
     leaf = rows[-1][0][-1]
@@ -303,7 +310,7 @@ def sudarshana_year_signs(birth: BirthInput, when: date) -> dict:
     """
     with _frame(birth):
         rows = sudharsana_chakra.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), _place(birth), dhasa_level_index=1)
+            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=1)
     if not rows:
         raise ValueError("sudarshana chakra unavailable")
     triples, start, end = rows[-1]
@@ -532,7 +539,7 @@ def magnitude(facts, birth: BirthInput, mid: date, calibrated: bool) -> dict:
     ratio = rupas / req if req else 0.0
     try:
         with _frame(birth):
-            ishta = strength._ishta_phala(_jd_birth(birth), _place(birth))[pid]
+            ishta = strength._ishta_phala(_jd_birth(birth), jhora_compat.jplace(_place(birth)))[pid]
     except Exception:
         ishta = None
     basis = [f"{lord} shadbala {rupas:.2f} rupas vs required {req}"]
@@ -563,26 +570,22 @@ def _eclipse_hits(facts, birth: BirthInput, start: date, end: date,
     if calibrated:
         natal["Lagna"] = facts["lagna"]["sign"] * 30 + facts["lagna"]["degree"]
     hits = []
-    for kind, fn, body in (("solar", drik.next_solar_eclipse, const._SUN),
-                           ("lunar", drik.next_lunar_eclipse, const._MOON)):
+    for kind, body in (("solar", swe.SUN), ("lunar", swe.MOON)):
         jd, found = jd0, 0
         while found < _MAX_ECLIPSES_PER_WINDOW:
             try:
                 with _frame(birth):
-                    ret = fn(jd, place)
+                    ecl_jd = ephem.next_eclipse(kind, jd, place)
             except Exception as exc:
                 raise ValueError(f"{kind} eclipse calculation unavailable") from exc
-            if not ret or ret[0] == -1:
-                raise ValueError(f"{kind} eclipse search failed")
-            ecl_jd = ret[1][0]
             if ecl_jd > jd1:
                 break
             jd = ecl_jd + 1
             found += 1
             try:
                 with _frame(birth):
-                    # sidereal_longitude takes a UTC JD — ecl_jd already is one
-                    ecl_long = drik.sidereal_longitude(ecl_jd, body)
+                    # ecl_jd already is a UT JD
+                    ecl_long = ephem.sidereal_longitude(ecl_jd, body)
             except Exception as exc:
                 raise ValueError("eclipse longitude unavailable") from exc
             touches = []
@@ -608,7 +611,7 @@ def solar_return_date(birth: BirthInput, k: int) -> date:
     key = (birth_fingerprint(birth), k)
     if key not in _return_cache:
         with _frame(birth):
-            jd = drik.next_solar_date(_jd_birth(birth), _place(birth), years=k + 1)
+            jd = varsha._return_jd(birth, k)
         if len(_return_cache) > 2048:
             _return_cache.clear()
         _return_cache[key] = _to_date(_ymd(jd))
@@ -639,20 +642,20 @@ def _annual_lord(annual, return_jd, birth, completed_years, natal_lagna):
     nodes, and can return a list index instead of the candidate planet.
     """
     with _frame(birth):
-        return varsha.varsheshwara(annual, return_jd, _place(birth),
+        return varsha.varsheshwara(annual, return_jd, jhora_compat.jplace(_place(birth)),
                                    completed_years, natal_lagna)["id"]
 
 
 def _ithasala_triggers(facts, birth: BirthInput, start: date, end: date) -> dict:
-    jd_birth, place = _jd_birth(birth), _place(birth)
+    jd_birth, place = _jd_birth(birth), jhora_compat.jplace(_place(birth))
     out, errors = [], []
     # Include the annual chart beginning before the requested window.
     for age in range(max(0, start.year - birth.year - 1), end.year - birth.year + 1):
         try:
             # PyJHora's years=1 is the natal year, not the first birthday.
             with _frame(birth):
-                ret = drik.next_solar_date(jd_birth, place, years=age + 1)
-                nxt = drik.next_solar_date(jd_birth, place, years=age + 2)
+                ret = varsha._return_jd(birth, age)
+                nxt = varsha._return_jd(birth, age + 1)
             vd, until = _to_date(_ymd(ret)), _to_date(_ymd(nxt))
             if vd > end or until <= start:
                 continue

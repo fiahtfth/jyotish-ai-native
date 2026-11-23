@@ -7,9 +7,9 @@ documented heuristics, never probability claims.
 """
 from datetime import date, datetime
 
-from jhora.panchanga import drik
 
 from . import constants as K
+from . import ephem
 from .engine import BirthInput, engine
 
 
@@ -350,7 +350,7 @@ def pillar_micro_timing(facts, birth: BirthInput, domain: str, start: date, end:
     lagna_sign = facts["lagna"]["sign"]
     spec = K.DOMAINS[domain]
     houses = spec["houses"]
-    place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
     evidence, rules = [], []
     supports, conflicts = 0, 0
     months = _month_samples(start, end)

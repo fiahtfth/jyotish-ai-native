@@ -120,11 +120,11 @@ def planet_row(facts, name: str, sign: int, degree: float, prastara=None) -> dic
 
 def _moon_long_at(jd_utc, birth):
     import swisseph as swe
-    from jhora.panchanga import drik
+    from . import ephem
     from .engine import apply, calc_lock
     with calc_lock:
         apply(birth.settings)
-        return swe.calc_ut(jd_utc, swe.MOON, drik.PLANET_FLAGS)[0][0] % 360
+        return swe.calc_ut(jd_utc, swe.MOON, ephem.flags())[0][0] % 360
 
 
 def _ingresses(facts, birth, planet, start: date, end: date) -> list[dict]:
