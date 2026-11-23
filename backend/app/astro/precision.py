@@ -30,7 +30,6 @@ import swisseph as swe
 
 from jhora import utils
 from jhora.horoscope.chart import charts, ashtakavarga, strength
-from jhora.horoscope.dhasa.graha import yogini
 from jhora.horoscope.dhasa import sudharsana_chakra
 from jhora.horoscope.transit import tajaka, tajaka_yoga
 
@@ -235,17 +234,15 @@ def _yogini_score(facts, domain: str, lords: list[str]) -> tuple[int, list[str]]
 
 
 def _yogini_rows(birth: BirthInput, when: date) -> list:
-    """Running Yogini MD/AD rows [(lords, start_ymd, end_ymd), ...] on `when`."""
-    with _frame(birth):
-        return yogini.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=2)
+    """Running Yogini MD/AD rows [{"lords": [names], "start", "end"}] on `when`."""
+    return engine.running_yogini(birth, (when.year, when.month, when.day))
 
 
 def _yogini_at(facts, birth: BirthInput, domain: str, when: date) -> dict:
     rows = _yogini_rows(birth, when)
     if not rows:
         raise ValueError("yogini dasha unavailable")
-    lords = [K.PLANET_NAMES[p] for row in rows for p in row[0]]
+    lords = [name for row in rows for name in row["lords"]]
     score, ev = _yogini_score(facts, domain, lords)
     return {"score": score, "evidence": ev, "lords": lords}
 

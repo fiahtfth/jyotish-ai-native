@@ -187,3 +187,66 @@ def weekday(jd_local_, place) -> int:
                           rsmi=RISE_FLAGS, flags=_FLAGS)[1][0]
     sunrise_local_hour = (rise - midnight) * 24 + tz
     return (civil - 1) % 7 if hour < sunrise_local_hour else civil
+
+
+# ------------------------------------------------------------------ solar-arc time
+
+TROPICAL_YEAR = 365.242190
+SIDEREAL_YEAR = 365.256363
+_TROPICAL_FLAGS = swe.FLG_SWIEPH | swe.FLG_TROPICAL | swe.FLG_SPEED
+
+
+def _sun_flags(tropical: bool) -> int:
+    # tropical solar years are geocentric, apparent, and ignore the ayanamsa
+    return _TROPICAL_FLAGS if tropical else _FLAGS
+
+
+def solar_arc_shift(ref_ut, years, tropical=False, place=None, tol=1e-8) -> float:
+    """UT JD at which the Sun has travelled `years` x 360 degrees from where it was at `ref_ut`.
+
+    Negative `years` look backwards. This measures dasha years by the Sun's own
+    progression (true tropical / true sidereal years) instead of a fixed day count.
+    """
+    if years == 0:
+        return ref_ut
+    flags = _sun_flags(tropical)
+    if not tropical:
+        _observer(place)
+    lon0 = swe.calc_ut(ref_ut, swe.SUN, flags)[0][0]
+    target = lon0 + years * 360.0
+    jd = ref_ut + years * (TROPICAL_YEAR if tropical else SIDEREAL_YEAR)
+    for _ in range(60):
+        values = swe.calc_ut(jd, swe.SUN, flags)[0]
+        diff = _signed(values[0] - target)
+        if abs(diff) < tol:
+            return jd
+        jd -= diff / values[3]
+    raise EphemerisError("solar arc did not converge")
+
+
+def sun_crossing_after(longitude, jd_ut_, tropical=False, place=None, tol=1e-8) -> float:
+    """First UT JD >= `jd_ut_` at which the Sun reaches `longitude` (degrees)."""
+    flags = _sun_flags(tropical)
+    if not tropical:
+        _observer(place)
+    values = swe.calc_ut(jd_ut_, swe.SUN, flags)[0]
+    jd = jd_ut_ + ((longitude - values[0]) % 360.0) / values[3]
+    for _ in range(60):
+        values = swe.calc_ut(jd, swe.SUN, flags)[0]
+        diff = _signed(values[0] - longitude)
+        if abs(diff) < tol:
+            return jd
+        jd -= diff / values[3]
+    raise EphemerisError("solar crossing did not converge")
+
+
+def solar_year_length(jd_ut_, tropical=False, place=None) -> float:
+    """Length in days of the Sun's revolution that frames `jd_ut_`.
+
+    Tropical: one revolution starting at `jd_ut_`. Sidereal: the span between the
+    sidereal Aries ingresses on either side of `jd_ut_`.
+    """
+    if tropical:
+        return solar_arc_shift(jd_ut_, 1, True) - jd_ut_
+    nxt = sun_crossing_after(0.0, jd_ut_, False, place)
+    return nxt - solar_arc_shift(nxt, -1, False, place)

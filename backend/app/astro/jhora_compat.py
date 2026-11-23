@@ -144,7 +144,3 @@ def jplace(place) -> "drik.Place":
 def jdate(birth) -> "drik.Date":
     return drik.Date(birth.year, birth.month, birth.day)
 
-
-def dhasa_year_days(jd, place) -> float:
-    """PyJHora dasha-year length in days for the applied settings (true_* modes)."""
-    return float(drik.dhasa_year_duration(jd=jd, place=jplace(place)))

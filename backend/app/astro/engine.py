@@ -16,7 +16,6 @@ import swisseph as swe
 from jhora import utils
 from jhora.horoscope.chart import charts, arudhas, ashtakavarga, strength
 from jhora.horoscope.chart import house as house_mod
-from jhora.horoscope.dhasa.graha import vimsottari
 from jhora.horoscope.dhasa.raasi import chara as chara_dhasa
 from jhora.horoscope import main as hmain
 
@@ -26,6 +25,7 @@ from . import jhora_compat
 from . import jaimini as J
 from . import vargas as divisions
 from . import vimshottari as native_vimshottari
+from . import yogini as native_yogini
 from .settings import CalcSettings, DASHA_YEAR_DAYS, DEFAULT as DEFAULT_SETTINGS, as_settings
 from ..config import settings
 
@@ -51,6 +51,7 @@ TIME_SENSITIVE_VARGAS = {"D10", "D12", "D16", "D20", "D24", "D30", "D40", "D45",
 # for the same modes (its `sidereal_year` constant is 365.256364, which is what
 # the reported dasha-year length has always shown; DASHA_YEAR_DAYS carries the
 # 365.256363 used by the native Vimshottari arithmetic).
+_TRUE_YEARS = ("true_tropical", "true_sidereal")
 _FIXED_YEAR_DAYS = {"julian": 365.25, "gregorian": 365.2425,
                     "sidereal": 365.256364, "savana_360": 360.0}
 
@@ -96,7 +97,13 @@ def dasha_year_days(cs: CalcSettings, jd, place) -> float:
         fixed = _FIXED_YEAR_DAYS.get(cs.dasha_year)
         if fixed is not None:
             return fixed
-        return jhora_compat.dhasa_year_days(jd, jhora_compat.jplace(place))
+        return ephem.solar_year_length(jd - place.timezone / 24.0, cs.dasha_year == "true_tropical", place)
+
+
+def _solar_clock(cs: CalcSettings, place):
+    """Dasha clock for true_tropical / true_sidereal: years counted by the Sun's progression."""
+    tropical = cs.dasha_year == "true_tropical"
+    return lambda ref_ut, years: ephem.solar_arc_shift(ref_ut, years, tropical, place)
 
 
 def _dms(deg: float) -> str:
@@ -568,15 +575,11 @@ class ChartEngine:
         moon_sign, moon_degree = rasi_positions[1]
         moon_longitude = moon_sign * 30 + moon_degree
         balance_lord, _, balance_years = native_vimshottari.birth_balance(moon_longitude)
-        fixed_days = DASHA_YEAR_DAYS.get(b.settings.dasha_year) if b.settings.dasha_year != "true_tropical" else None
-        if fixed_days:
-            offset = b.tz_offset / 24
-            periods = [(lords, start + offset, end + offset)
-                       for lords, start, end in native_vimshottari.antar_periods(moon_longitude, jd - offset, fixed_days)]
-        else:
-            _, rows = vimsottari.get_dhasa_antardhasa(
-                dob, tob, jplace, dhasa_level_index=2, return_exact_bounds=True)
-            periods = [(lords, start, end) for lords, start, end, _ in rows]
+        fixed_days = DASHA_YEAR_DAYS.get(b.settings.dasha_year) if b.settings.dasha_year not in _TRUE_YEARS else None
+        offset = b.tz_offset / 24
+        periods = [(lords, start + offset, end + offset)
+                   for lords, start, end in native_vimshottari.antar_periods(
+                       moon_longitude, jd - offset, fixed_days or _solar_clock(b.settings, place))]
         md = []
         for lords, start_jd, end_jd in periods:
             md.append({
@@ -738,25 +741,52 @@ class ChartEngine:
         place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
         jd_birth = ephem.jd_local(b)
         jd_now = ephem.julian_day(*when, 12, 0, 0)
-        fixed_days = DASHA_YEAR_DAYS.get(b.settings.dasha_year) if b.settings.dasha_year != "true_tropical" else None
-        if fixed_days:
+        fixed_days = DASHA_YEAR_DAYS.get(b.settings.dasha_year) if b.settings.dasha_year not in _TRUE_YEARS else None
+        offset = b.tz_offset / 24
+        positions, _, _ = _planet_positions(jd_birth - offset, place, b.settings)
+        moon_sign, moon_degree = positions[1][1]
+        rows = native_vimshottari.active_periods(
+            moon_sign * 30 + moon_degree, jd_birth - offset, fixed_days or _solar_clock(b.settings, place),
+            jd_now - offset)
+        return [{"lords": [K.PLANET_NAMES[l] for l in lords],
+                 "start": _ymd(start + offset), "end": _ymd(end + offset)}
+                for lords, start, end in rows]
+
+    def _yogini_clock(self, cs: CalcSettings, place):
+        # Fixed modes use _FIXED_YEAR_DAYS (sidereal = 365.256364, PyJHora's constant, as the old
+        # Yogini path did) while native Vimshottari uses DASHA_YEAR_DAYS (365.256363). Both values
+        # are kept so neither system's historical output moves.
+        fixed = _FIXED_YEAR_DAYS.get(cs.dasha_year)
+        return fixed if fixed is not None else _solar_clock(cs, place)
+
+    def yogini_periods(self, b: BirthInput) -> list:
+        """Yogini MD/AD rows [(lords, start_jd_local, end_jd_local)] over three 36-year cycles."""
+        with _lock:
+            apply(b.settings)
+            place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
             offset = b.tz_offset / 24
-            positions, _, _ = _planet_positions(jd_birth - offset, place, b.settings)
+            jd_ut = ephem.jd_local(b) - offset
+            positions, _, _ = _planet_positions(jd_ut, place, b.settings)
             moon_sign, moon_degree = positions[1][1]
-            rows = native_vimshottari.active_periods(
-                moon_sign * 30 + moon_degree, jd_birth - offset, fixed_days, jd_now - offset)
+            return [(lords, start + offset, end + offset) for lords, start, end in
+                    native_yogini.antar_periods(moon_sign * 30 + moon_degree, jd_ut,
+                                                self._yogini_clock(b.settings, place))]
+
+    def running_yogini(self, b: BirthInput, when) -> list:
+        """Running Yogini MD/AD for a target (y,m,d): [{"lords": [names], "start", "end"}]."""
+        with _lock:
+            apply(b.settings)
+            place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+            offset = b.tz_offset / 24
+            jd_ut = ephem.jd_local(b) - offset
+            positions, _, _ = _planet_positions(jd_ut, place, b.settings)
+            moon_sign, moon_degree = positions[1][1]
+            rows = native_yogini.active_periods(
+                moon_sign * 30 + moon_degree, jd_ut, self._yogini_clock(b.settings, place),
+                ephem.julian_day(*when, 12, 0, 0) - offset)
             return [{"lords": [K.PLANET_NAMES[l] for l in lords],
                      "start": _ymd(start + offset), "end": _ymd(end + offset)}
                     for lords, start, end in rows]
-        rows = vimsottari.get_running_dhasa_for_given_date(jd_now, jd_birth, jhora_compat.jplace(place), dhasa_level_index=3)
-        out = []
-        for lords, start, end in rows:
-            out.append({
-                "lords": [K.PLANET_NAMES[l] for l in lords],
-                "start": f"{start[0]:04d}-{start[1]:02d}-{start[2]:02d}",
-                "end": f"{end[0]:04d}-{end[1]:02d}-{end[2]:02d}",
-            })
-        return out
 
     def running_chara(self, b: BirthInput, when) -> list:
         """Running Jaimini Chara dasha signs for a target date."""

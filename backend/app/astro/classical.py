@@ -222,9 +222,8 @@ def window_audit(facts, birth, domain, when, calibrated):
         yog = []
     timeline = [[label, " / ".join(row[key]), row["start"], row["end"]]
                 for label, rows, key in (("Vimshottari", vim, "lords"), ("Chara", chara, "signs")) for row in rows]
-    for lords, begin, finish in yog or []:
-        timeline.append(["Yogini", " / ".join(K.PLANET_NAMES[i] for i in lords),
-                         precision._tuple_ymd(begin), precision._tuple_ymd(finish)])
+    for row in yog or []:
+        timeline.append(["Yogini", " / ".join(row["lords"]), row["start"], row["end"]])
     gates = []
     def gate(name, available, supports, evidence):
         gates.append([name, "Unavailable" if not available else "Aligned" if supports else "Limited", evidence])
@@ -234,7 +233,7 @@ def window_audit(facts, birth, domain, when, calibrated):
         return name == ruler or target in K.reaches(name, planets[name]["sign"])
     if len(active) == 3 and yog and chara and varga and all(n in varga for n in active):
         md, ad, pd = active
-        yl = K.PLANET_NAMES[yog[0][0][0]]
+        yl = yog[0]["lords"][0]
         angle = house(planets[ad]["sign"], planets[md]["sign"])
         ya = house(planets[yl]["sign"], planets[ad]["sign"])
         cs = K.SIGN_NAMES.index(chara[0]["signs"][0])

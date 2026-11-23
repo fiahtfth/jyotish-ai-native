@@ -11,9 +11,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 
 ALLOWLIST = {
     "api_extra.py",
-    "astro/convergence/timing_p1.py",
     "astro/engine.py",
-    "astro/inspection.py",
     "astro/jhora_compat.py",
     "astro/matching.py",
     "astro/muhurta.py",

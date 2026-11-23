@@ -1,5 +1,5 @@
 """Exact Moon-arc balance and proportional Vimshottari periods in UT."""
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from .constants import NAK_LORD_SEQUENCE
@@ -32,8 +32,27 @@ def _children(lords: tuple[int, ...], start: float, end: float) -> Iterator[Peri
         first = boundary
 
 
-def maha_periods(moon_longitude: float, birth_ut: float, year_days: float) -> Iterator[Period]:
+# A dasha "clock" maps (reference UT JD, elapsed dasha years) -> UT JD. A float year
+# length is the constant-day clock; true tropical / sidereal years pass a callable that
+# follows the Sun's own progression (see ephem.solar_arc_shift).
+Clock = Callable[[float, float], float]
+
+
+def _is_clock(year_days) -> bool:
+    return callable(year_days)
+
+
+def maha_periods(moon_longitude: float, birth_ut: float, year_days: "float | Clock") -> Iterator[Period]:
     first, fraction, _ = birth_balance(moon_longitude)
+    if _is_clock(year_days):
+        start = year_days(birth_ut, -fraction * YEARS[first])
+        cursor, years = start, 0
+        for lord in _sequence(first):
+            years += YEARS[lord]
+            end = year_days(start, years)
+            yield (lord,), cursor, end
+            cursor = end
+        return
     start = birth_ut - fraction * YEARS[first] * year_days
     cursor = start
     years = 0
@@ -44,17 +63,43 @@ def maha_periods(moon_longitude: float, birth_ut: float, year_days: float) -> It
         cursor = end
 
 
-def antar_periods(moon_longitude: float, birth_ut: float, year_days: float) -> Iterator[Period]:
+def clock_children(lords: tuple[int, ...], start: float, end: float, clock: Clock) -> Iterator[Period]:
+    """Sub-periods of (start, end) whose boundaries sit where the clock has run each
+    lord's proportional share (lord years x parent years / 120); the last child ends at `end`."""
+    parent_years = YEARS[lords[-1]] * _parent_scale(lords)
+    seq = _sequence(lords[-1])
+    cursor, elapsed = start, 0.0
+    for i, lord in enumerate(seq):
+        elapsed += YEARS[lord] * parent_years / 120
+        boundary = end if i == len(seq) - 1 else clock(start, elapsed)
+        yield (*lords, lord), cursor, boundary
+        cursor = boundary
+
+
+def _parent_scale(lords: tuple[int, ...]) -> float:
+    """Years of the period `lords` = last lord's years scaled by every ancestor's share."""
+    scale = 1.0
+    for lord in lords[:-1]:
+        scale *= YEARS[lord] / 120
+    return scale
+
+
+def antar_periods(moon_longitude: float, birth_ut: float, year_days: "float | Clock") -> Iterator[Period]:
     for lords, start, end in maha_periods(moon_longitude, birth_ut, year_days):
-        yield from _children(lords, start, end)
+        if _is_clock(year_days):
+            yield from clock_children(lords, start, end, year_days)
+        else:
+            yield from _children(lords, start, end)
 
 
-def active_periods(moon_longitude: float, birth_ut: float, year_days: float, when_ut: float) -> list[Period]:
+def active_periods(moon_longitude: float, birth_ut: float, year_days: "float | Clock",
+                   when_ut: float) -> list[Period]:
+    expand = (lambda *r: clock_children(*r, year_days)) if _is_clock(year_days) else _children
     for row in maha_periods(moon_longitude, birth_ut, year_days):
         if row[1] <= when_ut < row[2]:
             periods = [row]
             for _ in range(2):
-                periods.append(next(child for child in _children(*periods[-1])
+                periods.append(next(child for child in expand(*periods[-1])
                                     if child[1] <= when_ut < child[2]))
             return periods
     return []

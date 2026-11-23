@@ -22,7 +22,7 @@ import swisseph as swe
 from .. import constants as K
 from .. import transits
 from .. import vimshottari as vim
-from ..engine import apply, calc_lock
+from ..engine import apply, calc_lock, engine
 from . import links, rulepack
 from ._facts import unknown_time, varga_unusable
 from .types import A, M, NE, S, W, Evidence, IntentConfig, PillarResult
@@ -203,20 +203,10 @@ def _dt_evidence(dt_ref: dict, ref: str, window: list, E0: int) -> list:
 
 # ---------------------------------------------------------------- yogini
 def _yogini_lords(birth, when: date) -> list:
-    """Yogini MD/AD lords at `when` (PyJHora, locked); [] when unavailable."""
-    from jhora.horoscope.dhasa.graha import yogini
-    from jhora.panchanga import drik
-    from jhora import utils
+    """Yogini MD/AD lords at `when` (native, locked); [] when unavailable."""
     try:
-        with calc_lock:
-            apply(birth.settings)
-            place = drik.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
-            jd_birth = utils.julian_day_number((birth.year, birth.month, birth.day),
-                                               (birth.hour, birth.minute, birth.second))
-            rows = yogini.get_running_dhasa_for_given_date(
-                utils.julian_day_number((when.year, when.month, when.day), (12, 0, 0)), jd_birth, place,
-                dhasa_level_index=2)
-        return [K.PLANET_NAMES[p] for row in rows for p in row[0]]
+        rows = engine.running_yogini(birth, (when.year, when.month, when.day))
+        return [name for row in rows for name in row["lords"]]
     except Exception:  # best-effort cross-check; never a pillar
         log.exception("yogini dasha unavailable")
         return []

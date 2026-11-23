@@ -10,7 +10,6 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from jhora.horoscope.dhasa.graha import yogini
 from jhora.horoscope.transit import saham
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -65,10 +64,6 @@ def _location(p: BirthProfile | None, lat, lon, name):
 def _ymd(jd):
     y, m, d, _ = ephem.jd_to_ymdh(jd)
     return f"{y:04d}-{m:02d}-{d:02d}"
-
-
-def _tup(t):
-    return f"{t[0]:04d}-{t[1]:02d}-{t[2]:02d}"
 
 
 # ------------------------------------------------------------------ matching
@@ -279,14 +274,9 @@ def dasha_tree(facts: dict) -> list[dict]:
 
 
 def yogini_tree(birth: BirthInput) -> list[dict]:
-    place = jhora_compat.jplace((birth.place_label, birth.lat, birth.lon, birth.tz_offset))
-    with calc_lock:
-        apply(birth.settings)
-        rows = yogini.get_dhasa_antardhasa(jhora_compat.jdate(birth),
-                                           (birth.hour, birth.minute, birth.second), place,
-                                           dhasa_level_index=2)
+    rows = engine.yogini_periods(birth)
     today = date.today().isoformat()
-    parsed = [(lords, _tup(start)) for lords, start, _ in rows]
+    parsed = [(lords, _ymd(start)) for lords, start, _ in rows]
     mds: list[dict] = []
     for i, (lords, start) in enumerate(parsed):
         end = parsed[i + 1][1] if i + 1 < len(parsed) else None

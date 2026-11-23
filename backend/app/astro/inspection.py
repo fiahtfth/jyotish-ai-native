@@ -1,8 +1,6 @@
 """Read-only chart inspection results shared by the dashboard and chat."""
-from jhora.horoscope.dhasa.graha import yogini
-
 from .. import moonmode
-from . import constants as K, jhora_compat, precision, stability, yogas
+from . import constants as K, precision, stability, yogas
 from .engine import engine
 
 # Parashari special aspects. Rahu/Ketu 5/9 aspects are a minority school
@@ -12,13 +10,7 @@ _EXTRA_ASPECTS = {"Mars": (4, 8), "Jupiter": (5, 9), "Saturn": (3, 10)}
 
 def active_dashas(birth, when):
     ymd = (when.year, when.month, when.day)
-    with precision._frame(birth):
-        rows = yogini.get_running_dhasa_for_given_date(
-            precision._jd_noon(when), precision._jd_birth(birth),
-            jhora_compat.jplace(precision._place(birth)), dhasa_level_index=2)
-    yogini_rows = [{"lords": [K.PLANET_NAMES[planet] for planet in lords],
-                    "start": precision._tuple_ymd(start), "end": precision._tuple_ymd(end)}
-                   for lords, start, end in rows]
+    yogini_rows = engine.running_yogini(birth, ymd)
     return {"date": when.isoformat(), "vimshottari": engine.running_vimshottari(birth, ymd),
             "yogini": yogini_rows, "chara": engine.running_chara(birth, ymd), "dasha_year": birth.settings.dasha_year,
             "date_convention": "Calendar dates use the recorded birth UTC offset."}
