@@ -28,17 +28,17 @@ from datetime import date, datetime, timedelta
 
 import swisseph as swe
 
-from jhora import utils
-from jhora.horoscope.chart import charts, ashtakavarga, strength
+from jhora.horoscope.chart import strength
 from jhora.horoscope.dhasa import sudharsana_chakra
 from jhora.horoscope.transit import tajaka, tajaka_yoga
 
+from . import ashtakavarga as native_ashtakavarga
 from . import constants as K
 from . import ephem
 from . import jhora_compat
 from . import pillars
 from . import varsha
-from .engine import BirthInput, apply as apply_settings, birth_fingerprint, calc_lock, engine
+from .engine import BirthInput, _rasi_positions, apply as apply_settings, birth_fingerprint, calc_lock, engine
 
 # ------------------------------------------------------------------ frozen rules
 
@@ -161,9 +161,9 @@ def _prastara(facts, birth: BirthInput):
     out = None
     try:
         with _frame(birth):
-            rasi = charts.rasi_chart(_jd_birth(birth), jhora_compat.jplace(_place(birth)))
-            h2p = utils.get_house_planet_list_from_planet_positions(rasi)
-            _, _, out = ashtakavarga.get_ashtaka_varga(h2p)
+            place = _place(birth)
+            rasi = _rasi_positions(ephem.jd_ut(birth), place, birth.settings)[0]
+            _, _, out = native_ashtakavarga.bhinna([int(s) for _, (s, _d) in rasi[1:8]], int(rasi[0][1][0]))
     except Exception:
         out = None
     with _prastara_lock:

@@ -13,14 +13,13 @@ from dataclasses import dataclass, replace
 
 import swisseph as swe
 
-from jhora import utils
-from jhora.horoscope.chart import charts, arudhas, ashtakavarga, strength
-from jhora.horoscope.chart import house as house_mod
-from jhora.horoscope.dhasa.raasi import chara as chara_dhasa
-from jhora.horoscope import main as hmain
+from jhora.horoscope.chart import charts, strength
 
 from . import constants as K
+from . import ashtakavarga as native_av
 from . import ephem
+from . import relations
+from . import vimshopaka
 from . import jhora_compat
 from . import jaimini as J
 from . import vargas as divisions
@@ -324,7 +323,7 @@ def _education_facts(facts) -> dict:
     return out
 
 
-def _ashtakavarga_extras(bav, sav, h2p) -> dict:
+def _ashtakavarga_extras(bav, sav, planet_signs, occupied) -> dict:
     """Lagna BAV and shodhana as separate facts; SAV is labelled as excluding Lagna."""
     out = {"sav_includes_lagna": False,
            "sav_total": sum(sav) if sav else None,
@@ -335,9 +334,7 @@ def _ashtakavarga_extras(bav, sav, h2p) -> dict:
     out["lagna_bav"] = {"values": [int(v) for v in bav[7]], "total": int(sum(bav[7]))}
     try:
         planets7 = [[int(v) for v in row] for row in bav[:7]]
-        tri = ashtakavarga._trikona_sodhana([r[:] for r in planets7])
-        eka = ashtakavarga._ekadhipatya_sodhana([r[:] for r in tri], h2p)
-        raasi, graha, sodhya = ashtakavarga.sodhaya_pindas([r[:] for r in planets7], h2p)
+        tri, eka, raasi, graha, sodhya = native_av.shodhana(planets7, planet_signs, occupied)
         out["shodhana"] = {
             "trikona": {K.PLANET_NAMES[i]: tri[i] for i in range(7)},
             "ekadhipatya": {K.PLANET_NAMES[i]: eka[i] for i in range(7)},
@@ -352,13 +349,13 @@ def _ashtakavarga_extras(bav, sav, h2p) -> dict:
 
 
 def _convergence_facts(jd, place, rasi) -> dict:
-    """Additive facts for the convergence engine, each best-effort via PyJHora:
-    vimshopaka, bhava_bala, compound_dignity. A missing key means the dependent
+    """Additive facts for the convergence engine, each best-effort:
+    vimshopaka, bhava_bala (PyJHora, pending), compound_dignity. A missing key means the dependent
     promise factor is reported NE (never fabricated)."""
     out = {}
     try:
-        vs = charts.vimsopaka_shodhasavarga_of_planets(jd, place)
-        out["vimshopaka"] = {K.PLANET_NAMES[pid]: round(float(v[2]), 3)
+        vs = vimshopaka.compute(rasi)
+        out["vimshopaka"] = {K.PLANET_NAMES[pid]: round(float(v), 3)
                              for pid, v in vs.items() if pid in K.PLANET_NAMES}
     except Exception:
         log.exception("vimshopaka unavailable")
@@ -370,9 +367,8 @@ def _convergence_facts(jd, place, rasi) -> dict:
     except Exception:
         log.exception("bhava_bala unavailable")
     try:
-        h_to_p = utils.get_house_planet_list_from_planet_positions(rasi)
-        cr = house_mod._get_compound_relationships_of_planets(h_to_p)
-        labels = ("adhishatru", "enemy", "neutral", "friend", "adhimitra")   # matrix values 0..4
+        cr = relations.compound_matrix({pid: int(sign) for pid, (sign, _d) in rasi if pid != "L"})
+        labels = relations.LABELS                                   # matrix values 0..4
         cd = {}
         for pid, (sign, _deg) in rasi:
             if pid == "L":
@@ -594,15 +590,15 @@ class ChartEngine:
         jaimini = self._jaimini(rasi, place, dob, tob, b.settings)
 
         # ashtakavarga SAV
+        planet_signs = [int(s) for _, (s, _d) in rasi[1:8]]
+        occupied = {int(s) for _, (s, _d) in rasi}
         try:
-            h2p = utils.get_house_planet_list_from_planet_positions(rasi)
-            bav, sav, prav = ashtakavarga.get_ashtaka_varga(h2p)
+            bav, sav, prav = native_av.bhinna(planet_signs, int(rasi[0][1][0]))
         except Exception:
             sav = None
             bav = None
             prav = None
-            h2p = None
-        ashtaka = _ashtakavarga_extras(bav, sav, h2p)
+        ashtaka = _ashtakavarga_extras(bav, sav, planet_signs, occupied)
 
         # shadbala (planetary strength) + bhava chalit houses — best effort
         try:
