@@ -28,7 +28,6 @@ and is never presented as established fact.
 """
 from datetime import date
 
-from jhora.horoscope.match import compatibility as _pj
 
 from . import constants as K
 
@@ -168,6 +167,22 @@ TARA_NAMES9 = ["Janma", "Sampat", "Vipat", "Kshema", "Pratyak", "Sadhana", "Vadh
 _BAD_TARA = {3, 5, 7}
 
 
+# Score tables, rows = bride's class, columns = groom's class. Ported from PyJHora
+# horoscope/match/compatibility.py (VasiyaArray, YoniArray, gana_array), AGPL-3.0.
+VASIYA_ARRAY = [
+    [2.0, 0.5, 1.0, 0.0, 2.0], [0.5, 2.0, 0.0, 0.0, 0.0], [1.0, 0.0, 2.0, 2.0, 2.0],
+    [0.0, 0.0, 2.0, 2.0, 0.0], [1.0, 0.0, 1.0, 0.0, 2.0]]
+YONI_ARRAY = [
+    [4, 2, 2, 3, 2, 2, 2, 1, 0, 1, 1, 3, 2, 1], [2, 4, 3, 3, 2, 2, 2, 2, 3, 1, 2, 3, 2, 0],
+    [2, 3, 4, 2, 1, 2, 1, 3, 3, 1, 2, 0, 3, 1], [3, 3, 2, 4, 2, 1, 1, 1, 1, 2, 2, 2, 0, 2],
+    [2, 2, 1, 2, 4, 2, 1, 2, 2, 1, 0, 2, 1, 1], [2, 2, 2, 1, 2, 4, 0, 2, 2, 1, 3, 3, 2, 1],
+    [2, 2, 1, 1, 1, 0, 4, 2, 2, 2, 2, 2, 1, 2], [1, 2, 3, 1, 2, 2, 2, 4, 3, 0, 3, 2, 2, 1],
+    [0, 3, 3, 1, 2, 2, 2, 3, 4, 1, 2, 2, 2, 1], [1, 1, 1, 2, 1, 1, 2, 0, 1, 4, 1, 1, 2, 1],
+    [1, 2, 2, 2, 0, 3, 2, 3, 2, 1, 4, 2, 2, 1], [3, 3, 0, 2, 2, 3, 2, 2, 2, 1, 2, 4, 3, 2],
+    [2, 2, 3, 0, 1, 2, 1, 2, 2, 2, 2, 3, 4, 2], [1, 0, 1, 2, 1, 1, 2, 1, 1, 1, 1, 2, 2, 4]]
+GANA_ARRAY = [[6, 6, 0], [5, 6, 0], [1, 0, 6]]
+
+
 def koota_scores(groom: dict, bride: dict) -> list[dict]:
     """The eight kootas. `groom`/`bride` are moon_of() dicts."""
     out = []
@@ -184,7 +199,7 @@ def koota_scores(groom: dict, bride: dict) -> list[dict]:
     # 2. Vashya ----------------------------------------------------------
     gs, bs = vashya_of(groom["sign"], groom["degree"]), vashya_of(bride["sign"], bride["degree"])
     out.append({
-        "id": "vashya", "name": "Vashya", "max": 2, "score": float(_pj.VasiyaArray[bs][gs]),
+        "id": "vashya", "name": "Vashya", "max": 2, "score": float(VASIYA_ARRAY[bs][gs]),
         "groom": VASHYA_NAMES[gs], "bride": VASHYA_NAMES[bs],
         "explanation": "Mutual influence / dominance, from the Moon sign group "
                        "(Sagittarius and Capricorn split at 15 degrees).",
@@ -205,7 +220,7 @@ def koota_scores(groom: dict, bride: dict) -> list[dict]:
     # 4. Yoni ------------------------------------------------------------
     gy, by = NAK_YONI[groom["nak"] - 1], NAK_YONI[bride["nak"] - 1]
     out.append({
-        "id": "yoni", "name": "Yoni", "max": 4, "score": float(_pj.YoniArray[by][gy]),
+        "id": "yoni", "name": "Yoni", "max": 4, "score": float(YONI_ARRAY[by][gy]),
         "groom": YONI_NAMES[gy], "bride": YONI_NAMES[by],
         "explanation": "Instinctive/physical compatibility by the nakshatra animal. Same animal 4; "
                        "the seven natural-enemy pairs score 0; other cells 1-3 per the Saravali matrix.",
@@ -226,7 +241,7 @@ def koota_scores(groom: dict, bride: dict) -> list[dict]:
     # 6. Gana ------------------------------------------------------------
     gg, bg = NAK_GANA[groom["nak"] - 1], NAK_GANA[bride["nak"] - 1]
     out.append({
-        "id": "gana", "name": "Gana", "max": 6, "score": float(_pj.gana_array[bg][gg]),
+        "id": "gana", "name": "Gana", "max": 6, "score": float(GANA_ARRAY[bg][gg]),
         "groom": GANA_NAMES[gg], "bride": GANA_NAMES[bg],
         "explanation": "Temperament class of the nakshatra (Deva/Manushya/Rakshasa). Same gana 6; "
                        "Rakshasa with a different gana scores 0-1.",

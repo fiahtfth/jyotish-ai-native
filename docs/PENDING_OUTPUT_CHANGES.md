@@ -145,3 +145,25 @@ reaches `precision.fast_triggers(...)["ithasala"]["errors"][].reason` and the Va
 
 `dasha_year_days`, `dasha_clock` and the fixed-year table live in `app/astro/dasha_years.py` (no engine
 or PyJHora dependency); `engine` re-exports them.
+
+## Sudarshana Chakra, sahams, Ashtakoota tables (phase 4b): ported from PyJHora, byte-identical
+
+Native in `app/astro/sudarshana.py`, `saham.py` and the tables in `matching.py` (each with an
+"ported from PyJHora ..., AGPL-3.0" comment). Legacy variants a correct implementation would change:
+
+- **Sudarshana period ends are cross-checked against a tropical-year estimate.** Every end date is
+  replaced by `start + years x 365.24219` when it is 30 days or more away from the chart's own
+  dasha-year result. For a savana_360 chart the 12-year cycle therefore uses 365.24219-day years (the
+  cycle of 12 x 360 days is 63 days short) while its one-year children keep the 360-day year. A child
+  under a day is split proportionally. A date before birth is clamped to birth.
+- **Sudarshana base triple** takes the Lagna from the Tajika-style Placidus call (FLG_TRUEPOS), so under
+  TRUE_CITRA it can differ from the engine's natal Lagna by up to ~0.01 degree, and the Sun and Moon
+  from snapped D1 positions.
+- **Saham night test**: night is "before sunrise or after sunset" on the local clock hour of the chart's
+  own Julian day (a return after midnight is read on the new date's sunrise).
+- **Saham owners** are the fixed sign owners (Scorpio Mars, Aquarius Saturn); Roga uses
+  Lagna - Moon + Lagna by day and night; Vyaapaara and Bhratri have one order for both; the 30-degree
+  rule uses the Lagna as C even where the formula's C is a planet.
+- **Ashtakoota Vashya / Yoni / Gana tables** are PyJHora's, rows = bride class, columns = groom class;
+  the Yoni cells between 1 and 3 vary by source. Unchanged: the file's own docstring lists where the
+  app already departs from PyJHora (Varna, Tara, Bhakoot).

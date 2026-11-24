@@ -10,13 +10,10 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1] / "app"
 
 ALLOWLIST = {
-    "api_extra.py",
     "astro/engine.py",
     "astro/jhora_compat.py",
-    "astro/matching.py",
     "astro/muhurta.py",
     "astro/panchang.py",
-    "astro/precision.py",
     "astro/special_points.py",
 }
 

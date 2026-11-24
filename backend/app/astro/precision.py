@@ -28,17 +28,16 @@ from datetime import date, datetime, timedelta
 
 import swisseph as swe
 
-from jhora.horoscope.dhasa import sudharsana_chakra
 
 from . import ashtakavarga as native_ashtakavarga
 from . import constants as K
 from . import ephem
 from . import ishta
+from . import sudarshana as sudarshana_dasha
 from . import tajaka
-from . import jhora_compat
 from . import pillars
 from . import varsha
-from .engine import BirthInput, _rasi_positions, apply as apply_settings, birth_fingerprint, calc_lock, engine
+from .engine import BirthInput, _rasi_positions, dasha_clock, apply as apply_settings, birth_fingerprint, calc_lock, engine
 
 # ------------------------------------------------------------------ frozen rules
 
@@ -247,6 +246,19 @@ def _yogini_at(facts, birth: BirthInput, domain: str, when: date) -> dict:
     return {"score": score, "evidence": ev, "lords": lords}
 
 
+def _sudarshana_rows(birth: BirthInput, when: date, level: int) -> list:
+    """Running Sudarshana Chakra rows [[triples], start, end] down to `level` (1 or 2) on `when`."""
+    with _frame(birth):
+        place, jd0 = _place(birth), _jd_birth(birth)
+        chart = tajaka.chart_at(jd0, place)
+        base = (chart[0][1][0], chart[2][1][0], chart[1][1][0])         # Lagna, Moon, Sun signs
+        clock = dasha_clock(birth.settings, place)
+        offset = place.timezone / 24
+        shift = ((lambda ref, years: ref + years * clock) if isinstance(clock, float)
+                 else (lambda ref, years: clock(ref - offset, years) + offset))
+        return sudarshana_dasha.running(_jd_noon(when), jd0, base, shift, level)
+
+
 def _sudarshana_at(facts, birth: BirthInput, domain: str, when: date,
                    calibrated: bool) -> dict:
     """Leaf triple (lagna-frame, moon-frame, sun-frame signs) at `when`.
@@ -255,9 +267,7 @@ def _sudarshana_at(facts, birth: BirthInput, domain: str, when: date,
     advances them together); what differs is the actual sign activated in
     each frame, so each frame is judged by that sign's occupants and lord.
     """
-    with _frame(birth):
-        rows = sudharsana_chakra.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=2)
+    rows = _sudarshana_rows(birth, when, 2)
     if not rows:
         raise ValueError("sudarshana chakra unavailable")
     leaf = rows[-1][0][-1]
@@ -305,9 +315,7 @@ def sudarshana_year_signs(birth: BirthInput, when: date) -> dict:
     `when` (PyJHora level 1 == one year per house). Convergence P3 asks, per reference, whether
     that sign is the event house counted from the reference. Raises ValueError if unavailable.
     """
-    with _frame(birth):
-        rows = sudharsana_chakra.get_running_dhasa_for_given_date(
-            _jd_noon(when), _jd_birth(birth), jhora_compat.jplace(_place(birth)), dhasa_level_index=1)
+    rows = _sudarshana_rows(birth, when, 1)
     if not rows:
         raise ValueError("sudarshana chakra unavailable")
     triples, start, end = rows[-1]

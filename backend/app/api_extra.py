@@ -10,14 +10,13 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from jhora.horoscope.transit import saham
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import geo
 from .astro import constants as K
 from .astro import jaimini as J
-from .astro import ephem, jhora_compat, matching, muhurta, prashna, varsha
+from .astro import ephem, matching, muhurta, prashna, saham, varsha
 from .astro import vimshottari as native_vimshottari
 from .astro.engine import BirthInput, _rasi_positions, apply, calc_lock, dasha_year_days, engine
 from .auth import current_user
@@ -163,11 +162,7 @@ def muhurta_search(body: MuhurtaIn, user: User = Depends(current_user)):
 
 # ------------------------------------------------------------------ varshaphala
 
-SAHAMS = [("Punya", saham.punya_saham), ("Vidya", saham.vidya_saham), ("Yasas", saham.yasas_saham),
-          ("Mitra", saham.mitra_saham), ("Mahatmya", saham.mahatmaya_saham), ("Asha", saham.asha_saham),
-          ("Bhratri", saham.bhratri_saham), ("Pithri", saham.pithri_saham), ("Maathri", saham.maathri_saham),
-          ("Puthra", saham.puthra_saham), ("Karma", saham.karma_saham), ("Roga", saham.roga_saham),
-          ("Vivaha", saham.vivaha_saham), ("Vyaapaara", saham.vyaapaara_saham), ("Laabha", saham.laabha_saham)]
+SAHAMS = saham.SAHAMS
 
 
 def varsha_view(birth: BirthInput, facts: dict, year: int) -> dict:
@@ -182,12 +177,16 @@ def varsha_view(birth: BirthInput, facts: dict, year: int) -> dict:
         positions.append({"planet": names.get(pid, str(pid)), "sign": K.SIGN_NAMES[sign], "degree": round(deg, 2),
                           "house": (sign - lagna) % 12 + 1})
     sahams = []
-    place = jhora_compat.jplace((birth.place_label, birth.lat, birth.lon, birth.tz_offset))
+    place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
     with calc_lock:
         apply(birth.settings)
+        try:
+            saham_chart = saham.Chart(rec["return"]["jd"], place)
+        except Exception:
+            saham_chart = None
         for nm, fn in SAHAMS:
             try:
-                lon = float(fn(rec["return"]["jd"], place)) % 360
+                lon = float(fn(saham_chart)) % 360
                 s = int(lon // 30)
                 sahams.append({"name": nm, "sign": K.SIGN_NAMES[s], "degree": round(lon % 30, 2),
                                "house": (s - lagna) % 12 + 1, "lord": K.PLANET_NAMES[K.SIGN_LORD[s]]})

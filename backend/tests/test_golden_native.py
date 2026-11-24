@@ -10,8 +10,8 @@ import os
 
 import pytest
 
-from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, shadbala, tajaka,
-                       vimshopaka)
+from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, matching, saham, shadbala,
+                       sudarshana, tajaka, vimshopaka)
 from app.astro import strength as app_strength
 from app.astro.ephem import EphemerisError
 from app.astro.settings import CalcSettings
@@ -183,3 +183,56 @@ def test_sun_ayana_cheshta_requires_positions():
     with pytest.raises(ValueError):
         app_strength._sun_ayana_cheshta(2451545.0, ephem.Place("x", 0, 0, 0), None)
     assert app_strength._sun_ayana_cheshta(None, None, None) is None
+
+
+# ------------------------------------------------------------------ Sudarshana Chakra and sahams
+
+SUD = _load("sudarshana_saham_golden.json")
+
+
+def test_sudarshana_saham_fixture_covers_day_night_modes_and_frames():
+    assert len(SUD) >= 45
+    assert {g["night"] for g in SUD} == {True, False}
+    assert sum(1 for g in SUD if not g["night"]) >= 10
+    assert {g["settings"]["dasha_year"] for g in SUD} == set(dasha_modes())
+    assert {g["settings"]["center"] for g in SUD} == {"geocentric", "topocentric"}
+    assert any(g["birth"][1] < 0 for g in SUD)
+
+
+def dasha_modes():
+    return ["julian", "gregorian", "sidereal", "savana_360", "true_tropical", "true_sidereal"]
+
+
+@pytest.mark.parametrize("case", range(len(SUD)))
+def test_sudarshana_and_sahams_match_frozen_values(case):
+    g = SUD[case]
+    cs = CalcSettings.from_dict(g["settings"])
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    ephem.apply_frame(cs)
+    chart = saham.Chart(jd, place)
+    assert chart.night == g["night"]
+    assert saham.compute(jd, place) == g["sahams"]
+    natal = tajaka.chart_at(jd, place)
+    base = (natal[0][1][0], natal[2][1][0], natal[1][1][0])
+    clock = dasha_years.dasha_clock(cs, place)
+    off = tz / 24
+    shift = ((lambda ref, yy: ref + yy * clock) if isinstance(clock, float)
+             else (lambda ref, yy: clock(ref - off, yy) + off))
+    for level, days, want in g["running"]:
+        got = sudarshana.running(jd + days, jd, base, shift, level)
+        assert [[list(t) for t in r[0]] for r in got] == [r[0] for r in want]
+        for r, w in zip(got, want):
+            for a, b in ((r[1], w[1]), (r[2], w[2])):
+                assert tuple(a[:3]) == tuple(b[:3]) and abs(a[3] - b[3]) < 1e-3
+
+
+# ------------------------------------------------------------------ Ashtakoota tables
+
+def test_ashtakoota_tables_are_frozen():
+    assert [sum(r) for r in matching.VASIYA_ARRAY] == [5.5, 2.5, 7.0, 4.0, 4.0]
+    assert [sum(r) for r in matching.YONI_ARRAY] == [26, 31, 28, 26, 23, 27, 24, 28, 28, 19, 27, 31, 28, 20]
+    assert matching.GANA_ARRAY == [[6, 6, 0], [5, 6, 0], [1, 0, 6]]
+    assert all(matching.YONI_ARRAY[i][i] == 4 for i in range(14))
+    assert all(matching.YONI_ARRAY[i][j] == matching.YONI_ARRAY[j][i] for i in range(14) for j in range(14))
+
