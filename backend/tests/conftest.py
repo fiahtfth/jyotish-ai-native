@@ -8,6 +8,9 @@ path set ENGINE=core explicitly.
 import pytest
 
 from app.config import settings
+from tests import jhora_oracle
+
+jhora_oracle.install()      # PyJHora oracles count dasha years like the app (a no-op without PyJHora)
 
 # Modules that exercise the legacy pillars/chat-analysis path.
 _PILLARS_MODULES = {

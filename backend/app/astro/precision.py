@@ -83,7 +83,7 @@ def _mid(d1: date, d2: date) -> date:
 
 @contextmanager
 def _frame(birth: BirthInput):
-    """Hold the PyJHora global-state lock with this chart's calculation settings applied."""
+    """Hold the swisseph global-state lock with this chart's calculation settings applied."""
     with calc_lock:
         apply_settings(birth.settings)
         yield

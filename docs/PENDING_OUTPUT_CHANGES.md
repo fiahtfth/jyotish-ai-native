@@ -167,3 +167,49 @@ Native in `app/astro/sudarshana.py`, `saham.py` and the tables in `matching.py` 
 - **Ashtakoota Vashya / Yoni / Gana tables** are PyJHora's, rows = bride class, columns = groom class;
   the Yoni cells between 1 and 3 vary by source. Unchanged: the file's own docstring lists where the
   app already departs from PyJHora (Varna, Tara, Bhakoot).
+
+## Phase 4b review follow-ups
+
+- **Sudarshana `_bounded_end` swallows every error and the cycle search has a fallback.** Any exception
+  from the dasha clock (for example a swisseph error in a true_sidereal chart) is silently replaced by
+  the naive `start + years x 365.24219` end, so such a chart quietly gets tropical years; a result that
+  is `None` or not after the start does the same. After `MAX_CYCLES` (200) cycles without a match the
+  last Mahadasha of the last cycle is returned (`chosen = last`), so a date more than about 2,400 years
+  after birth reads as that period. Both are kept as commented legacy behaviour.
+- **Sahams wording** (`api_extra.py:203-204`, `sahams_note`): "Sahams (Arabic parts) per Tajika
+  Neelakanthi as implemented in PyJHora; ..." still names PyJHora. Future wording change once the
+  package is removed (text unchanged for now).
+
+## Narayana dasha (phase 5): ported from PyJHora, byte-identical
+
+Native in `app/astro/narayana.py` (progression tables, period lengths, antardasha order, stronger-sign
+rules; AGPL-3.0 provenance comments). `facts["narayana"]` is built from it via `jaimini.narayana_rows`.
+
+- **Last Narayana period end uses a fixed year (known defect, NOT fixed).** `jaimini.narayana_rows` ends
+  the final Mahadasha at `start + years x 365.2425 days` whatever the chart's `dasha_year` setting
+  (julian, sidereal, savana_360, true years ...). The other period ends follow the chart's clock. Correct:
+  end it on the chart's own clock. Impact: the last period's reported end date can be off by up to about
+  two months for a 360-day savana chart (12-year period) and by days for the other modes.
+- **Every end is cross-checked against `start + years x year length`** and replaced by it when 30 days
+  or more apart; a child under a day is split proportionally; a swisseph or convergence error in the
+  clock silently falls back to the naive end (PyJHora caught every exception; the port catches only
+  `swisseph.Error` and `EphemerisError`).
+- **Stronger-sign rules** keep PyJHora's: rule 1 counts planets (nodes included, the Lagna not), rule 2
+  counts Mercury, Jupiter and the lord (the lord's sign, not its number) in or aspecting the sign, rule 3
+  exalted planets, rule 4 the lord's odd/even placement, rule 5 dual > fixed > movable, rule 6 the
+  lords' degrees (a node counts 30 - degree). The co-lord of Scorpio and Aquarius (Mars/Ketu, Saturn/Rahu)
+  is chosen by `vimshopaka.stronger_colord` including its legacy Rule 2 (dispositor number against
+  sign number) and, inside the antardasha seed, the longer Narayana period before the degree rule.
+- **Seed and chart**: the seed sign is the stronger of the Lagna sign and its 7th, from the Tajika-style
+  chart (legacy Lagna, snapped planets); Ketu or Saturn in the seed sign selects the exception
+  progressions; Saturn in the antardasha seed sign forces forward counting and Ketu reverses it
+  (PVR method; the Sanjay Rath method is not offered).
+- **Second cycle** takes `12 - n` years (never negative) for each sign; periods of zero years are kept
+  as twelve zero-length antardashas.
+
+## PyJHora dasha-year hooks removed from the runtime (phase 5, no output change)
+
+`jhora_compat` no longer patches PyJHora's dasha-year helpers (`dhasa_year_duration`, `_get_dhasa_end_jd`,
+`_get_dhasa_start_jd`) or sets `const.dhasa_year_duration_default`: nothing in the runtime reads them.
+The parity tests that still use PyJHora's dasha functions as oracles install the same hooks from
+`tests/jhora_oracle.py` (wrapped around `jhora_compat.sync` by `tests/conftest.py`; a no-op without PyJHora).

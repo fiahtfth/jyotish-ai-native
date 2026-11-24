@@ -27,7 +27,6 @@ def _formula(a: float, b: float, c: float) -> float:
 
 class Chart:
     def __init__(self, jd_local: float, place):
-        ephem._observer(place)
         chart = tajaka.chart_at(jd_local, place)
         self.long = {p: pos[0] * 30 + pos[1] for p, pos in chart if p != "L"}
         self.sign = {p: pos[0] for p, pos in chart if p != "L"}

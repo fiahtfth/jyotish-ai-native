@@ -25,9 +25,9 @@ def _bounded_end(start: float, years: float, shift) -> float:
     naive = start + years * TROPICAL_YEAR
     try:
         real = shift(start, years)
-    except Exception:
+    except Exception:       # legacy: swallows any error from the clock (see PENDING_OUTPUT_CHANGES.md)
         return naive
-    if real is None or real <= start:
+    if real is None or real <= start:      # legacy: a missing or non-advancing result falls back too
         return naive
     if abs(real - naive) > BACKSTOP_DAYS:
         return naive
@@ -77,6 +77,8 @@ def running(current_jd: float, jd_at_dob: float, base_triple: tuple, shift, leve
             break
         cursor = cycle_end
     if chosen is None:
+        # legacy: after MAX_CYCLES (200) cycles without a match, the last Mahadasha of the last
+        # cycle is used (a date more than ~2,400 years after birth reads as that period)
         chosen = last
     triple, start, end, years = chosen
     path = [triple]

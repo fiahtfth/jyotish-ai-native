@@ -91,14 +91,16 @@ def _aspects(sign_a: int, sign_b: int) -> bool:
     return {ma, mb} == {"movable", "fixed"} and (sign_a - sign_b) % 12 not in (1, 11)
 
 
-def stronger_colord(chart: dict, sign: int, legacy_rule2: bool | None = None) -> int:
+def stronger_colord(chart: dict, sign: int, legacy_rule2: bool | None = None, dasha_years=None) -> int:
     """Stronger of the two lords of Scorpio (Mars/Ketu) or Aquarius (Saturn/Rahu) in a chart.
 
     `chart` = {"L": (sign, deg), 0..8: (sign, deg)}. Rules in order: (basic) if exactly
     one lord sits in the sign itself the other is stronger; (1) more planets conjoined
     (the Lagna counts); (2) more of Mercury, Jupiter and the dispositor conjoining or
     aspecting the lord's sign; (3) exalted beats not exalted; (4) dual > fixed > movable
-    sign; (5) the one further advanced in its sign (a node counts 30 - degree).
+    sign; (5) the one further advanced in its sign (a node counts 30 - degree). During a dasha
+    calculation (`dasha_years(sign)` given) the lord whose sign carries the longer Narayana dasha
+    wins before the degree rule (5a).
     """
     legacy = LEGACY_RULE2_DISPOSITOR if legacy_rule2 is None else legacy_rule2
     a, b = _CO_LORDS[sign]
@@ -139,13 +141,17 @@ def stronger_colord(chart: dict, sign: int, legacy_rule2: bool | None = None) ->
     ma, mb = rank[K.SIGN_MODALITY[sa]], rank[K.SIGN_MODALITY[sb]]
     if ma != mb:
         return a if ma > mb else b
+    if dasha_years is not None:
+        ya, yb = dasha_years(sa), dasha_years(sb)
+        if ya != yb:
+            return a if ya > yb else b
     da = 30.0 - chart[a][1] if a in (RAHU, KETU) else chart[a][1]
     db = 30.0 - chart[b][1] if b in (RAHU, KETU) else chart[b][1]
     return a if da > db else b
 
 
-def sign_lord(chart: dict, sign: int) -> int:
-    return stronger_colord(chart, sign) if sign in _CO_LORDS else K.SIGN_LORD[sign]
+def sign_lord(chart: dict, sign: int, dasha_years=None) -> int:
+    return stronger_colord(chart, sign, None, dasha_years) if sign in _CO_LORDS else K.SIGN_LORD[sign]
 
 
 def compute(rasi) -> dict[int, float]:

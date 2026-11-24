@@ -20,6 +20,8 @@ from . import dasha_years
 from . import ephem
 from . import relations
 from . import shadbala
+from . import tajaka
+from . import narayana as native_narayana
 from . import vimshopaka
 from . import jhora_compat
 from . import jaimini as J
@@ -374,6 +376,17 @@ def _convergence_facts(jd, place, rasi, shad) -> dict:
     return out
 
 
+def _narayana_periods(b) -> list:
+    """Narayana Mahadasha / antardasha rows for a birth, on the chart's dasha-year clock."""
+    place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
+    jd = ephem.jd_local(b)
+    clock = dasha_clock(b.settings, place)
+    offset = place.timezone / 24
+    shift = ((lambda ref, years: ref + years * clock) if isinstance(clock, float)
+             else (lambda ref, years: clock(ref - offset, years) + offset))
+    return native_narayana.periods(tajaka.chart_at(jd, place), jd, dasha_year_days(b.settings, jd, place), shift)
+
+
 def _depth_facts(facts, b, jd, place, dob, tob, rasi=None) -> dict:
     """Additive depth facts (strength, dosha, varga discipline, bhava, special
     points, Jaimini depth, Narayana). Each is best-effort: a failure leaves its
@@ -408,9 +421,7 @@ def _depth_facts(facts, b, jd, place, dob, tob, rasi=None) -> dict:
             except Exception:
                 log.exception("jaimini %s unavailable", key)
     try:
-        from jhora.horoscope.dhasa.raasi import narayana
-        rows = narayana.narayana_dhasa_for_rasi_chart(dob, tob, place, dhasa_level_index=2)
-        out["narayana"] = J.narayana_rows(rows)
+        out["narayana"] = J.narayana_rows(_narayana_periods(b))
     except Exception:
         log.exception("narayana dasha unavailable")
     return out

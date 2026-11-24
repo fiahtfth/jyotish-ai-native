@@ -10,8 +10,8 @@ import os
 
 import pytest
 
-from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, matching, saham, shadbala,
-                       sudarshana, tajaka, vimshopaka)
+from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, jaimini, matching, narayana,
+                       saham, shadbala, sudarshana, tajaka, vimshopaka)
 from app.astro import strength as app_strength
 from app.astro.ephem import EphemerisError
 from app.astro.settings import CalcSettings
@@ -197,6 +197,10 @@ def test_sudarshana_saham_fixture_covers_day_night_modes_and_frames():
     assert {g["settings"]["dasha_year"] for g in SUD} == set(dasha_modes())
     assert {g["settings"]["center"] for g in SUD} == {"geocentric", "topocentric"}
     assert any(g["birth"][1] < 0 for g in SUD)
+    days = [d for g in SUD for _, d, _ in g["running"]]
+    assert any(d < 0 for d in days)                                  # a date before birth
+    assert any(abs(d - 12 * 365.24219) < 2 for d in days)           # the savana_360 12x360 boundary
+    assert any(abs(d - 12 * 365.25) < 2 for d in days)              # the 12-year boundary +-1 day
 
 
 def dasha_modes():
@@ -236,3 +240,35 @@ def test_ashtakoota_tables_are_frozen():
     assert all(matching.YONI_ARRAY[i][i] == 4 for i in range(14))
     assert all(matching.YONI_ARRAY[i][j] == matching.YONI_ARRAY[j][i] for i in range(14) for j in range(14))
 
+
+# ------------------------------------------------------------------ Narayana dasha
+
+NARAYANA = _load("narayana_golden.json")
+
+
+def test_narayana_fixture_covers_modes_and_frames():
+    assert len(NARAYANA) >= 36
+    assert {g["settings"]["dasha_year"] for g in NARAYANA} == set(dasha_modes())
+    assert {g["settings"]["center"] for g in NARAYANA} == {"geocentric", "topocentric"}
+    assert any(g["birth"][1] < 0 for g in NARAYANA) and any(g["birth"][1] > 55 for g in NARAYANA)
+
+
+@pytest.mark.parametrize("case", range(len(NARAYANA)))
+def test_narayana_matches_frozen_values(case):
+    g = NARAYANA[case]
+    cs = CalcSettings.from_dict(g["settings"])
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    ephem.apply_frame(cs)
+    clock = dasha_years.dasha_clock(cs, place)
+    off = tz / 24
+    shift = ((lambda ref, yy: ref + yy * clock) if isinstance(clock, float)
+             else (lambda ref, yy: clock(ref - off, yy) + off))
+    rows = narayana.periods(tajaka.chart_at(jd, place), jd, dasha_years.dasha_year_days(cs, jd, place), shift)
+    assert len(rows) == len(g["rows"]) == 288
+    for (lords, start, years), (wl, ws, wy) in zip(rows, g["rows"]):
+        assert list(lords) == wl and years == wy
+        assert tuple(start[:3]) == tuple(ws[:3]) and abs(start[3] - ws[3]) < 1e-3
+    # the grouped view, including the last period's end taken at 365.2425-day years whatever the
+    # chart's dasha-year setting (a legacy defect kept in jaimini.narayana_rows)
+    assert json.loads(json.dumps(jaimini.narayana_rows(rows))) == g["grouped"]

@@ -1,9 +1,8 @@
 """Quarantine for PyJHora-specific state and helpers.
 
 PyJHora keeps its calculation settings in process globals. Everything that
-pushes `CalcSettings` into those globals, patches its dasha-year helpers or
-builds its `Place`/`Date` structs lives here. `ephem.Place` must never reach
-PyJHora: call `jplace(...)` at every remaining PyJHora call site. Modules that
+pushes `CalcSettings` into those globals or builds its `Place`/`Date` structs lives here.
+`ephem.Place` must never reach PyJHora: call `jplace(...)` at every remaining PyJHora call site. Modules that
 still import PyJHora directly are listed in the ALLOWLIST of
 tests/test_runtime_boundary.py.
 
@@ -17,45 +16,9 @@ from jhora.horoscope.chart import charts
 from . import ephem
 from .settings import CalcSettings
 
-# PyJHora derives true_tropical / true_sidereal dasha dates from solar-arc
-# searches (native). Constant-length modes are applied by wrapping its
-# start/end-date helpers with plain arithmetic: days = years * constant.
-_YEAR_TYPES = {"true_tropical": const.DHASA_YEAR_DURATION.TRUE_TROPICAL_YEAR,
-               "true_sidereal": const.DHASA_YEAR_DURATION.TRUE_SIDEREAL_YEAR}
-_CUSTOM_YEARS = {"julian": 365.25, "gregorian": const.average_gregorian_year,
-                 "sidereal": const.sidereal_year, "savana_360": 360.0}
-
 JHORA_EPHE_PATH = const._ephe_path   # fallback search dir for PyJHora-internal ephemeris reads
 _configured = False
-_custom_year_days: float | None = None
-_orig_dhasa_year_duration = None
-_orig_end_jd = None
-_orig_start_jd = None
 _true_node_ok: bool | None = None
-
-
-def _dhasa_year_duration(dhasa_duration_type=None, *a, **kw):
-    if _custom_year_days is not None and dhasa_duration_type is None:
-        return _custom_year_days
-    return _orig_dhasa_year_duration(dhasa_duration_type, *a, **kw)
-
-
-def _dhasa_end_jd(start_jd, place, total_dasa_years):
-    if _custom_year_days is not None:
-        return start_jd + total_dasa_years * _custom_year_days
-    return _orig_end_jd(start_jd, place, total_dasa_years)
-
-
-def _dhasa_start_jd(jd_birth, place, fraction_elapsed, total_dasa_years, dasha_sesham_method=None):
-    if _custom_year_days is None:
-        return _orig_start_jd(jd_birth, place, fraction_elapsed, total_dasa_years, dasha_sesham_method)
-    if dasha_sesham_method is None:
-        dasha_sesham_method = const.default_dasha_sesham_method
-    if dasha_sesham_method == const.DASHA_SESHAM_METHOD.REVERSE:
-        fraction_elapsed = 1.0 - fraction_elapsed
-    elif dasha_sesham_method == const.DASHA_SESHAM_METHOD.NONE:
-        fraction_elapsed = 0.0
-    return jd_birth - fraction_elapsed * total_dasa_years * _custom_year_days
 
 
 def _drik_globals() -> dict:
@@ -63,26 +26,20 @@ def _drik_globals() -> dict:
 
     PyJHora loads `drik` into a private globals dict and re-exports a module
     object whose __dict__ is a copy: `drik.X = v` updates only the copy, so
-    names read *inside* drik functions (PLANET_FLAGS, dhasa_year_duration)
-    would keep the stale value. Patch this dict — and the module attribute
-    too, for callers that read `drik.X` as an attribute.
+    names read *inside* drik functions (PLANET_FLAGS) would keep the stale
+    value. Patch this dict — and the module attribute too, for callers that
+    read `drik.X` as an attribute.
     """
     return drik.sidereal_longitude.__globals__
 
 
 def configure() -> None:
-    """One-time PyJHora setup: extra ayanamsa ids and the dasha-year hooks."""
-    global _configured, _orig_dhasa_year_duration, _orig_end_jd, _orig_start_jd
+    """One-time PyJHora setup: the extra ayanamsa ids."""
+    global _configured
     if _configured:
         return
     for name, sid in ephem.AYANAMSA_IDS.items():
         const.available_ayanamsa_modes[name] = sid
-    dg = _drik_globals()
-    _orig_dhasa_year_duration = dg["dhasa_year_duration"]
-    dg["dhasa_year_duration"] = drik.dhasa_year_duration = _dhasa_year_duration
-    _orig_end_jd, _orig_start_jd = dg["_get_dhasa_end_jd"], dg["_get_dhasa_start_jd"]
-    dg["_get_dhasa_end_jd"], dg["_get_dhasa_start_jd"] = _dhasa_end_jd, _dhasa_start_jd
-    drik._get_dhasa_end_jd, drik._get_dhasa_start_jd = _dhasa_end_jd, _dhasa_start_jd
     _configured = True
 
 
@@ -111,7 +68,6 @@ def true_node_supported() -> bool:
 
 def sync(cs: CalcSettings) -> None:
     """Push `cs` into PyJHora's globals (the swisseph half is `ephem.apply_frame`)."""
-    global _custom_year_days
     configure()
     if cs.node == "true" and not true_node_supported():
         raise ValueError("node='true' is not supported: PyJHora's true-node mode failed "
@@ -125,12 +81,6 @@ def sync(cs: CalcSettings) -> None:
     const.PLANET_POSITIONS_GEOCENTRIC = cs.center == "geocentric"
     drik.refresh_planet_flags()
     drik.PLANET_FLAGS = _drik_globals()["PLANET_FLAGS"]   # keep the copied module attr in sync
-    if cs.dasha_year in _CUSTOM_YEARS:
-        _custom_year_days = _CUSTOM_YEARS[cs.dasha_year]
-        const.dhasa_year_duration_default = const.DHASA_YEAR_DURATION.MEAN_SIDEREAL_YEAR
-    else:
-        _custom_year_days = None
-        const.dhasa_year_duration_default = _YEAR_TYPES[cs.dasha_year]
 
 
 def jplace(place) -> "drik.Place":
