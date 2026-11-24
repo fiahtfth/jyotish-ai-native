@@ -97,7 +97,7 @@ def test_shadbala_matches_pyjhora(cs, m):
             return                                   # no Placidus cusps / polar day at this latitude
         _tally("shadbala", False)
         chesta = jstrength._cheshta_bala_new(jd, jp, use_epoch_table=True)
-        rasi = _rasi_positions(jd - place.timezone / 24.0, place, cs)[0]
+        rasi = shadbala.snapped(_rasi_positions(jd - place.timezone / 24.0, place, cs)[0])
         if _lagna_flip(cs, jd, jp, rasi):
             return
         got = shadbala.shadbala(rasi, jd, place, chesta)
@@ -124,7 +124,7 @@ def test_components_match_pyjhora(cs, m):
                     abda=jstrength._abdadhipathi(jd, jp), masa=jstrength._masadhipathi(jd, jp),
                     vara=jstrength._vaaradhipathi(jd, jp), ayana=jstrength._ayana_bala(jd, jp),
                     naisargika=jstrength._naisargika_bala())
-        rasi = _rasi_positions(jd - place.timezone / 24.0, place, cs)[0]
+        rasi = shadbala.snapped(_rasi_positions(jd - place.timezone / 24.0, place, cs)[0])
         if _lagna_flip(cs, jd, jp, rasi):
             return
         planets = shadbala._planets(rasi)
@@ -152,7 +152,7 @@ def test_yuddha_matches_pyjhora(m):
             _tally("yuddha", True)
             return
         _tally("yuddha", False)
-        rasi = _rasi_positions(jd - place.timezone / 24.0, place, cs)[0]
+        rasi = shadbala.snapped(_rasi_positions(jd - place.timezone / 24.0, place, cs)[0])
         planets = shadbala._planets(rasi)
         cusps = shadbala.placidus_cusps(jd - place.timezone / 24.0, place.latitude, place.longitude)
         st_, dg = shadbala.sthana(rasi), shadbala.dig(planets, cusps)
@@ -182,7 +182,7 @@ def test_bhava_bala_and_chalit_match_pyjhora(cs, m):
         _tally("bhava", False)
         want_chalit = charts.bhava_chart(jd, jp)
         chesta = jstrength._cheshta_bala_new(jd, jp, use_epoch_table=True)
-        rasi = _rasi_positions(jd - place.timezone / 24.0, place, cs)[0]
+        rasi = shadbala.snapped(_rasi_positions(jd - place.timezone / 24.0, place, cs)[0])
         if _lagna_flip(cs, jd, jp, rasi):
             return
         sb = shadbala.shadbala(rasi, jd, place, chesta)
@@ -266,61 +266,40 @@ def test_structural_properties(m):
     assert sorted(p for row in shadbala.bhava_chalit(rasi) for p in row[2]) == list(range(9))
 
 
-# ------------------------------------------------------------------ frozen fixture (survives PyJHora's removal)
-
-def _golden():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "shadbala_golden.json")
+def _snap_cases():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "snap_golden.json")
     with open(path) as fh:
         return json.load(fh)
 
 
-GOLDEN = _golden()
-
-
-def test_golden_fixture_covers_the_hard_cases():
-    assert len(GOLDEN) >= 50
-    assert {g["frame"] for g in GOLDEN} == {0, 1, 2}
-    assert sum(1 for g in GOLDEN if 60 <= abs(g["birth"][1]) <= 66.5) >= 10
-    assert sum(1 for g in GOLDEN if g["birth"][1] < 0) >= 10
-    assert sum(1 for g in GOLDEN if (g["birth"][0] + 0.5 + g["birth"][3] / 24) % 1 >= 0.5) >= 10   # noon-to-midnight
-
-
-@pytest.mark.parametrize("case", range(len(GOLDEN)))
-def test_native_matches_frozen_fixture(case):
-    g = GOLDEN[case]
-    cs = FRAMES[g["frame"]]
-    jd, lat, lon, tz = g["birth"]
-    place = ephem.Place("x", lat, lon, tz)
-    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+@pytest.mark.parametrize("case", _snap_cases(), ids=lambda g: g["name"])
+def test_unsnapped_engine_positions_match_pyjhora(case):
+    """Deterministic: a planet 0.0001 deg below a sign end / a Lagna 1e-8 deg below one, handed to
+    the native code as the engine's raw (unsnapped) positions, against PyJHora itself."""
+    from app.astro import vimshopaka
+    cs = CalcSettings()
+    jd, lat, lon, tz = case["birth"]
+    place, jp = ephem.Place("x", lat, lon, tz), jhora_compat.jplace(("x", lat, lon, tz))
     with calc_lock:
         apply(cs)
-        sb = shadbala.shadbala(rasi, jd, place, g["chesta"])
-        bb = shadbala.bhava_bala(rasi, place, jd, sb[6])
-        sun = app_strength._sun_ayana_cheshta(jd, place, rasi)
-    assert json.dumps(sb) == json.dumps(g["shadbala"])
-    assert [[float(x) for x in r] for r in bb] == [[float(x) for x in r] for r in g["bhava_bala"]]
-    assert sun == g["sun_ayana_cheshta"]
-    chalit = shadbala.bhava_chalit(rasi)
-    assert [[r[0], sorted(r[2])] for r in chalit] == [[r[0], r[2]] for r in g["chalit"]]
-    for got, want in zip(chalit, g["chalit"]):
-        assert all(abs(x - y) < 1e-9 for x, y in zip(got[1], want[1]))
-
-
-def test_polar_day_raises_instead_of_returning_garbage():
-    place = ephem.Place("polar", 70.0, 20.0, 1.0)
-    with calc_lock:
-        apply(CalcSettings())
-        with pytest.raises(EphemerisError):
-            ephem.sunrise_hours(ephem.julian_day(2020, 6, 21, 12), place)
-        with pytest.raises(EphemerisError):
-            ephem.sunset_hours(ephem.julian_day(2020, 6, 21, 12), place)
-        assert 0 < ephem.sunrise_hours(ephem.julian_day(2020, 3, 21, 12), place) < 12
-
-
-def test_sun_ayana_cheshta_requires_positions():
-    with pytest.raises(ValueError):
-        app_strength._sun_ayana_cheshta(2451545.0, ephem.Place("x", 0, 0, 0), None)
-    assert app_strength._sun_ayana_cheshta(None, None, None) is None
+        rasi = _rasi_positions(jd - tz / 24.0, place, cs)[0]
+        assert rasi == [[b, tuple(p)] for b, p in case["rasi"]]        # raw, unsnapped
+        want_sb = jstrength.shad_bala(jd, jp)
+        want_bb = jstrength.bhava_bala(jd, jp)
+        want_chalit = charts.bhava_chart(jd, jp)
+        want_vim = charts.vimsopaka_shodhasavarga_of_planets(jd, jp)
+        want_sun = round(min(60.0, float(jstrength._ayana_bala(jd, jp)[0]) / 2.0), 2)
+        chesta = jstrength._cheshta_bala_new(jd, jp, use_epoch_table=True)
+        got_sb = shadbala.shadbala(rasi, jd, place, chesta)
+        got_bb = shadbala.bhava_bala(rasi, place, jd, got_sb[6])
+        got_vim = vimshopaka.compute(rasi)
+        got_sun = app_strength._sun_ayana_cheshta(jd, place, rasi)
+    assert json.dumps(got_sb) == json.dumps(want_sb)
+    assert [[float(x) for x in r] for r in got_bb] == [[float(x) for x in r] for r in want_bb]
+    assert [sorted(r[2]) for r in shadbala.bhava_chalit(rasi)] == \
+        [sorted(p for p in e[2] if isinstance(p, int)) for e in want_chalit]
+    assert all(abs(got_vim[p] - want_vim[p][2]) < 1e-9 for p in range(9))
+    assert got_sun == want_sun
 
 
 def test_parity_cases_actually_ran():

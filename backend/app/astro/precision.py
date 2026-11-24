@@ -29,11 +29,12 @@ from datetime import date, datetime, timedelta
 import swisseph as swe
 
 from jhora.horoscope.dhasa import sudharsana_chakra
-from jhora.horoscope.transit import tajaka, tajaka_yoga
 
 from . import ashtakavarga as native_ashtakavarga
 from . import constants as K
 from . import ephem
+from . import ishta
+from . import tajaka
 from . import jhora_compat
 from . import pillars
 from . import varsha
@@ -535,17 +536,17 @@ def magnitude(facts, birth: BirthInput, mid: date, calibrated: bool) -> dict:
     ratio = rupas / req if req else 0.0
     try:
         with _frame(birth):
-            ishta = jhora_compat.ishta_phala(_jd_birth(birth), _place(birth))[pid]
+            ishta_val = ishta.ishta_phala(_jd_birth(birth), _place(birth))[pid]
     except Exception:
-        ishta = None
+        ishta_val = None
     basis = [f"{lord} shadbala {rupas:.2f} rupas vs required {req}"]
-    if ishta is not None:
-        basis.append(f"{lord} ishta phala {ishta}/60, kashta {60 - ishta}/60")
-    if ishta is None:
+    if ishta_val is not None:
+        basis.append(f"{lord} ishta phala {ishta_val}/60, kashta {60 - ishta_val}/60")
+    if ishta_val is None:
         label = "notable" if ratio >= 1.0 else "modest"
-    elif ratio >= _MAG_MAJOR[0] and ishta >= _MAG_MAJOR[1]:
+    elif ratio >= _MAG_MAJOR[0] and ishta_val >= _MAG_MAJOR[1]:
         label = "major"
-    elif ratio >= _MAG_NOTABLE[0] and ishta >= _MAG_NOTABLE[1]:
+    elif ratio >= _MAG_NOTABLE[0] and ishta_val >= _MAG_NOTABLE[1]:
         label = "notable"
     else:
         label = "modest"
@@ -638,12 +639,12 @@ def _annual_lord(annual, return_jd, birth, completed_years, natal_lagna):
     nodes, and can return a list index instead of the candidate planet.
     """
     with _frame(birth):
-        return varsha.varsheshwara(annual, return_jd, jhora_compat.jplace(_place(birth)),
+        return varsha.varsheshwara(annual, return_jd, _place(birth),
                                    completed_years, natal_lagna)["id"]
 
 
 def _ithasala_triggers(facts, birth: BirthInput, start: date, end: date) -> dict:
-    jd_birth, place = _jd_birth(birth), jhora_compat.jplace(_place(birth))
+    jd_birth, place = _jd_birth(birth), _place(birth)
     out, errors = [], []
     # Include the annual chart beginning before the requested window.
     for age in range(max(0, start.year - birth.year - 1), end.year - birth.year + 1):
@@ -656,13 +657,13 @@ def _ithasala_triggers(facts, birth: BirthInput, start: date, end: date) -> dict
             if vd > end or until <= start:
                 continue
             with _frame(birth):
-                annual, _ = tajaka.annual_chart(jd_birth, place, years=age + 1)
+                annual, _ = tajaka.annual_chart(jd_birth, place, age + 1)
             lord = _annual_lord(annual, ret, birth, age, facts["lagna"]["sign"])
             asc_lord = K.SIGN_LORD[annual[0][1][0]]
             pairs = []
             if asc_lord != lord:
                 with _frame(birth):
-                    ok, kind = tajaka_yoga.ithasala_yoga(annual, lord, asc_lord)
+                    ok, kind = tajaka.ithasala_yoga(annual, lord, asc_lord)
                 if ok:
                     pairs.append({"between": K.PLANET_NAMES[lord], "and": K.PLANET_NAMES[asc_lord],
                                   "role": "varsha lagna lord", "type": int(kind)})

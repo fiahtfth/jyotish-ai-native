@@ -158,7 +158,7 @@ def _sun_ayana_cheshta(jd, place, rasi=None):
     if rasi is None:
         raise ValueError("the Sun's ayana-based cheshta needs the Rasi positions")
     try:
-        planets = {pid: pos for pid, pos in rasi if pid != "L"}
+        planets = {pid: pos for pid, pos in shadbala.snapped(rasi) if pid != "L"}
         ayana = shadbala.ayana(planets, swe.get_ayanamsa(jd))      # ayanamsa read at the local JD
         return round(min(60.0, float(ayana[0]) / 2.0), 2)
     except Exception:

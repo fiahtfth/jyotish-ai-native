@@ -112,6 +112,27 @@ def jd_ut(birth) -> float:
     return jd_local(birth) - birth.tz_offset / 24.0
 
 
+ONE_ARC_SECOND = 1 / 3600.0
+
+
+def snap_sign(longitude: float) -> tuple:
+    """(sign, degree in sign); a longitude within one arc second below a sign end rolls into the
+    next sign at 0 degrees (the rule PyJHora's divisional-chart code applies to every planet)."""
+    sign = int(((longitude / 360.0) % 1) * 12)
+    deg = (longitude - sign * 30) % 30
+    if int(deg + ONE_ARC_SECOND) == 30:
+        return (sign + 1) % 12, 0
+    return sign, deg
+
+
+def snap_position(pos) -> tuple:
+    """`snap_sign` for a (sign, degree) pair."""
+    sign, deg = pos
+    if int(deg + ONE_ARC_SECOND) == 30:
+        return (int(sign) + 1) % 12, 0
+    return pos[0], pos[1]
+
+
 def jd_to_ymdh(jd) -> tuple:
     """(year, month, day, fractional hour) of a Julian day (Gregorian calendar)."""
     return swe.revjul(jd, swe.GREG_CAL)
@@ -281,16 +302,38 @@ def sunset_hours(jd_local_, place) -> float:
     return _rise_set_hours(jd_local_, place, SET_FLAGS)
 
 
-def clock_hours(jd_local_, hours: float) -> float:
-    """Hour-of-day read back from the civil date of `jd_local_` and the clock time `hours`
-    after it is cut to whole seconds (hours, minutes, seconds rounded) and re-encoded as a
-    Julian day: the resolution at which sunrise / sunset times feed the strength rules."""
+def clock_jd(jd_local_, hours: float) -> float:
+    """Local-clock Julian day of the civil date of `jd_local_` at clock time `hours`, after the
+    time is cut to hours, minutes and whole (rounded) seconds."""
     y, m, d, _ = swe.revjul(jd_local_, swe.GREG_CAL)
     h = int(hours)
     minutes = (hours - h) * 60
     mi = int(minutes)
     sec = round((minutes - mi) * 60)
-    return swe.revjul(swe.julday(y, m, d, h + mi / 60.0 + sec / 3600.0), swe.GREG_CAL)[3]
+    # the clock-time carry rules of PyJHora's to_dms: an hour outside 0..23 wraps (the date stays),
+    # 60 seconds carry into the minute, 60 minutes into the hour
+    if h > 23:
+        h %= 24
+    elif h < 0:
+        h, mi, sec = abs(h) % 24, abs(mi), abs(sec)
+    if sec == 60:
+        mi += 1
+        sec = 0
+    if mi == 60:
+        h += 1
+        mi = 0
+    return swe.julday(y, m, d, h + mi / 60.0 + sec / 3600.0)
+
+
+def clock_hours(jd_local_, hours: float) -> float:
+    """Hour-of-day read back from `clock_jd`: the resolution at which sunrise / sunset times feed
+    the strength rules."""
+    return swe.revjul(clock_jd(jd_local_, hours), swe.GREG_CAL)[3]
+
+
+def sunrise_jd(jd_local_, place) -> float:
+    """Local-clock Julian day of the day's sunrise to whole-second resolution."""
+    return clock_jd(jd_local_, sunrise_hours(jd_local_, place))
 
 
 def midnight_hours(jd_local_, place) -> float:

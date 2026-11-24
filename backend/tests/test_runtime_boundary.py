@@ -18,7 +18,6 @@ ALLOWLIST = {
     "astro/panchang.py",
     "astro/precision.py",
     "astro/special_points.py",
-    "astro/varsha.py",
 }
 
 

@@ -1,0 +1,185 @@
+"""Frozen golden values for the native strength / Tajika code. Needs neither PyJHora nor the engine.
+
+The fixtures in tests/fixtures were generated from the native code after asserting equality with
+PyJHora; these tests keep that equality alive once PyJHora is gone. This file must never import
+`jhora`, `jhora_compat` or `app.astro.engine` (tests/test_golden_native_isolated.py checks it by
+running it with PyJHora blocked).
+"""
+import json
+import os
+
+import pytest
+
+from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, shadbala, tajaka,
+                       vimshopaka)
+from app.astro import strength as app_strength
+from app.astro.ephem import EphemerisError
+from app.astro.settings import CalcSettings
+
+ephem.configure()          # point swisseph at data/ephe (the engine does this on import otherwise)
+
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+FRAMES = [CalcSettings(), CalcSettings(ayanamsa="TRUE_CITRA", center="topocentric"),
+          CalcSettings(positions="apparent", node="true", ayanamsa="LAHIRI_1940")]
+
+
+def _load(name):
+    with open(os.path.join(FIXTURES, name)) as fh:
+        return json.load(fh)
+
+
+def _pos(chart):
+    return json.dumps([[a, list(b)] for a, b in chart])
+
+
+# ------------------------------------------------------------------ Ashtakavarga / Vimshopaka
+
+STRENGTH = _load("strength_golden.json")
+
+
+@pytest.mark.parametrize("case", range(len(STRENGTH)))
+def test_ashtakavarga_and_vimshopaka_match_frozen_values(case):
+    g = STRENGTH[case]
+    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+    signs = [s for _, (s, _d) in rasi[1:8]]
+    bav, sav, prastara = av.bhinna(signs, rasi[0][1][0])
+    assert (bav, sav, prastara) == (g["bav"], g["sav"], g["prastara"])
+    tri, eka, rp, gp, sp = av.shodhana(bav, signs, {s for _, (s, _d) in rasi})
+    assert tri[:7] == g["trikona"] and eka[:7] == g["ekadhipatya"]
+    assert (rp, gp, sp) == (g["rasi_pinda"], g["graha_pinda"], g["shodhya_pinda"])
+    vim = vimshopaka.compute(rasi)
+    assert [vim[p] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-12)
+
+
+# ------------------------------------------------------------------ Shadbala / Bhava Bala / chalit
+
+SHADBALA = _load("shadbala_golden.json")
+
+
+def test_shadbala_fixture_covers_the_hard_cases():
+    assert len(SHADBALA) >= 50
+    assert {g["frame"] for g in SHADBALA} == {0, 1, 2}
+    assert sum(1 for g in SHADBALA if 60 <= abs(g["birth"][1]) <= 66.5) >= 10
+    assert sum(1 for g in SHADBALA if g["birth"][1] < 0) >= 10
+    assert sum(1 for g in SHADBALA if (g["birth"][0] + 0.5 + g["birth"][3] / 24) % 1 >= 0.5) >= 10
+
+
+@pytest.mark.parametrize("case", range(len(SHADBALA)))
+def test_shadbala_matches_frozen_values(case):
+    g = SHADBALA[case]
+    cs = FRAMES[g["frame"]]
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+    ephem.apply_frame(cs)
+    sb = shadbala.shadbala(rasi, jd, place, g["chesta"])
+    bb = shadbala.bhava_bala(rasi, place, jd, sb[6])
+    sun = app_strength._sun_ayana_cheshta(jd, place, rasi)
+    assert json.dumps(sb) == json.dumps(g["shadbala"])
+    assert [[float(x) for x in r] for r in bb] == [[float(x) for x in r] for r in g["bhava_bala"]]
+    assert sun == g["sun_ayana_cheshta"]
+    chalit = shadbala.bhava_chalit(rasi)
+    assert [[r[0], sorted(r[2])] for r in chalit] == [[r[0], r[2]] for r in g["chalit"]]
+    for got, want in zip(chalit, g["chalit"]):
+        assert all(abs(x - y) < 1e-9 for x, y in zip(got[1], want[1]))
+
+
+# ------------------------------------------------------------------ unsnapped input (the snap rule)
+
+SNAP = _load("snap_golden.json")
+
+
+@pytest.mark.parametrize("case", range(len(SNAP)), ids=[g["name"] for g in SNAP])
+def test_unsnapped_input_gives_the_frozen_values(case):
+    """A planet 0.0001 deg below a sign end (the Sun at 29.9999 Gemini) is rolled into the next sign
+    by PyJHora's chart code; a Lagna 1e-8 deg below a sign end is left in its sign. The native code
+    must do both when handed the raw engine positions."""
+    g = SNAP[case]
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+    ephem.apply_frame(CalcSettings())
+    sb = shadbala.shadbala(rasi, jd, place, g["chesta"])
+    bb = shadbala.bhava_bala(rasi, place, jd, sb[6])
+    vim = vimshopaka.compute(rasi)
+    assert json.dumps(sb) == json.dumps(g["shadbala"])
+    assert [[float(x) for x in r] for r in bb] == [[float(x) for x in r] for r in g["bhava_bala"]]
+    assert [sorted(r[2]) for r in shadbala.bhava_chalit(rasi)] == g["chalit"]
+    assert [vim[p] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-12)
+    assert app_strength._sun_ayana_cheshta(jd, place, rasi) == g["sun_ayana_cheshta"]
+
+
+def test_snap_rule_rolls_planets_but_not_the_lagna():
+    rasi = [["L", (7, 29.99999999)], [0, (2, 29.9999)], [1, (2, 29.5)]] + [[p, (0, 1.0)] for p in range(2, 9)]
+    snapped = shadbala.snapped(rasi)
+    assert snapped[0][1] == (7, 29.99999999)          # Lagna untouched
+    assert snapped[1][1] == (3, 0)                    # Sun rolled into Cancer
+    assert snapped[2][1] == (2, 29.5)
+
+
+def test_snap_golden_covers_both_cases():
+    assert [g["name"] for g in SNAP] == ["sun_at_29.9999_gemini", "lagna_at_29.9999"]
+    assert any(p != "L" and pos[1] > 29.9995 for p, pos in SNAP[0]["rasi"])
+    assert SNAP[1]["rasi"][0][1][1] > 29.9999
+
+
+# ------------------------------------------------------------------ Tajika
+
+TAJIKA = _load("tajika_golden.json")
+
+
+def test_tajika_fixture_covers_frames_modes_and_the_year_late_return():
+    assert len(TAJIKA) >= 45
+    assert {g["frame"] for g in TAJIKA} == {0, 1, 2}
+    assert {g["settings"]["dasha_year"] for g in TAJIKA} == {
+        "julian", "gregorian", "sidereal", "savana_360", "true_tropical", "true_sidereal"}
+    assert sum(1 for g in TAJIKA if g["settings"]["center"] == "topocentric") >= 10
+    late = [g for g in TAJIKA if g["return_jd"] - g["birth"][0] > 700]
+    assert {g["settings"]["center"] for g in late} == {"geocentric", "topocentric"}      # both paths
+    assert sum(1 for g in TAJIKA if g["return_jd"] - g["birth"][0] > 0
+               and ephem.jd_to_ymdh(g["birth"][0])[1] in (12, 1)) >= 3                  # fast-Sun births
+
+
+@pytest.mark.parametrize("case", range(len(TAJIKA)))
+def test_tajika_matches_frozen_values(case):
+    g = TAJIKA[case]
+    cs = CalcSettings.from_dict(g["settings"])
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    ephem.apply_frame(cs)
+    chart, return_jd = tajaka.annual_chart(jd, place, g["years"])
+    natal = tajaka.chart_at(jd, place)
+    clock = dasha_years.dasha_clock(cs, place)
+    off = tz / 24
+    shift = ((lambda ref, yy: ref + yy * clock) if isinstance(clock, float)
+             else (lambda ref, yy: clock(ref - off, yy) + off))
+    rows = tajaka.mudda_rows(jd, g["years"], natal[2][1][0] * 30 + natal[2][1][1],
+                             dasha_years.dasha_year_days(cs, jd, place), shift)
+    assert return_jd == pytest.approx(g["return_jd"], abs=1e-9)
+    if g["return_jd"] - jd > 700:                    # the year-late return PyJHora has always given
+        assert return_jd - jd > 700
+    assert _pos(chart) == _pos([[a, tuple(b)] for a, b in g["annual"]])
+    pvb = tajaka.pancha_vargeeya_bala(chart)
+    assert [pvb[k] for k in range(7)] == g["pvb"]
+    assert [[bool(tajaka.ithasala_yoga(chart, a, b)[0]) for b in range(7)] for a in range(7)] == g["ithasala"]
+    assert [[list(a), list(b[:3]), c] for a, b, c in rows] == [[a, b[:3], c] for a, b, c in g["mudda"]]
+    assert json.dumps(chesta.cheshta_bala(jd, place)) == json.dumps(g["chesta"])
+    assert ishta.ishta_phala(jd, place) == g["ishta"]
+
+
+# ------------------------------------------------------------------ small native checks
+
+def test_polar_day_raises_instead_of_returning_garbage():
+    place = ephem.Place("polar", 70.0, 20.0, 1.0)
+    ephem.apply_frame(CalcSettings())
+    with pytest.raises(EphemerisError):
+        ephem.sunrise_hours(ephem.julian_day(2020, 6, 21, 12), place)
+    with pytest.raises(EphemerisError):
+        ephem.sunset_hours(ephem.julian_day(2020, 6, 21, 12), place)
+    assert 0 < ephem.sunrise_hours(ephem.julian_day(2020, 3, 21, 12), place) < 12
+
+
+def test_sun_ayana_cheshta_requires_positions():
+    with pytest.raises(ValueError):
+        app_strength._sun_ayana_cheshta(2451545.0, ephem.Place("x", 0, 0, 0), None)
+    assert app_strength._sun_ayana_cheshta(None, None, None) is None

@@ -96,3 +96,52 @@ implementation would not have; correcting any of them changes stored numbers.
 - **Polar rise/set** (not a legacy reading): at latitudes where the Sun does not rise or set,
   `ephem.sunrise_hours` now raises `EphemerisError` (PyJHora returned a garbage number such as
   -58841194.0), so Shadbala and Bhava Bala become unavailable for that chart.
+
+## Tajika / Varsha / Mudda / Chesta / Ishta (phase 4a): ported from PyJHora, byte-identical
+
+Native in `app/astro/tajaka.py`, `chesta.py`, `chesta_tables.py`, `ishta.py`; ported tables carry an
+"ported from PyJHora ..., AGPL-3.0" comment. Each item is a legacy variant that a correct
+implementation would change.
+
+- **Annual chart cast a year late (significant, rare).** `tajaka.next_solar_date` steps day by day for
+  a day whose Sun lies in (target, target + 1 degree). When the Sun moves more than 1 degree a day
+  (December to January births, about 2% of those) it steps over the window and returns the return a
+  whole year late. The annual chart (and, for topocentric charts, the return date) uses it. The
+  geocentric `return_jd` already uses the exact Newton return, so for those charts the annual chart
+  and the return instant disagree. The search also treats local-clock Julian days as UT.
+- **Topocentric solar return** is interpolated from the Sun over one day and can be about 7 minutes
+  from the exact return.
+- **Annual-chart Lagna** is computed with the rise-time flags (including FLG_TRUEPOS) and the
+  Placidus call, so under TRUE_CITRA it differs by up to ~0.01 degree from the engine's natal Lagna;
+  planets roll into the next sign when within one arc second of a sign end.
+- **Pancha Vargeeya bala adds the planet's number (0..6) twice instead of Drekkana and Navamsa bala**
+  (a dict is zipped as its keys). Correct: Drekkana own/friend/enemy 10 / 5 / 2.5, Navamsa 5 / 2.5 /
+  1.25. The app's x0.8 rescale is kept on top. Impact: the year-lord ranking (Varsheshwara) and the
+  Tajika yoga strength gates use these values.
+- **Tajika aspects**: the ported aspect test includes the semi-sextile (2nd/12th) as a "neutral aspect"
+  and detects a conjunction by removing the first planet in the sign from the list (not the aspecting
+  planet), so conjunction is asymmetric between the two planets. `varsha.tajika_yogas` uses its own
+  aspect rule (no 2nd/12th); the precision layer's ithasala watch uses the ported one.
+- **Mudda seed lord**: the natal Moon-nakshatra lord's planet *number* plus the completed years indexes
+  the Mudda order (mod 9) instead of its position in that order.
+- **Chesta bala**: mean longitudes are assembled from rounded per-digit table entries (Raman's
+  Ujjain-1900 tables, one typo in the Moon's last row, unused) using the decimal text of the day count;
+  the Sun's mean position is linear. True mean-motion would change the row by hundredths of a virupa.
+- **Ishta phala (precision layer)** scores from a fixed compound-relationship table (a sample chart's),
+  not the chart's own relationships.
+- **True-year Mudda hours** differ from PyJHora by up to a few seconds over 60 years (the true
+  sidereal year length differs by ~5e-8 day); dates match unless a boundary is within seconds of
+  midnight.
+
+## Error text at polar latitudes (phase 4a)
+
+Where the Sun neither rises nor sets (e.g. latitude 70 in June), the Varsha / ithasala / Shadbala
+code now raises `EphemerisError: the Sun does not rise or set on this date at this latitude`. PyJHora
+returned a garbage number (-58841194.0) or failed with `swisseph.houses_ex: error`. The new text
+reaches `precision.fast_triggers(...)["ithasala"]["errors"][].reason` and the Varsha year-lord section's
+`errors[].reason`; Shadbala and Bhava Bala become unavailable for such a chart. The new error is kept.
+
+## Dasha-year helpers moved (phase 4a, no output change)
+
+`dasha_year_days`, `dasha_clock` and the fixed-year table live in `app/astro/dasha_years.py` (no engine
+or PyJHora dependency); `engine` re-exports them.

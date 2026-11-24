@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from . import constants as K
 from . import relations
+from . import shadbala
 from . import vargas
 
 WEIGHTS = {1: 3.5, 2: 1, 3: 1, 4: 0.5, 7: 0.5, 9: 3, 10: 0.5, 12: 0.5, 16: 2, 20: 0.5,
@@ -149,7 +150,7 @@ def sign_lord(chart: dict, sign: int) -> int:
 
 def compute(rasi) -> dict[int, float]:
     """{planet id 0..8: vimshopaka out of 20}. `rasi` = [["L",(s,d)],[0,(s,d)],...[8,(s,d)]]."""
-    natal = {body: pos for body, pos in rasi}
+    natal = {body: pos for body, pos in shadbala.snapped(rasi)}
     rasi_signs = {pid: natal[pid][0] for pid in range(9)}
     out = {pid: 0.0 for pid in range(9)}
     for number, weight in WEIGHTS.items():

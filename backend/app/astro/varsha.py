@@ -21,16 +21,12 @@ for that section, never a guess.
 """
 import logging
 
-from jhora import const, utils
-from jhora.panchanga import drik
-from jhora.horoscope.chart import charts, strength
-from jhora.horoscope.dhasa.annual import mudda
-from jhora.horoscope.transit import tajaka
+import swisseph as swe
 
 from . import constants as K
 from . import ephem
-from . import jhora_compat
-from .engine import BirthInput, apply, birth_fingerprint, calc_lock
+from . import tajaka
+from .engine import BirthInput, apply, birth_fingerprint, calc_lock, dasha_clock, dasha_year_days
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +44,9 @@ def _aspects(a_sign: int, b_sign: int) -> bool:
     return (b_sign - a_sign) % 12 in _TAJIKA_ASPECT_OFFSETS
 
 
-_SPEED_ORDER = list(const.order_of_planets_by_speed)          # slowest -> fastest
-_DEEPTAMSA = list(const.deeptaamsa_of_planets)                # degrees, by planet id
-_PVB_THRESHOLD = const.pancha_vargeeya_bala_strength_threshold
+_SPEED_ORDER = list(tajaka.ORDER_OF_PLANETS_BY_SPEED)        # slowest -> fastest
+_DEEPTAMSA = list(tajaka.DEEPTAAMSA_OF_PLANETS)              # degrees, by planet id
+_PVB_THRESHOLD = tajaka.PVB_THRESHOLD
 _ORB_NEAR = 1.0    # "poorna" / approaching-edge allowance used by PyJHora too
 
 
@@ -66,7 +62,7 @@ def _pancha_vargeeya_bala(jd_val, place) -> dict:
     /5.0 basis (x0.8) so threshold gates and reported values are right.
     """
     return {p: round(v * 0.8, 2)
-            for p, v in strength.pancha_vargeeya_bala(jd_val, place).items()}
+            for p, v in tajaka.pancha_vargeeya_bala(tajaka.chart_at(jd_val, place)).items()}
 
 
 def _jd_birth(birth: BirthInput) -> float:
@@ -100,8 +96,7 @@ def _return_jd(birth: BirthInput, completed_years: int) -> float:
     if completed_years == 0:
         return _jd_birth(birth)
     if birth.settings.center == "topocentric":
-        return drik.next_solar_date(_jd_birth(birth), jhora_compat.jplace(_place(birth)),
-                                    years=completed_years + 1)
+        return tajaka.next_solar_date(_jd_birth(birth), _place(birth), completed_years + 1)
     return (ephem.solar_return(ephem.jd_ut(birth), completed_years, _place(birth))
             + birth.tz_offset / 24.0)
 
@@ -138,8 +133,8 @@ def varsheshwara(annual_positions, return_jd_val, place, completed_years,
     """
     pos = dict(annual_positions)
     asc = pos["L"][0]
-    hour = utils.jd_to_gregorian(return_jd_val)[3]
-    night = hour < drik.sunrise(return_jd_val, place)[0] or hour >= drik.sunset(return_jd_val, place)[0]
+    hour = swe.revjul(return_jd_val, swe.GREG_CAL)[3]
+    night = hour < ephem.sunrise_hours(return_jd_val, place) or hour >= ephem.sunset_hours(return_jd_val, place)
     muntha_sign = (natal_lagna_sign + completed_years) % 12
     roles = {
         "luminary_sign_lord": {"which": "moon" if night else "sun",
@@ -148,15 +143,15 @@ def varsheshwara(annual_positions, return_jd_val, place, completed_years,
         "muntha_lord": K.PLANET_NAMES[K.SIGN_LORD[muntha_sign]],
         "varsha_lagna_lord": K.PLANET_NAMES[K.SIGN_LORD[asc]],
         "trirasi_lord": K.PLANET_NAMES[
-            (const.tri_rasi_nighttime_lords if night else const.tri_rasi_daytime_lords)[asc]],
+            (tajaka.TRI_RASI_NIGHTTIME_LORDS if night else tajaka.TRI_RASI_DAYTIME_LORDS)[asc]],
     }
     candidates = list(dict.fromkeys([
         K.SIGN_LORD[pos[1 if night else 0][0]], K.SIGN_LORD[natal_lagna_sign],
         K.SIGN_LORD[muntha_sign], K.SIGN_LORD[asc],
-        (const.tri_rasi_nighttime_lords if night else const.tri_rasi_daytime_lords)[asc],
+        (tajaka.TRI_RASI_NIGHTTIME_LORDS if night else tajaka.TRI_RASI_DAYTIME_LORDS)[asc],
     ]))
     candidates = [p for p in candidates if p in range(7)]
-    h2p = utils.get_house_planet_list_from_planet_positions(annual_positions)
+    h2p = tajaka.house_planet_list(annual_positions)
     eligible = [p for p in candidates if tajaka.planet_has_benefic_aspect_on_house(h2p, p, asc)]
     rule = "benefic_aspects"
     if not eligible:
@@ -236,7 +231,7 @@ def _combust_in_chart(pos, p, retro, table="surya_siddhanta"):
 
 
 def _dignity_level(p, sign):
-    return const.house_strengths_of_planets[p][sign]
+    return tajaka.HOUSE_STRENGTHS[p][sign]
 
 
 def tajika_yogas(positions, *, speeds=None, retro=None, pvb=None,
@@ -311,7 +306,7 @@ def tajika_yogas(positions, *, speeds=None, retro=None, pvb=None,
 
     # --- modifiers on ithasala ---
     moon_deg = _deg(pos, 1) if 1 in pos else None
-    moon_strong = bool(pos.get(1)) and _dignity_level(1, pos[1][0]) >= const._FRIEND
+    moon_strong = bool(pos.get(1)) and _dignity_level(1, pos[1][0]) >= tajaka.FRIEND
     for faster, slower, kind in ithasala_pairs:
         for m in (2, 6):  # Mars, Saturn
             if m in pos and pos[m][0] == pos[faster][0] \
@@ -327,14 +322,14 @@ def tajika_yogas(positions, *, speeds=None, retro=None, pvb=None,
             spoiled.append("retrograde")
         if _combust_in_chart(pos, faster, retro, combust_table):
             spoiled.append("combust")
-        if _dignity_level(faster, pos[faster][0]) < const._NEUTRAL_SAMAM:
+        if _dignity_level(faster, pos[faster][0]) < tajaka.NEUTRAL:
             spoiled.append("debilitated/enemy sign")
         if spoiled:
             entry("Radda", (faster, slower),
                   f"{K.PLANET_NAMES[faster]} is {', '.join(spoiled)} — ithasala frustrated")
-        f_strong = _dignity_level(faster, pos[faster][0]) > const._FRIEND \
+        f_strong = _dignity_level(faster, pos[faster][0]) > tajaka.FRIEND \
             and pvb.get(faster, 0) > _PVB_THRESHOLD
-        s_weak = _dignity_level(slower, pos[slower][0]) < const._EXALTED_UCCHAM \
+        s_weak = _dignity_level(slower, pos[slower][0]) < tajaka.EXALTED \
             and pvb.get(slower, 99) < _PVB_THRESHOLD
         if f_strong and s_weak:
             entry("Duhphali-kutta", (faster, slower),
@@ -346,7 +341,7 @@ def tajika_yogas(positions, *, speeds=None, retro=None, pvb=None,
         if houses_of[p] in (1, 4, 7, 10):
             if pos[p][0] in K.OWN_SIGNS.get(p, []) and not aspected:
                 entry("Tambira", (p,), f"{K.PLANET_NAMES[p]} in own sign in kendra, unaspected")
-            elif _dignity_level(p, pos[p][0]) < const._NEUTRAL_SAMAM:
+            elif _dignity_level(p, pos[p][0]) < tajaka.NEUTRAL:
                 entry("Kuththa", (p,), f"{K.PLANET_NAMES[p]} in weak dignity in kendra")
     return {"yogas": out, "not_evaluated": not_eval,
             "ithasala_pair_count": len(ithasala_pairs), "ishrafa_pair_count": len(ishrafa_pairs)}
@@ -363,10 +358,16 @@ def mudda_periods(birth: BirthInput, year_of_life: int) -> list:
     120-year cycle into the dasha year. Documented, not a claim that this is
     the only published convention.
     """
-    dob = (birth.year, birth.month, birth.day)
-    tob = (birth.hour, birth.minute, birth.second)
-    rows = mudda.get_dhasa_antardhasa(dob, tob, jhora_compat.jplace(_place(birth)), year_of_life,
-                                      dhasa_level_index=2)
+    place = _place(birth)
+    jd0 = _jd_birth(birth)
+    cs = birth.settings
+    natal = tajaka.chart_at(jd0, place)
+    moon_long = natal[2][1][0] * 30 + natal[2][1][1]
+    clock = dasha_clock(cs, place)
+    offset = place.timezone / 24
+    shift = ((lambda ref, years: ref + years * clock) if isinstance(clock, float)
+             else (lambda ref, years: clock(ref - offset, years) + offset))
+    rows = tajaka.mudda_rows(jd0, year_of_life, moon_long, dasha_year_days(cs, jd0, place), shift)
     out = []
     for i, (lords, start_tuple, dur) in enumerate(rows):
         y, m, d, fh = start_tuple
@@ -403,13 +404,12 @@ def varsha(birth: BirthInput, completed_years: int,
         return _varsha_cache[key]
 
     place = _place(birth)
-    jplace = jhora_compat.jplace(place)
     jd0 = _jd_birth(birth)
     tz_days = birth.tz_offset / 24.0
     with calc_lock:
         apply(birth.settings)
         r_jd = jd0 if completed_years == 0 else _return_jd(birth, completed_years)
-        annual, _ = tajaka.annual_chart(jd0, jplace, years=completed_years + 1)
+        annual, _ = tajaka.annual_chart(jd0, place, completed_years + 1)
         positions = [[p, (int(s), float(d))] for p, (s, d) in annual]
         if natal_lagna_sign is None:
             natal_lagna_sign = ephem.ascendant(jd0 - tz_days, birth.lat, birth.lon)[0]
@@ -446,8 +446,8 @@ def varsha(birth: BirthInput, completed_years: int,
             apply(birth.settings)
             rec["pancha_vargeeya_bala"] = {
                 K.PLANET_NAMES[p]: v for p, v in
-                _pancha_vargeeya_bala(r_jd, jplace).items()}
-            vl = varsheshwara(positions, r_jd, jplace, completed_years,
+                _pancha_vargeeya_bala(r_jd, place).items()}
+            vl = varsheshwara(positions, r_jd, place, completed_years,
                               natal_lagna_sign)
             rec["night"] = vl.pop("night")
             rec["office_bearers"] = vl.pop("office_bearers")

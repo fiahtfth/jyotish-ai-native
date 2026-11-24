@@ -117,6 +117,9 @@ def test_magnitude_on_calibrated_chart():
     assert m["label"] in ("modest", "notable", "major")
     assert m["dasha_lord"] in K.PLANET_NAMES.values()
     assert m["basis"]
+    # the Ishta phala line is part of the basis whenever shadbala is available; losing it (a swallowed
+    # error in the Ishta call) also changes the label, so it is asserted explicitly
+    assert any("ishta phala" in line and "kashta" in line for line in m["basis"])
 
 
 def test_timing_windows_bounded():
@@ -334,3 +337,27 @@ def test_favorable_muntha_is_moderated_by_its_lord(monkeypatch, condition):
     annual = classical.window_audit(facts, b, "finance", when, True)[2][1]
     assert annual[1] == ("Aligned" if condition == "clear" else "Limited")
     assert ("Muntha lord moderates" in annual[2]) == (condition != "clear")
+
+
+# Frozen from the PyJHora-backed code (commit before Phase 4); the label and basis text must not move.
+_MAGNITUDE_FROZEN = [
+    (("b", 1985, 12, 28, 23, 15, 0, 28.6, 77.2, 5.5), dict(ayanamsa="TRUE_CITRA"),
+     {"applied": True, "dasha_lord": "Mercury", "label": "modest",
+      "basis": ["Mercury shadbala 6.72 rupas vs required 6.0", "Mercury ishta phala 2/60, kashta 58/60"]}),
+    (("e", 1969, 7, 20, 20, 17, 0, -33.9, 151.2, 10.0),
+     dict(center="topocentric", ayanamsa="TRUE_CITRA", dasha_year="true_sidereal"),
+     {"applied": True, "dasha_lord": "Saturn", "label": "modest",
+      "basis": ["Saturn shadbala 5.92 rupas vs required 5.0", "Saturn ishta phala 8/60, kashta 52/60"]}),
+    (("f", 1994, 11, 23, 6, 45, 0, 13.08, 80.27, 5.5), dict(dasha_year="savana_360"),
+     {"applied": True, "dasha_lord": "Mercury", "label": "notable",
+      "basis": ["Mercury shadbala 8.34 rupas vs required 6.0", "Mercury ishta phala 22/60, kashta 38/60"]}),
+]
+
+
+@pytest.mark.parametrize("birth, settings_kw, expected", _MAGNITUDE_FROZEN, ids=["b", "e", "f"])
+def test_magnitude_matches_frozen_values(birth, settings_kw, expected):
+    from app.astro.settings import CalcSettings
+    name, y, mo, d, h, mi, s, lat, lon, tz = birth
+    b = BirthInput(name, y, mo, d, h, mi, s, lat, lon, tz, "x", settings=CalcSettings(**settings_kw))
+    facts = engine.compute(b)
+    assert P.magnitude(facts, b, date(2025, 6, 1), True) == expected

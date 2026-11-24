@@ -15,6 +15,8 @@ import swisseph as swe
 
 from . import constants as K
 from . import ashtakavarga as native_av
+from . import chesta
+from . import dasha_years
 from . import ephem
 from . import relations
 from . import shadbala
@@ -45,13 +47,8 @@ VARGA_FUNCS = divisions.chart_functions()
 navamsa_chart = VARGA_FUNCS["D9"]
 TIME_SENSITIVE_VARGAS = {"D10", "D12", "D16", "D20", "D24", "D30", "D40", "D45", "D60"}
 
-# Constant-length dasha years (days). These equal the values PyJHora applies
-# for the same modes (its `sidereal_year` constant is 365.256364, which is what
-# the reported dasha-year length has always shown; DASHA_YEAR_DAYS carries the
-# 365.256363 used by the native Vimshottari arithmetic).
-_TRUE_YEARS = ("true_tropical", "true_sidereal")
-_FIXED_YEAR_DAYS = {"julian": 365.25, "gregorian": 365.2425,
-                    "sidereal": 365.256364, "savana_360": 360.0}
+_TRUE_YEARS = dasha_years.TRUE_YEARS
+_FIXED_YEAR_DAYS = dasha_years.FIXED_YEAR_DAYS
 
 
 def ephemeris_in_use(jd_utc: float) -> str:
@@ -92,16 +89,11 @@ def apply(cs: CalcSettings) -> None:
 def dasha_year_days(cs: CalcSettings, jd, place) -> float:
     with _lock:
         apply(cs)
-        fixed = _FIXED_YEAR_DAYS.get(cs.dasha_year)
-        if fixed is not None:
-            return fixed
-        return ephem.solar_year_length(jd - place.timezone / 24.0, cs.dasha_year == "true_tropical", place)
+        return dasha_years.dasha_year_days(cs, jd, place)
 
 
-def _solar_clock(cs: CalcSettings, place):
-    """Dasha clock for true_tropical / true_sidereal: years counted by the Sun's progression."""
-    tropical = cs.dasha_year == "true_tropical"
-    return lambda ref_ut, years: ephem.solar_arc_shift(ref_ut, years, tropical, place)
+_solar_clock = dasha_years.solar_clock
+dasha_clock = dasha_years.dasha_clock
 
 
 def _dms(deg: float) -> str:
@@ -601,8 +593,7 @@ class ChartEngine:
 
         # shadbala (planetary strength) + bhava chalit houses — best effort
         try:
-            # Chesta bala still comes from PyJHora's epoch tables (see jhora_compat.cheshta_bala)
-            shad = shadbala.shadbala(rasi, jd, place, jhora_compat.cheshta_bala(jd, place))
+            shad = shadbala.shadbala(rasi, jd, place, chesta.cheshta_bala(jd, place))
         except Exception:
             shad = None
         try:
@@ -752,8 +743,7 @@ class ChartEngine:
         # Fixed modes use _FIXED_YEAR_DAYS (sidereal = 365.256364, PyJHora's constant, as the old
         # Yogini path did) while native Vimshottari uses DASHA_YEAR_DAYS (365.256363). Both values
         # are kept so neither system's historical output moves.
-        fixed = _FIXED_YEAR_DAYS.get(cs.dasha_year)
-        return fixed if fixed is not None else _solar_clock(cs, place)
+        return dasha_clock(cs, place)
 
     def yogini_periods(self, b: BirthInput) -> list:
         """Yogini MD/AD rows [(lords, start_jd_local, end_jd_local)] over three 36-year cycles."""

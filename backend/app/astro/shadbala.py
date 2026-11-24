@@ -43,6 +43,12 @@ def _planets(positions) -> dict:
     return {pid: pos for pid, pos in positions if pid != "L"}
 
 
+def snapped(positions) -> list:
+    """The Rasi list with every planet within one arc second of a sign end rolled into the next sign
+    (as PyJHora's chart code does; the Lagna is left alone). Idempotent."""
+    return [[pid, pos if pid == "L" else ephem.snap_position(pos)] for pid, pos in positions]
+
+
 # ------------------------------------------------------------------ Sthana bala
 
 def uchcha(planets: dict) -> list:
@@ -445,7 +451,8 @@ def shadbala(positions, jd_local: float, place, chesta_row: list) -> list:
     """[sthana, kala, dig, chesta, naisargika, drik, total virupas, rupas, ratio to required].
 
     `chesta_row` is supplied by the caller (it still comes from PyJHora's mean-longitude tables,
-    see jhora_compat.cheshta_bala). Raises swe.Error where Placidus cusps do not exist."""
+    see chesta.cheshta_bala). Raises swe.Error where Placidus cusps do not exist."""
+    positions = snapped(positions)
     planets = _planets(positions)
     jd_ut = jd_local - place.timezone / 24.0
     cusps = placidus_cusps(jd_ut, place.latitude, place.longitude)
@@ -467,6 +474,7 @@ def bhava_chalit(positions) -> list:
     """Equal-house chalit with the Lagna degree at the middle of the 1st bhava: bhava h runs from
     the Lagna longitude + 30h - 15 to + 15. Returns [[sign of the middle, (start, middle, end),
     [planet ids]], ...] from the 1st bhava, planets 0..8 only."""
+    positions = snapped(positions)
     lagna = _long(positions[0][1]) % 360.0
     planets = _planets(positions)
     rows = []
@@ -595,6 +603,7 @@ def bhava_drik(positions, cusps: list) -> list:
 
 def bhava_bala(positions, place, jd_local: float, total_virupas: list) -> list:
     """[virupas, rupas, ratio to 7 rupas] for the 12 bhavas from the Lagna."""
+    positions = snapped(positions)
     jd_ut = jd_local - place.timezone / 24.0
     cusps = placidus_cusps(jd_ut, place.latitude, place.longitude)
     lagna_sign, lagna_deg = positions[0][1]
