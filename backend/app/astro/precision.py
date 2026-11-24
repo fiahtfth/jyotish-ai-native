@@ -28,7 +28,6 @@ from datetime import date, datetime, timedelta
 
 import swisseph as swe
 
-from jhora.horoscope.chart import strength
 from jhora.horoscope.dhasa import sudharsana_chakra
 from jhora.horoscope.transit import tajaka, tajaka_yoga
 
@@ -536,7 +535,7 @@ def magnitude(facts, birth: BirthInput, mid: date, calibrated: bool) -> dict:
     ratio = rupas / req if req else 0.0
     try:
         with _frame(birth):
-            ishta = strength._ishta_phala(_jd_birth(birth), jhora_compat.jplace(_place(birth)))[pid]
+            ishta = jhora_compat.ishta_phala(_jd_birth(birth), _place(birth))[pid]
     except Exception:
         ishta = None
     basis = [f"{lord} shadbala {rupas:.2f} rupas vs required {req}"]

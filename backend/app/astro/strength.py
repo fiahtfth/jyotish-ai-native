@@ -28,7 +28,10 @@ from __future__ import annotations
 import logging
 import math
 
+import swisseph as swe
+
 from . import constants as K
+from . import shadbala
 
 log = logging.getLogger(__name__)
 
@@ -148,18 +151,22 @@ def summarise(ratio: float | None, vimshopaka: float | None, ishta: float | None
 
 # ------------------------------------------------------------------ compute
 
-def _sun_ayana_cheshta(jd, place):
+def _sun_ayana_cheshta(jd, place, rasi=None):
+    """The Sun's cheshta bala (BPHS substitution): half its ayana bala, capped at 60."""
     if jd is None or place is None:
         return None
+    if rasi is None:
+        raise ValueError("the Sun's ayana-based cheshta needs the Rasi positions")
     try:
-        from jhora.horoscope.chart import strength as jstrength
-        return round(min(60.0, float(jstrength._ayana_bala(jd, place)[0]) / 2.0), 2)
+        planets = {pid: pos for pid, pos in rasi if pid != "L"}
+        ayana = shadbala.ayana(planets, swe.get_ayanamsa(jd))      # ayanamsa read at the local JD
+        return round(min(60.0, float(ayana[0]) / 2.0), 2)
     except Exception:
         log.exception("ayana bala unavailable")
         return None
 
 
-def compute(facts: dict, jd=None, place=None) -> dict:
+def compute(facts: dict, jd=None, place=None, rasi=None) -> dict:
     """{planet: {shadbala_rupas, shadbala_required, shadbala_ratio, pyjhora_ratio, strong,
     vimshopaka, uchcha_bala, cheshta_bala, ishta, kashta, baaladi, jagradadi, deeptadi,
     summary, reasons, sources, verified}} for Sun..Saturn."""
@@ -171,7 +178,7 @@ def compute(facts: dict, jd=None, place=None) -> dict:
     vims = facts.get("vimshopaka") or {}
     cd = facts.get("compound_dignity") or {}
     sun_long = p["Sun"]["abs_longitude"]
-    sun_cheshta = _sun_ayana_cheshta(jd, place)
+    sun_cheshta = _sun_ayana_cheshta(jd, place, rasi)
     malefics = {"Sun", "Mars", "Saturn", "Rahu", "Ketu"}
     out = {}
     for name in SEVEN:

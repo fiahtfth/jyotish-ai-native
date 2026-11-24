@@ -20,7 +20,7 @@ change an output string or number is recorded here for a deliberate output-versi
   - Current: `"PyJHora variable solar-year convention"` (true_tropical / true_sidereal modes)
   - Proposed: `"solar-arc variable-year convention"`
   - Why: now native; deferred because the label is stored with charts.
-- `backend/app/astro/engine.py:366` (`facts.bhava_bala.note`, still PyJHora until phase 3b)
+- `backend/app/astro/engine.py:365` (`facts.bhava_bala.note`, still PyJHora until phase 3b)
   - Current: `"index 0 = house 1; ratio = rupas / PyJHora minimum_bhava_bala_rupa"`
   - Proposed: decide when Bhava Bala is native.
 
@@ -35,3 +35,64 @@ change an output string or number is recorded here for a deliberate output-versi
   corrected reading changes Vimshopaka in about 13% of charts (192 of 1500 sampled).
 - **Always-forward D24.** Vimshopaka ignores `CalcSettings.d24 == "reverse"`. Decision: honour it (changes
   Vimshopaka for reverse-D24 charts) or keep.
+
+## Shadbala / Bhava Bala (phase 3b): PyJHora readings kept so stored charts do not move
+
+Native in `backend/app/astro/shadbala.py`, byte-identical to PyJHora 5.0 on 900+ random charts across
+frames. Each item below is a deliberate legacy variant (named in a code comment) that a BPHS
+implementation would not have; correcting any of them changes stored numbers.
+
+- **Dig bala** is not folded to 0..180: `|cusp - longitude| / 3` can exceed 60 virupas.
+- **Paksha bala** uses `|Sun - Moon| / 3` without folding: above 180 degrees it passes 60.
+- **Yuddha bala**: closeness ignores the 360-degree wrap; the positive share goes to the planet
+  with the lower longitude, not to the winner.
+- **Abda / Masa / Vara lords**: the Ahargana count adds leap days only after the base year
+  (1951 / 1827), so earlier years are counted as 365-day years.
+- **Ayana bala**: the ayanamsa is read at the *local* Julian day, not UT; the declination comes
+  from a 7-point Surya Siddhanta table interpolation, not the ephemeris.
+- **Bhava Dig bala**: the sign-group cusp ranges are inclusive and the later group wins on an edge.
+- **Bhava Drik bala**: a planet counts as aspecting bhava h when house h+1 (0-based from the Lagna)
+  is aspected (off by one); the malefic sum is taken for bhava numbers 1, 3 and 7 instead of per
+  malefic planet; the aspect bands leave 0.01-degree gaps; Saturn's +45 is applied in the 60-90 band.
+- **Bhava Adhipathi bala**: the Lagna bhava is taken to start in the previous sign when the Lagna is
+  within the first 15 degrees of its sign.
+- **Saptavargaja bala**: the Moolatrikona score (45) is given for the Moolatrikona *sign* in the Rasi
+  whatever the degree; Scorpio and Aquarius are always owned by Mars and Saturn here.
+
+## Components left on PyJHora (via `jhora_compat`)
+
+- **Chesta bala** (`jhora_compat.cheshta_bala`): PyJHora sums per-digit table entries (Ujjain 1900
+  epoch, rounded to 2-4 decimals, one entry with a typo) for the mean longitudes. A native mean-motion
+  computation differs by hundredths of a virupa, so the row cannot be reproduced without copying the
+  tables. Decision needed: accept the small change and go native, or keep PyJHora.
+- **Ishta phala in the precision layer** (`jhora_compat.ishta_phala`, `precision.py` magnitude basis):
+  PyJHora scores non-exalted planets from `const.compound_planet_relations`, a fixed 9x9 table that
+  looks like the relations of one sample chart rather than the chart's own five-fold relationships,
+  so the stored "ishta phala X/60" values are not BPHS. The app's own `strength.compute` Ishta/Kashta
+  (sqrt(Uchcha x Cheshta)) is native and unchanged. Decision needed: switch the precision basis to
+  the BPHS formula (changes the number shown) or keep PyJHora.
+- **Lagna under TRUE_CITRA** (not a legacy reading, an existing difference): chalit longitudes use
+  the engine Lagna, which differs from PyJHora's by up to ~0.01 degrees for that ayanamsa.
+
+## Shadbala legacy defects found in review (kept; each changes stored numbers if corrected)
+
+- **Hora bala weekday flips at noon (significant).** `shadbala.hora` takes the weekday from
+  `ceil(jd_local + 1) % 7`, which changes at local noon, not at sunrise. A birth between local noon
+  and midnight (about 40% of charts) gets the wrong hora lord. The hora lord also feeds the war
+  totals in Yuddha bala. Correct: the sunrise-to-sunrise weekday (`ephem.weekday`). Impact: 60
+  virupas of Kala bala moves from one planet to another for roughly four charts in ten.
+- **Nathonnata bala midnight mirrored.** `ephem.midnight_hours` returns `12 - mid` when the midpoint of
+  the previous sunset and this sunrise is before noon (`mid + 12` mod 24 is correct). Kolkata,
+  1 March 2000: 0.19 instead of 23.81. Impact: up to about 1.9 virupa of Nathonnata bala, wherever the
+  midpoint is before noon (much of eastern India).
+- **Yuddha bala has no war threshold and stops at the first pair.** BPHS needs two planets within 1
+  degree. Here the nearest pair at any distance is "at war", and if that pair includes the Sun or Moon
+  the score is zero without trying the next pair. Impact: small values for planets far apart; missed
+  real wars when the Sun or Moon is the nearest planet to another.
+- **Mercury's tie-break counts the Lagna as a candidate** (`shadbala.benefics_and_malefics`): when
+  Mercury shares a sign with equal numbers of benefics and malefics, the nearest of the planets and
+  the Lagna decides, and the Lagna makes Mercury malefic. It feeds Paksha and Drik bala. BPHS has no
+  such rule. Impact: Mercury's classification changes for charts with a Lagna conjunct Mercury at a tie.
+- **Polar rise/set** (not a legacy reading): at latitudes where the Sun does not rise or set,
+  `ephem.sunrise_hours` now raises `EphemerisError` (PyJHora returned a garbage number such as
+  -58841194.0), so Shadbala and Bhava Bala become unavailable for that chart.

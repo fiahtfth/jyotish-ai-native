@@ -250,3 +250,63 @@ def solar_year_length(jd_ut_, tropical=False, place=None) -> float:
         return solar_arc_shift(jd_ut_, 1, True) - jd_ut_
     nxt = sun_crossing_after(0.0, jd_ut_, False, place)
     return nxt - solar_arc_shift(nxt, -1, False, place)
+
+
+# ------------------------------------------------------------------ sunrise / sunset
+
+SET_FLAGS = swe.CALC_SET | swe.BIT_HINDU_RISING | swe.BIT_NO_REFRACTION | swe.BIT_DISC_CENTER
+
+
+def _rise_set_hours(jd_local_, place, flag) -> float:
+    """Local clock hours (of the civil date of `jd_local_`) of sunrise / sunset, centre of disc,
+    no refraction, Hindu rising; the transit search starts at local midnight."""
+    y, m, d, _ = swe.revjul(jd_local_, swe.GREG_CAL)
+    midnight = swe.julday(y, m, d, 0.0)
+    tz = place.timezone
+    _observer(place)
+    status, times = swe.rise_trans(midnight - tz / 24, swe.SUN,
+                                   geopos=(place.longitude, place.latitude,
+                                           getattr(place, "elevation", 0.0) or 0.0),
+                                   rsmi=flag, flags=_FLAGS)
+    if status < 0:
+        raise EphemerisError("the Sun does not rise or set on this date at this latitude")
+    return (times[0] - midnight) * 24 + tz
+
+
+def sunrise_hours(jd_local_, place) -> float:
+    return _rise_set_hours(jd_local_, place, RISE_FLAGS)
+
+
+def sunset_hours(jd_local_, place) -> float:
+    return _rise_set_hours(jd_local_, place, SET_FLAGS)
+
+
+def clock_hours(jd_local_, hours: float) -> float:
+    """Hour-of-day read back from the civil date of `jd_local_` and the clock time `hours`
+    after it is cut to whole seconds (hours, minutes, seconds rounded) and re-encoded as a
+    Julian day: the resolution at which sunrise / sunset times feed the strength rules."""
+    y, m, d, _ = swe.revjul(jd_local_, swe.GREG_CAL)
+    h = int(hours)
+    minutes = (hours - h) * 60
+    mi = int(minutes)
+    sec = round((minutes - mi) * 60)
+    return swe.revjul(swe.julday(y, m, d, h + mi / 60.0 + sec / 3600.0), swe.GREG_CAL)[3]
+
+
+def midnight_hours(jd_local_, place) -> float:
+    """Midnight as the strength rules have always taken it: half the sum of this day's sunrise and
+    the previous sunset (both as clock hours), mirrored about 00:00 when that is before noon
+    (12 - mid) and reduced by 12 otherwise.
+
+    Legacy variant: the true midnight is (mid + 12) mod 24, so for mid < 12 (much of eastern
+    India: Kolkata 1 March 2000 gives 0.19 instead of 23.81) this is the mirror image."""
+    rise = clock_hours(jd_local_, sunrise_hours(jd_local_, place))
+    prev = jd_local_ - 1
+    prev_set = clock_hours(prev, sunset_hours(prev, place))
+    mid = 0.5 * (rise + prev_set)
+    return 12 - mid if mid < 12 else mid - 12
+
+
+def day_hours(jd_local_, place) -> tuple:
+    """(sunrise, sunset) local hours of the civil date."""
+    return sunrise_hours(jd_local_, place), sunset_hours(jd_local_, place)

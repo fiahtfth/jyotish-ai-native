@@ -13,6 +13,7 @@ import swisseph as swe
 from jhora import const
 from jhora.panchanga import drik
 from jhora.horoscope.chart import charts
+from jhora.horoscope.chart import strength as jstrength
 
 from . import ephem
 from .settings import CalcSettings
@@ -144,3 +145,19 @@ def jplace(place) -> "drik.Place":
 def jdate(birth) -> "drik.Date":
     return drik.Date(birth.year, birth.month, birth.day)
 
+
+
+def cheshta_bala(jd_local: float, place) -> list:
+    """Chesta bala row (Sun..Saturn) from PyJHora's Ujjain-epoch mean-longitude tables.
+
+    Left on PyJHora: the tables round every digit of the day count, so a native mean-motion
+    computation differs by hundredths of a virupa and would change stored charts."""
+    return jstrength._cheshta_bala_new(jd_local, jplace(place), use_epoch_table=True)
+
+
+def ishta_phala(jd_local: float, place) -> list:
+    """PyJHora's Ishta phala row (Sun..Saturn), used by the precision layer's magnitude basis.
+
+    Left on PyJHora: it scores non-exalted planets from a fixed compound-relationship table
+    rather than the chart's own relationships, which a BPHS implementation would not reproduce."""
+    return jstrength._ishta_phala(jd_local, jplace(place))

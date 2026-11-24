@@ -19,6 +19,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: PYTHON_VERSION
+        value: "3.13.7"
       - key: JYOTISH_ENV
         value: prod
       - key: JYOTISH_DATABASE_URL

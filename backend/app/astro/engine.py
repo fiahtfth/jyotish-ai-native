@@ -13,12 +13,11 @@ from dataclasses import dataclass, replace
 
 import swisseph as swe
 
-from jhora.horoscope.chart import charts, strength
-
 from . import constants as K
 from . import ashtakavarga as native_av
 from . import ephem
 from . import relations
+from . import shadbala
 from . import vimshopaka
 from . import jhora_compat
 from . import jaimini as J
@@ -348,9 +347,9 @@ def _ashtakavarga_extras(bav, sav, planet_signs, occupied) -> dict:
     return out
 
 
-def _convergence_facts(jd, place, rasi) -> dict:
+def _convergence_facts(jd, place, rasi, shad) -> dict:
     """Additive facts for the convergence engine, each best-effort:
-    vimshopaka, bhava_bala (PyJHora, pending), compound_dignity. A missing key means the dependent
+    vimshopaka, bhava_bala, compound_dignity. A missing key means the dependent
     promise factor is reported NE (never fabricated)."""
     out = {}
     try:
@@ -360,7 +359,7 @@ def _convergence_facts(jd, place, rasi) -> dict:
     except Exception:
         log.exception("vimshopaka unavailable")
     try:
-        bb = strength.bhava_bala(jd, place)
+        bb = shadbala.bhava_bala(rasi, place, jd, shad[6])
         out["bhava_bala"] = {"virupas": [float(x) for x in bb[0]], "rupas": [float(x) for x in bb[1]],
                              "ratio": [float(x) for x in bb[2]],
                              "note": "index 0 = house 1; ratio = rupas / PyJHora minimum_bhava_bala_rupa"}
@@ -383,7 +382,7 @@ def _convergence_facts(jd, place, rasi) -> dict:
     return out
 
 
-def _depth_facts(facts, b, jd, place, dob, tob) -> dict:
+def _depth_facts(facts, b, jd, place, dob, tob, rasi=None) -> dict:
     """Additive depth facts (strength, dosha, varga discipline, bhava, special
     points, Jaimini depth, Narayana). Each is best-effort: a failure leaves its
     key absent rather than breaking the chart. Caller holds `calc_lock`."""
@@ -391,7 +390,7 @@ def _depth_facts(facts, b, jd, place, dob, tob) -> dict:
     from . import strength as graha_strength
     out = {}
     steps = (
-        ("strength", lambda: graha_strength.compute(facts, jd, place)),
+        ("strength", lambda: graha_strength.compute(facts, jd, place, rasi)),
         ("mangal_dosha", lambda: dosha.mangal_dosha(facts)),
         ("varga_reliability", lambda: varga_discipline.reliability(b)),
         ("special_points", lambda: special_points.compute(facts, jd, place, dob, tob)),
@@ -602,14 +601,15 @@ class ChartEngine:
 
         # shadbala (planetary strength) + bhava chalit houses — best effort
         try:
-            shad = strength.shad_bala(jd, jplace)
+            # Chesta bala still comes from PyJHora's epoch tables (see jhora_compat.cheshta_bala)
+            shad = shadbala.shadbala(rasi, jd, place, jhora_compat.cheshta_bala(jd, place))
         except Exception:
             shad = None
         try:
             # rows: [bhava_start_sign, (start, mid, end) longitudes, planet ids]
             # entries are ordered from the lagna bhava — index+1 is the chalit house
             bhava = {}
-            for i, entry in enumerate(charts.bhava_chart(jd, jplace)):
+            for i, entry in enumerate(shadbala.bhava_chalit(rasi)):
                 for pid in entry[2]:
                     if isinstance(pid, int) and pid in K.PLANET_NAMES:
                         bhava[K.PLANET_NAMES[pid]] = i + 1
@@ -618,7 +618,7 @@ class ChartEngine:
 
         # additive facts for the convergence engine; an absent key means the
         # dependent promise factor is reported NE (never fabricated)
-        extra = _convergence_facts(jd, jplace, rasi)
+        extra = _convergence_facts(jd, place, rasi, shad)
 
         cs = b.settings
         warnings = []
@@ -700,7 +700,7 @@ class ChartEngine:
         except Exception:
             log.exception("yoga detection failed")
             facts["yogas"] = []
-        facts.update(_depth_facts(facts, b, jd, jplace, dob, tob))
+        facts.update(_depth_facts(facts, b, jd, jplace, dob, tob, rasi))
         return facts
 
     # ---------- jaimini ----------
