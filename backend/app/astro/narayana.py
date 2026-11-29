@@ -10,7 +10,7 @@ sign; every period splits into twelve equal antardashas.
 Legacy variants (docs/PENDING_OUTPUT_CHANGES.md): the whole 24-period table (two 12-sign cycles, the
 second taking the 12 - n years left over) is built from the Tajika-style chart (legacy Lagna, snapped
 planets); dates come from the chart's dasha-year clock but every end is cross-checked against
-`start + years x year length` and replaced by it when 30 days or more apart; a child under a day is
+`start + years x year length` and replaced by it when more than 30 days apart; a child under a day is
 split proportionally; the co-lord comparison of Scorpio and Aquarius and the stronger-sign rules keep
 PyJHora's readings (see vimshopaka.stronger_colord).
 """
@@ -123,6 +123,20 @@ def stronger_rasi_from_chart(chart: dict, rasi1: int, rasi2: int) -> int:
     return rasi1 if d1 > d2 else rasi2
 
 
+def mahadasha_progression(chart: dict) -> tuple:
+    """(seed sign, the twelve Mahadasha signs in order): the seed is the stronger of the Lagna sign and
+    its 7th; Ketu in the seed sign selects the Ketu progression, else Saturn there the Saturn one."""
+    signs = _planet_signs(chart)
+    lagna = chart["L"][0]
+    seed = stronger_rasi_from_chart(chart, lagna, (lagna + 6) % 12)
+    table = NORMAL_PROGRESSION[seed]
+    if signs.get(KETU, -1) == seed:
+        table = KETU_EXCEPTION_PROGRESSION[seed]
+    elif signs.get(SATURN, -1) == seed:
+        table = SATURN_EXCEPTION_PROGRESSION[seed]
+    return seed, table
+
+
 def antardhasa_order(chart: dict, dhasa_rasi: int) -> list:
     """The twelve antardasha signs of a Mahadasha sign (PVR method): start at the sign holding the
     lord of the stronger of the sign and its 7th; forward from an odd start sign, backward from an
@@ -179,14 +193,7 @@ def periods(positions, jd_local: float, year_days: float, shift) -> list:
     for a chart [['L', (s, d)], [0, (s, d)] ... [8, ...]] born at `jd_local`; `year_days` = the chart's
     dasha-year length and `shift(ref_local_jd, years)` its clock."""
     chart = {p: pos for p, pos in positions}
-    signs = _planet_signs(chart)
-    lagna = chart["L"][0]
-    seed = stronger_rasi_from_chart(chart, lagna, (lagna + 6) % 12)
-    progression = NORMAL_PROGRESSION[seed]
-    if signs.get(KETU, -1) == seed:
-        progression = KETU_EXCEPTION_PROGRESSION[seed]
-    elif signs.get(SATURN, -1) == seed:
-        progression = SATURN_EXCEPTION_PROGRESSION[seed]
+    seed, progression = mahadasha_progression(chart)
     orders = {r: tuple(antardhasa_order(chart, r)) for r in range(12)}
     first = [float(dhasa_duration(chart, sign)) for sign in progression]
     rows = []

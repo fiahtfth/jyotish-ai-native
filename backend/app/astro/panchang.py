@@ -17,10 +17,10 @@ Two entry points, both deterministic and LLM-free:
 import re
 from datetime import date, datetime, timedelta
 
-from jhora import const, utils
-from jhora.panchanga import drik
+import swisseph as swe
 
 from .. import geo
+from . import almanac, ephem
 from . import constants as K
 from .engine import BirthInput
 from .precision import ADVERSE_TARAS, TARA_NAMES, nak_index, tara_of
@@ -48,7 +48,7 @@ VAARA_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 VAARA_LORDS = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus",
                "Saturn"]
 
-# Gauri choghadiya slot types — index matches drik's table
+# Gauri choghadiya slot types — index matches almanac.GAURI_DAY
 CHOGHADIYA_NAMES = ["Udveg", "Chara", "Laabha", "Amrit", "Kaala",
                     "Shubha", "Rog"]
 CHOGHADIYA_GOOD = {1, 2, 3, 5}          # Chara, Laabha, Amrit, Shubha
@@ -123,12 +123,12 @@ _SCAN_STEP_MIN = 15
 # ------------------------------------------------------------------ helpers
 
 def _jd_noon(d: date) -> float:
-    return utils.julian_day_number((d.year, d.month, d.day), (12, 0, 0))
+    return ephem.julian_day(d.year, d.month, d.day, 12, 0, 0)
 
 
 def place_of(birth: BirthInput):
-    return drik.Place(birth.place_label, birth.lat, birth.lon,
-                      birth.tz_offset)
+    return ephem.Place(birth.place_label, birth.lat, birth.lon,
+                       birth.tz_offset)
 
 
 def _hhmm(hours: float) -> str:
@@ -138,7 +138,7 @@ def _hhmm(hours: float) -> str:
 
 
 def _dms_to_hours(s: str) -> float:
-    """'HH:MM:SS' or drik's 'HH:MM:SS (±n)' (day offset) -> float hours."""
+    """'HH:MM:SS' or almanac's 'HH:MM:SS (±n)' (day offset) -> float hours."""
     parts = s.split()
     h, m, sec = parts[0].split(":")
     val = int(h) + int(m) / 60 + int(sec) / 3600
@@ -182,14 +182,14 @@ def _place_for_day(place, when: date):
     noon = datetime(when.year, when.month, when.day, 12)
     tz = geo.historical_utc_offset(place.latitude, place.longitude, noon,
                                  place.timezone)
-    return drik.Place(place.name, place.latitude, place.longitude, tz)
+    return ephem.Place(place.name, place.latitude, place.longitude, tz)
 
 
 def _choghadiya(jd: float, place) -> dict:
     """Gauri choghadiya — 8 day slots + 8 night slots, each typed
     Amrit/Shubha/Laabha/Chara (good) or Udveg/Kaala/Rog (avoid)."""
     day, night = [], []
-    for i, (gtype, start, end) in enumerate(drik.gauri_choghadiya(jd, place)):
+    for i, (gtype, start, end) in enumerate(almanac.gauri_choghadiya(jd, place)):
         entry = {"type": gtype, "name": CHOGHADIYA_NAMES[gtype],
                  "good": gtype in CHOGHADIYA_GOOD,
                  "start": start[:5], "end": end[:5]}
@@ -203,27 +203,27 @@ def daily_panchang(when: date, place, facts=None) -> dict:
     """Five limbs at local sunrise + day windows; personalized if `facts`."""
     place = _place_for_day(place, when)
     jd = _jd_noon(when)
-    sr = drik.sunrise(jd, place)
-    ss = drik.sunset(jd, place)
+    sr = almanac.sunrise(jd, place)
+    ss = almanac.sunset(jd, place)
     sr_jd = sr[2]
 
-    t_res = drik.tithi(sr_jd, place)
-    nak_res = drik.nakshatra(sr_jd, place)
-    yg_res = drik.yogam(sr_jd, place)
-    k_idx, k_start, k_end = drik.karana(sr_jd, place)
-    # drik can emit index 0 at an exact phase boundary — wrap to the last
+    t_res = almanac.tithi(sr_jd, place)
+    nak_res = almanac.nakshatra(sr_jd, place)
+    yg_res = almanac.yogam(sr_jd, place)
+    k_idx, k_start, k_end = almanac.karana(sr_jd, place)
+    # almanac can emit index 0 at an exact phase boundary — wrap to the last
     t_idx = (t_res[0] - 1) % 30 + 1
     n_idx = (nak_res[0] - 1) % 27 + 1
     y_idx = (yg_res[0] - 1) % 27 + 1
     k_idx = (k_idx - 1) % 60 + 1
     # the sunrise jd is second-rounded, which flips vedic_weekday's
     # before-sunrise comparison on ~half of all days — noon is unambiguous
-    vaara = drik.vaara(jd, place)
+    vaara = almanac.vaara(jd, place)
 
     # sidereal_longitude requires a UTC JD; sr_jd is local-style, so shift by tz
     jd_utc_sr = sr_jd - place.timezone / 24.0
-    moon_abs = drik.sidereal_longitude(jd_utc_sr, const._MOON) % 360
-    sat_sign = int(drik.sidereal_longitude(jd_utc_sr, const._SATURN) // 30)
+    moon_abs = ephem.sidereal_longitude(jd_utc_sr, swe.MOON) % 360
+    sat_sign = int(ephem.sidereal_longitude(jd_utc_sr, swe.SATURN) // 30)
 
     out = {
         "date": when.isoformat(),
@@ -242,11 +242,11 @@ def daily_panchang(when: date, place, facts=None) -> dict:
                    "start": _slot(k_start), "end": _slot(k_end)},
         "sunrise": _slot(sr[0]), "sunset": _slot(ss[0]),
         "windows": {
-            "rahu_kaalam": drik.raahu_kaalam(jd, place),
-            "yamaganda": drik.yamaganda_kaalam(jd, place),
-            "gulika": drik.gulikai_kaalam(jd, place),
-            "durmuhurta": drik.durmuhurtam(jd, place),
-            "abhijit": drik.abhijit_muhurta(jd, place),
+            "rahu_kaalam": almanac.raahu_kaalam(jd, place),
+            "yamaganda": almanac.yamaganda_kaalam(jd, place),
+            "gulika": almanac.gulikai_kaalam(jd, place),
+            "durmuhurta": almanac.durmuhurtam(jd, place),
+            "abhijit": almanac.abhijit_muhurta(jd, place),
         },
         "moon": {"sign": int(moon_abs // 30),
                  "sign_name": K.SIGN_NAMES[int(moon_abs // 30)]},

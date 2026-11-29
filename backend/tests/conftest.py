@@ -10,8 +10,6 @@ import pytest
 from app.config import settings
 from tests import jhora_oracle
 
-jhora_oracle.install()      # PyJHora oracles count dasha years like the app (a no-op without PyJHora)
-
 # Modules that exercise the legacy pillars/chat-analysis path.
 _PILLARS_MODULES = {
     "test_chat_llm_first",
@@ -26,3 +24,18 @@ _PILLARS_MODULES = {
 def _legacy_engine(monkeypatch, request):
     if request.module.__name__.rsplit(".", 1)[-1] in _PILLARS_MODULES:
         monkeypatch.setattr(settings, "ENGINE", "pillars")
+
+
+@pytest.fixture(scope="module")
+def oracle_hooks():
+    """PyJHora's dasha functions (the oracles of the dasha parity modules) count dasha years like the app
+    for the duration of the module; the runtime itself no longer patches PyJHora."""
+    if jhora_oracle.const is None:
+        yield
+        return
+    from app.astro import engine
+    jhora_oracle.install()
+    engine._applied = None            # the next apply() must re-run the wrapped sync
+    yield
+    jhora_oracle.uninstall()
+    engine._applied = None

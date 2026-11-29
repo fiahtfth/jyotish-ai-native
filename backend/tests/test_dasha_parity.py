@@ -24,6 +24,7 @@ from app.astro.engine import (BirthInput, _FIXED_YEAR_DAYS, _planet_positions, _
 from app.astro.settings import CalcSettings
 
 _N = int(os.environ.get("DASHA_PARITY_EXAMPLES", "12"))
+pytestmark = pytest.mark.usefixtures("oracle_hooks")
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 TOL = 1e-6
 

@@ -28,6 +28,7 @@ from app.astro.engine import apply, calc_lock, dasha_clock, dasha_year_days
 from app.astro.settings import CalcSettings
 
 _N = int(os.environ.get("TAJIKA_PARITY_EXAMPLES", "25"))
+pytestmark = pytest.mark.usefixtures("oracle_hooks")
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 
 FRAMES = [CalcSettings(), CalcSettings(center="topocentric", ayanamsa="TRUE_CITRA"),

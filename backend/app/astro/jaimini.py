@@ -436,6 +436,8 @@ def narayana_rows(rows) -> dict:
         a["end"] = b["start"]
     if mds:
         _, start, years = rows[-1]
+        # legacy: the last Mahadasha ends at 365.2425-day years whatever the chart's dasha-year setting
+        # (the other ends follow the chart's clock); known defect, listed in docs/PENDING_OUTPUT_CHANGES.md
         end = date(int(start[0]), int(start[1]), int(start[2])) + timedelta(days=float(years) * 365.2425)
         mds[-1]["end"] = end.isoformat()
     return {"periods": mds, "source": "PyJHora Narayana dasa (rasi chart, default method)",

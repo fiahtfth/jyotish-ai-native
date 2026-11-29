@@ -1,13 +1,13 @@
 """Special points: Bhrigu Bindu, Gulika / Mandi, Yogi / Avayogi, the nodal axis.
 
 Pure helpers take longitudes; `compute(facts, jd, place, dob, tob)` adds the
-PyJHora-derived Gulika/Mandi and is called by the engine under `calc_lock`.
+Gulika/Mandi (almanac, ported from PyJHora) and is called by the engine under `calc_lock`.
 
 Rules
 - SP.BHRIGU_BINDU: Rahu + ((Moon - Rahu) mod 360) / 2 — the zodiacal midpoint
   from Rahu to Moon. A modern, Nadi-derived technique (not in BPHS).
 - SP.GULIKA / SP.MANDI: Saturn's portion of the day/night (start / middle),
-  via PyJHora drik.gulika_longitude / maandi_longitude (BPHS ch.3 upagrahas;
+  via almanac.gulika_longitude / maandi_longitude, ported from PyJHora (BPHS ch.3 upagrahas;
   Phaladeepika ch.25).
 - SP.YOGI: Sun + Moon + 93deg20'; Yogi planet = nakshatra lord of that point,
   Duplicate Yogi = its sign lord; Avayogi point = Yogi + 186deg40', Avayogi
@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 
+from . import almanac
 from . import constants as K
 
 log = logging.getLogger(__name__)
@@ -67,8 +68,7 @@ def compute(facts: dict, jd=None, place=None, dob=None, tob=None) -> dict:
                          "axis": f"{p['Rahu']['house']}/{p['Ketu']['house']}", "rule": "SP.NODE_AXIS"}}
     if dob is not None and place is not None:
         try:
-            from jhora.panchanga import drik
-            for key, fn in (("gulika", drik.gulika_longitude), ("mandi", drik.maandi_longitude)):
+            for key, fn in (("gulika", almanac.gulika_longitude), ("mandi", almanac.maandi_longitude)):
                 s, d = fn(dob, tob, place)
                 out[key] = {**_pt(int(s) * 30 + float(d), lag), "rule": f"SP.{key.upper()}",
                             "source": "BPHS ch.3 upagrahas via PyJHora"}

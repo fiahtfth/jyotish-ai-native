@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from app.astro import (ashtakavarga as av, chesta, dasha_years, ephem, ishta, jaimini, matching, narayana,
+from app.astro import (almanac, ashtakavarga as av, chesta, dasha_years, ephem, ishta, jaimini, matching, narayana,
                        saham, shadbala, sudarshana, tajaka, vimshopaka)
 from app.astro import strength as app_strength
 from app.astro.ephem import EphemerisError
@@ -251,6 +251,20 @@ def test_narayana_fixture_covers_modes_and_frames():
     assert {g["settings"]["dasha_year"] for g in NARAYANA} == set(dasha_modes())
     assert {g["settings"]["center"] for g in NARAYANA} == {"geocentric", "topocentric"}
     assert any(g["birth"][1] < 0 for g in NARAYANA) and any(g["birth"][1] > 55 for g in NARAYANA)
+    kinds = {"normal": 0, "saturn": 0, "ketu": 0}
+    for g in NARAYANA:
+        cs = CalcSettings.from_dict(g["settings"])
+        ephem.apply_frame(cs)
+        jd, lat, lon, tz = g["birth"]
+        chart = {p: pos for p, pos in tajaka.chart_at(jd, ephem.Place("x", lat, lon, tz))}
+        seed, table = narayana.mahadasha_progression(chart)
+        if table == narayana.NORMAL_PROGRESSION[seed]:
+            kinds["normal"] += 1
+        elif table == narayana.KETU_EXCEPTION_PROGRESSION[seed]:
+            kinds["ketu"] += 1
+        else:
+            kinds["saturn"] += 1
+    assert kinds["saturn"] >= 1 and kinds["ketu"] >= 5 and kinds["normal"] >= 20, kinds
 
 
 @pytest.mark.parametrize("case", range(len(NARAYANA)))
@@ -272,3 +286,115 @@ def test_narayana_matches_frozen_values(case):
     # the grouped view, including the last period's end taken at 365.2425-day years whatever the
     # chart's dasha-year setting (a legacy defect kept in jaimini.narayana_rows)
     assert json.loads(json.dumps(jaimini.narayana_rows(rows))) == g["grouped"]
+
+
+# ------------------------------------------------------------------ Narayana: co-lord rule 5a, Saturn / Ketu exceptions
+
+NARAYANA_SYNTHETIC = _load("narayana_synthetic_golden.json")
+
+
+def _synthetic_chart(g):
+    return {p: tuple(pos) for p, pos in g["positions"]}
+
+
+def test_narayana_synthetic_fixture_coverage():
+    kinds = [g["kind"] for g in NARAYANA_SYNTHETIC]
+    assert kinds.count("5a") >= 8 and kinds.count("saturn") >= 3 and kinds.count("ketu") >= 3
+    for g in NARAYANA_SYNTHETIC:
+        chart = _synthetic_chart(g)
+        if g["kind"] == "5a":
+            from app.astro import vimshopaka
+            assert g["decisive_signs"]
+            for sign in g["decisive_signs"]:
+                # the longer-Narayana-period rule (5a) must actually change the co-lord chosen
+                with_5a = vimshopaka.stronger_colord(chart, sign, None, lambda s: narayana.dhasa_duration(chart, s))
+                without = vimshopaka.stronger_colord(chart, sign, None, None)
+                assert with_5a != without
+        if g["kind"] == "saturn":
+            assert chart[6][0] == g["seed"] and chart[8][0] != g["seed"]
+            assert g["progression"] == narayana.SATURN_EXCEPTION_PROGRESSION[g["seed"]]
+        if g["kind"] == "ketu":
+            assert chart[8][0] == g["seed"]
+            assert g["progression"] == narayana.KETU_EXCEPTION_PROGRESSION[g["seed"]]
+
+
+@pytest.mark.parametrize("case", range(len(NARAYANA_SYNTHETIC)))
+def test_narayana_synthetic_charts_match_frozen_values(case):
+    g = NARAYANA_SYNTHETIC[case]
+    chart = _synthetic_chart(g)
+    assert [narayana.antardhasa_order(chart, s) for s in range(12)] == g["orders"]
+    assert [narayana.dhasa_duration(chart, s) for s in range(12)] == g["durations"]
+    seed, table = narayana.mahadasha_progression(chart)
+    assert seed == g["seed"] and list(table) == g["progression"]
+
+
+# ------------------------------------------------------------------ almanac (panchanga primitives)
+
+ALMANAC = _load("almanac_golden.json")
+
+
+def _out(fn):
+    try:
+        return {"ok": json.loads(json.dumps(fn()))}
+    except Exception as e:                   # the frozen value records which error PyJHora gave
+        return {"err": type(e).__name__}
+
+
+def test_almanac_fixture_covers_the_hard_cases():
+    cases = ALMANAC["cases"]
+    assert len(cases) >= 100
+    assert {c["frame"] for c in cases} == {0, 1, 2}
+    assert {c["vaara"]["ok"] for c in cases if "ok" in c["vaara"]} == set(range(7))
+    assert {len(c["durm"]["ok"]) for c in cases if "ok" in c["durm"]} == {2, 4}
+    polar = [c for c in cases if c["name"] in ("Tromso", "Longyearbyen")]
+    assert len(polar) >= 10 and any("err" in c["asc"] for c in polar)        # Placidus fails above the circle
+    assert any(c["sunrise"]["ok"][0] < -1e6 for c in polar if "ok" in c["sunrise"])   # the legacy garbage clock
+    lm = [c["lunar_month"]["ok"] for c in cases if "ok" in c["lunar_month"]] + [e["lm"] for e in ALMANAC["lunar_extra"]]
+    assert sum(1 for m in lm if m[1]) >= 4 and sum(1 for m in lm if m[2]) >= 4      # adhika and nija months
+    assert any(m[3] for m in lm)                                                      # a kshaya month
+    assert any(c["nakshatra"]["ok"][2] < 0 for c in cases if "ok" in c["nakshatra"])  # start from the previous day
+    assert sum(1 for c in cases if c["upagraha"] and any(u["tob"][0] < 6 or u["tob"][0] >= 18 for u in c["upagraha"])) >= 20
+    assert any("(" in t for c in cases if "ok" in c["durm"] for t in c["durm"]["ok"])   # day-offset suffix
+
+
+@pytest.mark.parametrize("case", range(len(ALMANAC["cases"])))
+def test_almanac_matches_frozen_values(case):
+    g = ALMANAC["cases"][case]
+    jd, lat, lon, tz = g["birth"]
+    place = ephem.Place("x", lat, lon, tz)
+    ephem.apply_frame(FRAMES[g["frame"]])
+    sr = g["sr_jd"]
+    assert _out(lambda: almanac.sunrise(jd, place)) == g["sunrise"]
+    assert _out(lambda: almanac.sunset(jd, place)) == g["sunset"]
+    assert _out(lambda: almanac.vaara(jd, place)) == g["vaara"]
+    assert _out(lambda: almanac.raahu_kaalam(jd, place)) == g["raahu"]
+    assert _out(lambda: almanac.yamaganda_kaalam(jd, place)) == g["yama"]
+    assert _out(lambda: almanac.gulikai_kaalam(jd, place)) == g["gulikai"]
+    assert _out(lambda: almanac.durmuhurtam(jd, place)) == g["durm"]
+    assert _out(lambda: almanac.abhijit_muhurta(jd, place)) == g["abhijit"]
+    assert _out(lambda: almanac.gauri_choghadiya(jd, place)) == g["chog"]
+    assert _out(lambda: almanac.tithi(sr, place)) == g["tithi"]
+    assert _out(lambda: almanac.nakshatra(sr, place)) == g["nakshatra"]
+    assert _out(lambda: almanac.yogam(sr, place)) == g["yogam"]
+    assert _out(lambda: almanac.karana(sr, place)) == g["karana"]
+    assert _out(lambda: almanac.tithi(jd, place)) == g["tithi_noon"]
+    assert _out(lambda: almanac.lunar_month(sr, place)) == g["lunar_month"]
+    assert _out(lambda: almanac.ascendant(jd, place)) == g["asc"]
+    y, m, d = g["ymd"]
+    dob = type("D", (), {"year": y, "month": m, "day": d})
+    for u in g["upagraha"]:
+        tob = tuple(u["tob"])
+        assert _out(lambda: [almanac.gulika_longitude(dob, tob, place),
+                             almanac.maandi_longitude(dob, tob, place)]) == u["res"]
+
+
+@pytest.mark.parametrize("case", range(len(ALMANAC["lunar_extra"])))
+def test_almanac_lunar_month_edge_months_match_frozen_values(case):
+    g = ALMANAC["lunar_extra"][case]
+    ephem.apply_frame(CalcSettings())
+    assert almanac.lunar_month(g["sr"], ephem.Place("x", 28.61, 77.21, 5.5)) == g["lm"]
+
+
+def test_almanac_clock_strings_match_frozen_to_dms_values():
+    for hours, text in ALMANAC["to_dms"]:
+        assert almanac.clock_string(hours) == text

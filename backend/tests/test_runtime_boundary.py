@@ -11,9 +11,6 @@ APP = Path(__file__).resolve().parents[1] / "app"
 
 ALLOWLIST = {
     "astro/jhora_compat.py",
-    "astro/muhurta.py",
-    "astro/panchang.py",
-    "astro/special_points.py",
 }
 
 
@@ -73,3 +70,15 @@ def test_no_indirect_jhora_access_through_app_modules():
                 if isinstance(v, ast.Name) and v.id in _APP_MODULES:
                     bad.append(f"{path.relative_to(APP).as_posix()}:{node.lineno} {v.id}.{node.attr}")
     assert not bad, bad
+
+
+def test_runtime_never_touches_pyjhora_dasha_year_hooks():
+    """The dasha-year helpers PyJHora's dasha functions read (and the app once patched) are gone from
+    app/; the dasha parity tests install them for themselves (tests/jhora_oracle.py)."""
+    import re
+    pattern = re.compile(r"dhasa_year|_get_dhasa|const\.dhasa")
+    hits = [f"{path.relative_to(APP).as_posix()}:{n}"
+            for path in APP.rglob("*.py")
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if pattern.search(line)]
+    assert not hits, hits

@@ -152,7 +152,7 @@ Native in `app/astro/sudarshana.py`, `saham.py` and the tables in `matching.py` 
 "ported from PyJHora ..., AGPL-3.0" comment). Legacy variants a correct implementation would change:
 
 - **Sudarshana period ends are cross-checked against a tropical-year estimate.** Every end date is
-  replaced by `start + years x 365.24219` when it is 30 days or more away from the chart's own
+  replaced by `start + years x 365.24219` when it is more than 30 days away from the chart's own
   dasha-year result. For a savana_360 chart the 12-year cycle therefore uses 365.24219-day years (the
   cycle of 12 x 360 days is 63 days short) while its one-year children keep the 360-day year. A child
   under a day is split proportionally. A date before birth is clamped to birth.
@@ -190,8 +190,8 @@ rules; AGPL-3.0 provenance comments). `facts["narayana"]` is built from it via `
   (julian, sidereal, savana_360, true years ...). The other period ends follow the chart's clock. Correct:
   end it on the chart's own clock. Impact: the last period's reported end date can be off by up to about
   two months for a 360-day savana chart (12-year period) and by days for the other modes.
-- **Every end is cross-checked against `start + years x year length`** and replaced by it when 30 days
-  or more apart; a child under a day is split proportionally; a swisseph or convergence error in the
+- **Every end is cross-checked against `start + years x year length`** and replaced by it when more than 30
+  days apart; a child under a day is split proportionally; a swisseph or convergence error in the
   clock silently falls back to the naive end (PyJHora caught every exception; the port catches only
   `swisseph.Error` and `EphemerisError`).
 - **Stronger-sign rules** keep PyJHora's: rule 1 counts planets (nodes included, the Lagna not), rule 2
@@ -213,3 +213,42 @@ rules; AGPL-3.0 provenance comments). `facts["narayana"]` is built from it via `
 `_get_dhasa_start_jd`) or sets `const.dhasa_year_duration_default`: nothing in the runtime reads them.
 The parity tests that still use PyJHora's dasha functions as oracles install the same hooks from
 `tests/jhora_oracle.py` (wrapped around `jhora_compat.sync` by `tests/conftest.py`; a no-op without PyJHora).
+
+## Phase 5 review follow-ups
+
+- **`jaimini.narayana_rows` source string** (`facts["narayana"]["source"]`): currently
+  `"PyJHora Narayana dasa (rasi chart, default method)"`; future wording once PyJHora is gone, for
+  example `"Narayana dasa (rasi chart, PVR method)"`. Unchanged for now (stored with charts).
+
+## Panchang, muhurta, Gulika / Maandi (phase 6): ported from PyJHora, byte-identical
+
+Native in `app/astro/almanac.py` (AGPL-3.0 provenance comments); `panchang.py`, `muhurta.py` and
+`special_points.py` no longer import PyJHora. Quirks kept as they were:
+
+- **Polar day / night**: where the Sun does not rise or set Swiss Ephemeris reports status -2 and time 0.0;
+  sunrise / sunset take that as a real time, giving a huge negative clock reading (about -5.9e7 hours).
+  Every window and the five limbs built on it are meaningless there, and some paths raise (Placidus Lagna
+  above the polar circle: `swisseph.houses_ex: error`). Correct: report "no sunrise" instead.
+  (`ephem.sunrise_hours` used by the strength code raises instead; the two are deliberately not shared.)
+- **Clock strings (`to_dms`)**: a negative time under one hour prints with a signed minute ('00:-30:00');
+  a seconds / minutes carry can print hour 24 without a day suffix; hours outside 0..23 get ' (+n)' / ' (-n)'.
+- **Nakshatra** looks sunrise up for the civil date of the *UT* instant and then feeds the sunrise instant
+  (a local JD) to the ephemeris as if it were UT: wrong by the timezone offset, and for sunrise before the
+  offset (Kolkata in summer) the previous day's sunrise is used. The start time is the previous day's end
+  negated (when it is before 24:00).
+- **Tithi / yoga** end times use the Moon's and Sun's daily speeds at the instant (not the day's span), a
+  follow-up tithi / yoga after midnight reuses the first instant's clock hour, and a phase exactly on a
+  boundary divides by zero (ZeroDivisionError). The panchang then wraps tithi / nakshatra / yoga / karana
+  index 0 to the last.
+- **Dur muhurta**: Tuesday's second slot is the 5th night muhurta from sunset, other weekdays use the
+  daytime muhurtas; Saturday's single slot spans two.
+- **Lunar month** (adhika / nija / kshaya) is derived from the Sun's sign at the bounding new moons found
+  by 17-point Lagrange interpolation; muhurta treats any exception as "not adhika" (pre-existing handler),
+  and `almanac.lunar_month` warns on an unexpected sankranti count.
+- **Rahu in the muhurta scan** is always the true node (PyJHora's `const._RAHU`), even for charts using
+  the mean node; the Lagna there is the Placidus-with-true-position call (differs from the engine's Lagna
+  by up to ~0.01 degree for TRUE_CITRA).
+- **Gulika / Maandi** use the weekday ruler's eighth of the day (night eighths before sunrise or after
+  sunset), snapped to the next sign within one arc second of a sign end. The output `source` string still
+  says "via PyJHora"; reword it together with the other source strings in the final output change.
+- **Tithi before the Mahabharata date** (JD < 588465) shifts the count by one; kept, unreachable in practice.

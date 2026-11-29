@@ -25,10 +25,10 @@ tithi lists other than vivah vary between texts and are marked False.
 import threading
 from datetime import date, datetime, timedelta
 
-from jhora import const, utils
-from jhora.panchanga import drik
+import swisseph as swe
 
 from .. import geo
+from . import almanac, ephem
 from . import constants as K
 from . import panchang as P
 from .engine import apply, calc_lock
@@ -143,15 +143,15 @@ def _cat(rule_id: str, **extra) -> dict:
 
 # ------------------------------------------------------------------ location helpers
 
-def place_for(lat: float, lon: float, name: str, on: date) -> "drik.Place":
+def place_for(lat: float, lon: float, name: str, on: date) -> "ephem.Place":
     fallback = round(lon / 15.0 * 2) / 2
     tz = geo.historical_utc_offset(lat, lon, datetime(on.year, on.month, on.day, 12), fallback)
-    return drik.Place(name or "Location", lat, lon, tz)
+    return ephem.Place(name or "Location", lat, lon, tz)
 
 
 def _slow_retro(jd_utc: float, planet) -> bool:
-    a = drik.sidereal_longitude(jd_utc, planet)
-    b = drik.sidereal_longitude(jd_utc + 0.5, planet)
+    a = ephem.sidereal_longitude(jd_utc, planet)
+    b = ephem.sidereal_longitude(jd_utc + 0.5, planet)
     return ((b - a + 180) % 360 - 180) < 0
 
 
@@ -164,20 +164,20 @@ def _hm(h: float) -> str:
 
 def _day_context(on: date, place, settings_birth=None) -> dict:
     jd = P._jd_noon(on)
-    sr = drik.sunrise(jd, place)
-    ss = drik.sunset(jd, place)
-    vaara = drik.vaara(jd, place)
+    sr = almanac.sunrise(jd, place)
+    ss = almanac.sunset(jd, place)
+    vaara = almanac.vaara(jd, place)
 
     def span(pair):
         return (P._dms_to_hours(pair[0]), P._dms_to_hours(pair[1]))
-    w = {"X-RAHU": span(drik.raahu_kaalam(jd, place)),
-         "X-YAMA": span(drik.yamaganda_kaalam(jd, place)),
-         "X-GULIKA": span(drik.gulikai_kaalam(jd, place))}
-    dm = drik.durmuhurtam(jd, place)
+    w = {"X-RAHU": span(almanac.raahu_kaalam(jd, place)),
+         "X-YAMA": span(almanac.yamaganda_kaalam(jd, place)),
+         "X-GULIKA": span(almanac.gulikai_kaalam(jd, place))}
+    dm = almanac.durmuhurtam(jd, place)
     durm = [(P._dms_to_hours(dm[i]), P._dms_to_hours(dm[i + 1])) for i in range(0, len(dm) - 1, 2)]
-    ab = drik.abhijit_muhurta(jd, place)
+    ab = almanac.abhijit_muhurta(jd, place)
     try:
-        adhik = bool(drik.lunar_month(sr[2], place)[1])
+        adhik = bool(almanac.lunar_month(sr[2], place)[1])
     except Exception:
         adhik = False
     jd_utc = jd - place.timezone / 24
@@ -192,8 +192,8 @@ def _day_context(on: date, place, settings_birth=None) -> dict:
     return {"date": on, "place": place, "jd": jd, "vaara": vaara,
             "sunrise": sr[0], "sunset": ss[0], "windows": w, "durm": durm,
             "abhijit": span(ab), "adhik": adhik,
-            "jup_retro": _slow_retro(jd_utc, const._JUPITER),
-            "ven_retro": _slow_retro(jd_utc, const._VENUS),
+            "jup_retro": _slow_retro(jd_utc, swe.JUPITER),
+            "ven_retro": _slow_retro(jd_utc, swe.VENUS),
             "choghadiya": chog_day + [(a if a >= 12 else a + 24, b if b > a else b + 24, g, n)
                                       for a, b, g, n in chog_night]}
 
@@ -204,7 +204,7 @@ def _in(t0: float, t1: float, spans) -> bool:
 
 # ------------------------------------------------------------------ one step
 
-_PL = [const._SUN, const._MOON, const._MARS, const._MERCURY, const._JUPITER, const._VENUS, const._SATURN]
+_PL = [swe.SUN, swe.MOON, swe.MARS, swe.MERCURY, swe.JUPITER, swe.VENUS, swe.SATURN]
 
 
 def _step_state(day: dict, hour: float) -> dict:
@@ -212,14 +212,14 @@ def _step_state(day: dict, hour: float) -> dict:
     d = day["date"]
     h = int(hour)
     mnt = int(round((hour - h) * 60))
-    jd_local = utils.julian_day_number((d.year, d.month, d.day), (h % 24, mnt % 60, 0)) + (1 if h >= 24 else 0)
+    jd_local = ephem.julian_day(d.year, d.month, d.day, h % 24, mnt % 60, 0) + (1 if h >= 24 else 0)
     jd_utc = jd_local - place.timezone / 24
-    lon = [drik.sidereal_longitude(jd_utc, p) % 360 for p in _PL]
-    rahu = drik.sidereal_longitude(jd_utc, const._RAHU) % 360
+    lon = [ephem.sidereal_longitude(jd_utc, p) % 360 for p in _PL]
+    rahu = ephem.sidereal_longitude(jd_utc, almanac.RAHU_BODY) % 360
     lon += [rahu, (rahu + 180) % 360]
     sun, moon = lon[0], lon[1]
     elong = (moon - sun) % 360
-    asc = drik.ascendant(jd_local, place)
+    asc = almanac.ascendant(jd_local, place)
     lagna_sign = int(asc[0])
     return {"lon": lon, "sun": sun, "moon": moon,
             "tithi": int(elong // 12) + 1, "karana": int(elong // 6) + 1,

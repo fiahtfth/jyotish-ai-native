@@ -7,7 +7,7 @@ house; a house divides into twelve equal antardashas.
 
 Legacy variants (docs/PENDING_OUTPUT_CHANGES.md): the period boundaries are the dasha-year clock of
 the chart (fixed days or the Sun's own progression) but every end date is cross-checked against a
-naive tropical-year estimate (365.24219 d) and replaced by it when 30 days or more apart (this makes
+naive tropical-year estimate (365.24219 d) and replaced by it when more than 30 days apart (this makes
 the 12-year cycle of a 360-day savana chart use 365.24219-day years); a child shorter than a day is
 split proportionally. The running search starts at birth and clamps a date before birth to birth.
 """

@@ -20,6 +20,7 @@ from app.astro.engine import BirthInput, apply, calc_lock, dasha_clock
 from app.astro.settings import CalcSettings
 
 _N = int(os.environ.get("SUDARSHANA_PARITY_EXAMPLES", "30"))
+pytestmark = pytest.mark.usefixtures("oracle_hooks")
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 FRAMES = [CalcSettings(), CalcSettings(center="topocentric", ayanamsa="TRUE_CITRA"),
           CalcSettings(positions="apparent", node="true", ayanamsa="LAHIRI_1940")]
