@@ -1,9 +1,9 @@
-"""Frozen golden values for the native strength / Tajika code. Needs neither PyJHora nor the engine.
+"""Frozen golden values for the native strength / Tajika code. Needs no PyJHora.
 
 The fixtures in tests/fixtures were generated from the native code after asserting equality with
 PyJHora; these tests keep that equality alive once PyJHora is gone. This file must never import
-`jhora`, `jhora_compat` or `app.astro.engine` (tests/test_golden_native_isolated.py checks it by
-running it with PyJHora blocked).
+`jhora` (tests/test_golden_native_isolated.py checks it by running this file and
+test_panchang_golden.py with PyJHora blocked).
 """
 import json
 import os

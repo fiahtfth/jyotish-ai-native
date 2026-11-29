@@ -1,7 +1,7 @@
 """Native Shadbala, Bhava Bala and bhava chalit against PyJHora (oracle only).
 
 Oracle calls and the native calls that read swisseph state run under calc_lock after apply(cs).
-Chesta bala (and PyJHora's Ishta phala) stay on PyJHora (see jhora_compat), so the native total
+Chesta bala (and PyJHora's Ishta phala) stay on PyJHora (see tests/jhora_oracle.py), so the native total
 is fed the oracle's own Chesta row.
 
 Where the app deliberately keeps a PyJHora reading (documented as "legacy variant" in
@@ -23,7 +23,8 @@ from hypothesis import HealthCheck, example, given, settings, strategies as st
 from jhora.horoscope.chart import charts
 from jhora.horoscope.chart import strength as jstrength
 
-from app.astro import ephem, jhora_compat, shadbala, strength as app_strength
+from tests import jhora_oracle
+from app.astro import ephem, shadbala, strength as app_strength
 from app.astro.ephem import EphemerisError
 from app.astro.engine import _rasi_positions, apply, calc_lock
 from app.astro.settings import CalcSettings
@@ -76,7 +77,7 @@ def _case(m, cs):
     y, mo, d, hour, lat, lon, tz = m
     jd = ephem.julian_day(y, mo, d) + hour / 24.0
     place = ephem.Place("x", lat, lon, tz)
-    jp = jhora_compat.jplace(("x", lat, lon, tz))
+    jp = jhora_oracle.jplace(("x", lat, lon, tz))
     return jd, place, jp
 
 
@@ -279,7 +280,7 @@ def test_unsnapped_engine_positions_match_pyjhora(case):
     from app.astro import vimshopaka
     cs = CalcSettings()
     jd, lat, lon, tz = case["birth"]
-    place, jp = ephem.Place("x", lat, lon, tz), jhora_compat.jplace(("x", lat, lon, tz))
+    place, jp = ephem.Place("x", lat, lon, tz), jhora_oracle.jplace(("x", lat, lon, tz))
     with calc_lock:
         apply(cs)
         rasi = _rasi_positions(jd - tz / 24.0, place, cs)[0]

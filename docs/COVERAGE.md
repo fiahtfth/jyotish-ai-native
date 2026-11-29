@@ -4,8 +4,8 @@ The public coverage page reads the [versioned intent registry](../backend/data/i
 
 | Area | Status | Evidence or remaining work |
 | --- | --- | --- |
-| Birth chart and vargas | Partial | The app computes D1 from Swiss Ephemeris UT calls and derives D1 through D60 with versioned, half-open divisional rules. Both node frames and changes in Chara years and karaka ranks are checked. PyJHora remains in several runtime modules. |
-| Vimshottari | Partial | Fixed-year MD, AD and active PD boundaries use the app's own UT calculations. New default profiles use a 365.25-day year. Existing default profiles retain the documented tropical convention. Variable solar-year modes still use the library adapter. Full exported PD timelines and independent parity remain open. |
+| Birth chart and vargas | Partial | The app computes D1 from Swiss Ephemeris UT calls and derives D1 through D60 with versioned, half-open divisional rules. Both node frames and changes in Chara years and karaka ranks are checked. The runtime no longer imports PyJHora: strength, Tajika, Sudarshana, sahams, Narayana, panchang and muhurta are native ports with parity tests and frozen fixtures. |
+| Vimshottari | Partial | Fixed-year MD, AD and active PD boundaries use the app's own UT calculations. New default profiles use a 365.25-day year. Existing default profiles retain the documented tropical convention. Variable solar-year modes (true tropical and true sidereal) use the app's own solar-arc clock in `dasha_years.py`. Full exported PD timelines and independent parity remain open. |
 | Mode B | Partial | DMS, decimal, Hindi sign names and common hyphenated degree rows are parsed. Varga and pada alternatives propagate from source precision. Independent exports and the combined degree-table and birth-detail workflow remain open. |
 | Birth-time sensitivity | Partial | Varga and Moon-pada stable windows are available in the dashboard. Past-event checks and candidate rectification are available. Independent oracle fixtures and a consolidated candidate-review view remain open. |
 | Advanced settings | Partial | Calculation settings and named schemes are exposed in chart output. Some school and ayanamsa alternatives and exact external-preset verification remain open. |
@@ -16,7 +16,7 @@ The public coverage page reads the [versioned intent registry](../backend/data/i
 | Safety and privacy | Partial | Shared charts require recorded permission, automated outcome follow-ups require opt-in, and distress and pregnancy forecasting are handled before the model. Existing account export and deletion are available. Encryption-at-rest verification and DPDP compliance review remain open. |
 | Panchanga and matching | Partial | Panchanga and existing muhurta calculations are available. Source-verified task rule packs, synastry and Ashtakoota remain open. |
 | Prospective evaluation | Partial | Forecast records include frozen criteria and versions. The holdout runner reports a development base rate, timing error, and reliability metrics when pre-window probabilities are supplied. Independent verified birth-time data, shuffled-chart comparisons and probability calibration remain open. |
-| Verification corpus | Partial | The app tests the Bhadohi snapshot and uses PyJHora as a divisional sign oracle. The target of 50 independent Jagannatha Hora and Drik Panchang exports and 50 labelled questions per Phase 1 intent remains open. |
+| Verification corpus | Partial | The app tests the Bhadohi snapshot and uses PyJHora (a test-only dependency, `backend/requirements-dev.txt`) as the oracle of the parity tests (divisional signs, strength, Tajika, dashas, panchang) and compares the native code with frozen golden fixtures that run without it. The target of 50 independent Jagannatha Hora and Drik Panchang exports and 50 labelled questions per Phase 1 intent remains open. |
 
 ## Synthetic specificity
 

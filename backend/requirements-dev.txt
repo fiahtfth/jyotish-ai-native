@@ -1,0 +1,6 @@
+# Test and tooling dependencies; the deployed app installs only requirements.txt.
+-r requirements.txt
+# PyJHora is a test-only oracle for the parity tests (the app no longer imports it).
+pyjhora==5.0.0
+pytest>=8.0
+hypothesis>=6

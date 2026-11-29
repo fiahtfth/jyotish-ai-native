@@ -21,7 +21,8 @@ from jhora import utils
 from jhora.horoscope.chart import charts
 from jhora.panchanga import drik
 
-from app.astro import ephem, jhora_compat, kp
+from tests import jhora_oracle
+from app.astro import ephem, kp
 from app.astro.engine import _rasi_positions, apply, calc_lock
 from app.astro.settings import AYANAMSAS, CalcSettings, NODES, POSITIONS, CENTERS
 
@@ -41,7 +42,7 @@ zones = st.sampled_from([-8.0, -5.0, 0.0, 1.0, 5.5, 5.75, 8.0, 9.5])
 
 
 def _places(lat, lon, tz):
-    return ephem.Place("t", lat, lon, tz), jhora_compat.jplace(("t", lat, lon, tz))
+    return ephem.Place("t", lat, lon, tz), jhora_oracle.jplace(("t", lat, lon, tz))
 
 
 def _lagna_tol(cs):
@@ -184,7 +185,7 @@ def test_jd_local_and_ut_follow_birth_offset():
 def test_place_is_a_four_tuple_with_zero_elevation():
     p = ephem.Place("n", 1.0, 2.0, 3.0)
     assert tuple(p) == ("n", 1.0, 2.0, 3.0) and p.elevation == 0.0
-    assert isinstance(jhora_compat.jplace(p), drik.Place)
+    assert isinstance(jhora_oracle.jplace(p), drik.Place)
 
 
 @given(st.floats(0, 360, exclude_max=True, allow_nan=False))
@@ -229,7 +230,7 @@ def test_return_jd_topocentric_equals_pyjhora_path():
     for k in (1, 3):
         with calc_lock:
             apply(b.settings)
-            want = drik.next_solar_date(ephem.jd_local(b), jhora_compat.jplace(("x", b.lat, b.lon, b.tz_offset)),
+            want = drik.next_solar_date(ephem.jd_local(b), jhora_oracle.jplace(("x", b.lat, b.lon, b.tz_offset)),
                                         years=k + 1)
         assert varsha.return_jd(b, k) == want
 

@@ -10,7 +10,6 @@ bcrypt==4.0.1
 python-multipart>=0.0.9
 httpx>=0.27
 python-dotenv>=1.0
-pyjhora==5.0.0
 pyswisseph>=2.10
 geocoder>=1.38
 geopy>=2.4
@@ -22,6 +21,4 @@ requests>=2.31
 certifi>=2023.0
 psycopg2-binary>=2.9
 sentry-sdk[fastapi]>=2.0
-pytest>=8.0
-hypothesis>=6
 reportlab>=4.0

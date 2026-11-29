@@ -22,7 +22,8 @@ import swisseph as swe
 from .. import geo
 from . import almanac, ephem
 from . import constants as K
-from .engine import BirthInput
+from .engine import BirthInput, apply, calc_lock
+from .settings import CalcSettings
 from .precision import ADVERSE_TARAS, TARA_NAMES, nak_index, tara_of
 
 # ------------------------------------------------------------------ name tables
@@ -199,8 +200,21 @@ def _choghadiya(jd: float, place) -> dict:
 
 # ------------------------------------------------------------------ panchang
 
-def daily_panchang(when: date, place, facts=None) -> dict:
-    """Five limbs at local sunrise + day windows; personalized if `facts`."""
+def daily_panchang(when: date, place, facts=None, settings=None) -> dict:
+    """Five limbs at local sunrise + day windows; personalized if `facts`.
+
+    Runs under `calc_lock` in the calculation frame of `settings` (default: the frame the chart `facts`
+    were computed in; with neither, the frame applied last)."""
+    chart_frame = ((facts or {}).get("meta") or {}).get("calc_settings")
+    if settings is None and chart_frame:
+        settings = CalcSettings.from_dict(chart_frame)
+    with calc_lock:
+        if settings is not None:
+            apply(settings)
+        return _daily_panchang(when, place, facts)
+
+
+def _daily_panchang(when: date, place, facts) -> dict:
     place = _place_for_day(place, when)
     jd = _jd_noon(when)
     sr = almanac.sunrise(jd, place)

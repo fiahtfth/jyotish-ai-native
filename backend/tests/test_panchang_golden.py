@@ -1,11 +1,12 @@
 """Frozen daily panchang, muhurta day context / step state and muhurta scan (tests/fixtures/panchang_golden.json).
 
-Generated from the code as it stood while PyJHora still computed these values (byte-identical to the
-HEAD of the commit before the panchanga port); keeps that equality alive without PyJHora.
+Generated with the code at the commit before the panchanga port, when PyJHora still computed these
+values (the native port reproduces them byte for byte); keeps that equality alive without PyJHora, and
+runs with PyJHora blocked (tests/test_golden_native_isolated.py).
 """
 import json
 import os
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -52,10 +53,13 @@ def test_muhurta_scan_matches_frozen_values(i):
     g = G["scan"][i]
     pn, lat, lon = g["place"]
     with calc_lock:
-        got = muhurta.scan(g["event"], date(2025, 2, 1), date(2025, 2, 4), lat, lon, pn,
+        start = date(2025, 3, 8) if pn == "NewYork" else date(2025, 2, 1)          # the New York run spans the US DST change
+        got = muhurta.scan(g["event"], start, start + timedelta(days=3), lat, lon, pn,
                            native_facts=None, settings=FRAMES[g["frame"]])
     assert _j(got) == g["out"]
 
 
-def test_panchang_fixture_covers_polar_and_dst_places():
-    assert {p["place"][0] for p in G["panchang"]} >= {"Tromso", "Auckland", "NewYork", "Kolkata"}
+def test_panchang_fixture_covers_polar_dst_and_lunar_edge_dates():
+    assert {p["place"][0] for p in G["panchang"]} >= {"Tromso", "Auckland", "NewYork", "Kolkata", "London"}
+    dates = {(p["place"][0], p["date"]) for p in G["panchang"]}
+    assert {("Kolkata", "1963-11-20"), ("NewYork", "2025-03-09"), ("London", "2025-03-30")} <= dates

@@ -1,4 +1,4 @@
-"""Deterministic PyJHora adapter.
+"""Deterministic chart engine (Swiss Ephemeris plus the native ports of PyJHora's rules).
 
 Every astrological "fact" the system uses is produced here, by code —
 never by a language model. `compute_chart` returns the locked facts dict
@@ -10,6 +10,7 @@ import logging
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+from datetime import date
 
 import swisseph as swe
 
@@ -23,7 +24,6 @@ from . import shadbala
 from . import tajaka
 from . import narayana as native_narayana
 from . import vimshopaka
-from . import jhora_compat
 from . import jaimini as J
 from . import vargas as divisions
 from . import vimshottari as native_vimshottari
@@ -33,8 +33,8 @@ from ..config import settings
 
 log = logging.getLogger(__name__)
 
-# PyJHora/Swiss Ephemeris keep calculation state in process globals (sidereal
-# mode, node mode, flags, dasha year). Every public entry point that reads that
+# Swiss Ephemeris keeps calculation state in process globals (sidereal
+# mode, node kind, flags). Every public entry point that reads that
 # state holds this re-entrant lock; settings are re-applied only on change.
 _lock = threading.RLock()
 calc_lock = _lock
@@ -62,13 +62,12 @@ def ephemeris_in_use(jd_utc: float) -> str:
 
 
 def configure():
-    """One-time process setup: ephemeris path and the PyJHora hooks."""
+    """One-time process setup: the ephemeris path."""
     global _configured
     with _lock:
         if _configured:
             return
-        ephem.configure(jhora_compat.JHORA_EPHE_PATH)
-        jhora_compat.configure()
+        ephem.configure()
         _configured = True
         if ephemeris_in_use(2459580.5) != "swiss":
             log.warning("Swiss Ephemeris files not found in %s; falling back to the "
@@ -76,7 +75,7 @@ def configure():
 
 
 def apply(cs: CalcSettings) -> None:
-    """Push `cs` into swisseph / PyJHora globals (no-op when unchanged)."""
+    """Push `cs` into the swisseph globals (no-op when unchanged)."""
     global _applied
     configure()
     with _lock:
@@ -84,7 +83,6 @@ def apply(cs: CalcSettings) -> None:
             return
         _applied = None
         ephem.apply_frame(cs)
-        jhora_compat.sync(cs)
         _applied = cs
 
 
@@ -496,9 +494,8 @@ class ChartEngine:
 
     def _compute_locked(self, b: BirthInput) -> dict:
         place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
-        jplace = jhora_compat.jplace(place)      # every remaining PyJHora call takes this
         jd = ephem.jd_local(b)
-        dob = jhora_compat.jdate(b)
+        dob = date(b.year, b.month, b.day)
         tob = (b.hour, b.minute, b.second)
 
         jd_utc = jd - b.tz_offset / 24.0
@@ -702,7 +699,7 @@ class ChartEngine:
         except Exception:
             log.exception("yoga detection failed")
             facts["yogas"] = []
-        facts.update(_depth_facts(facts, b, jd, jplace, dob, tob, rasi))
+        facts.update(_depth_facts(facts, b, jd, place, dob, tob, rasi))
         return facts
 
     # ---------- jaimini ----------

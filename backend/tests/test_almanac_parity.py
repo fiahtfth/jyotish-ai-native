@@ -18,7 +18,8 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 from jhora import utils
 from jhora.panchanga import drik
 
-from app.astro import almanac, ephem, jhora_compat
+from tests import jhora_oracle
+from app.astro import almanac, ephem
 from app.astro.engine import apply, calc_lock
 from app.astro.settings import CalcSettings
 
@@ -68,7 +69,7 @@ def _same(name, native, oracle):
 def _places(m):
     y, mo, d, h, mi, lat, lon, tz = m
     jd = ephem.julian_day(y, mo, d, h, mi, 0)
-    return jd, ephem.Place("x", lat, lon, tz), jhora_compat.jplace(("x", lat, lon, tz))
+    return jd, ephem.Place("x", lat, lon, tz), jhora_oracle.jplace(("x", lat, lon, tz))
 
 
 @pytest.mark.parametrize("cs", FRAMES, ids=FRAME_IDS)
@@ -98,7 +99,7 @@ def test_polar_days_match_pyjhora_including_the_garbage(cs, m):
     y, mo, d, h, lat, lon, tz, hemi = m
     jd = ephem.julian_day(y, mo, d, h, 0, 0)
     place = ephem.Place("x", lat * hemi, lon, tz)
-    jp = jhora_compat.jplace(("x", lat * hemi, lon, tz))
+    jp = jhora_oracle.jplace(("x", lat * hemi, lon, tz))
     with calc_lock:
         apply(cs)
         for name, nat, ora in (

@@ -16,7 +16,8 @@ import swisseph as swe
 from hypothesis import HealthCheck, given, settings, strategies as st
 from jhora.horoscope.dhasa.graha import vimsottari, yogini as jyogini
 
-from app.astro import ephem, jhora_compat
+from tests import jhora_oracle
+from app.astro import ephem
 from app.astro import vimshottari as native_vim
 from app.astro import yogini as native_yogini
 from app.astro.engine import (BirthInput, _FIXED_YEAR_DAYS, _planet_positions, _solar_clock, apply,
@@ -50,11 +51,11 @@ def _moon(b):
 
 
 def _oracle_rows(module, b):
-    jp = jhora_compat.jplace(("x", b.lat, b.lon, b.tz_offset))
-    return module.get_dhasa_antardhasa(jhora_compat.jdate(b), (b.hour, b.minute, b.second), jp,
+    jp = jhora_oracle.jplace(("x", b.lat, b.lon, b.tz_offset))
+    return module.get_dhasa_antardhasa(jhora_oracle.jdate(b), (b.hour, b.minute, b.second), jp,
                                        dhasa_level_index=2, return_exact_bounds=True)[-1] \
         if module is vimsottari else \
-        module.get_dhasa_antardhasa(jhora_compat.jdate(b), (b.hour, b.minute, b.second), jp,
+        module.get_dhasa_antardhasa(jhora_oracle.jdate(b), (b.hour, b.minute, b.second), jp,
                                     dhasa_level_index=2, return_exact_bounds=True)
 
 
@@ -139,7 +140,7 @@ def test_true_year_running_pd_matches_pyjhora(t, mode, days):
     jd_now = ephem.jd_local(b) + days
     with calc_lock:
         apply(b.settings)
-        jp = jhora_compat.jplace(("x", b.lat, b.lon, b.tz_offset))
+        jp = jhora_oracle.jplace(("x", b.lat, b.lon, b.tz_offset))
         want = vimsottari.get_running_dhasa_for_given_date(jd_now, ephem.jd_local(b), jp, dhasa_level_index=3)
         moon, place = _moon(b)
         off = b.tz_offset / 24
@@ -157,7 +158,7 @@ def test_dasha_year_days_match_pyjhora(t, mode):
     jd = ephem.jd_local(b)
     with calc_lock:
         apply(b.settings)
-        jp = jhora_compat.jplace(("x", b.lat, b.lon, b.tz_offset))
+        jp = jhora_oracle.jplace(("x", b.lat, b.lon, b.tz_offset))
         from jhora.panchanga import drik
         want = float(drik.dhasa_year_duration(jd=jd, place=jp))
         got = dasha_year_days(b.settings, jd, ephem.Place("x", b.lat, b.lon, b.tz_offset))
@@ -170,7 +171,7 @@ def test_fixed_year_table_matches_pyjhora():
         cs = CalcSettings(dasha_year=mode)
         with calc_lock:
             apply(cs)
-            jp = jhora_compat.jplace(("x", 25.4, 82.57, 5.5))
+            jp = jhora_oracle.jplace(("x", 25.4, 82.57, 5.5))
             assert float(drik.dhasa_year_duration(jd=2450000.5, place=jp)) == days
 
 
@@ -187,7 +188,7 @@ def test_running_yogini_matches_pyjhora(t, mode, days):
     jd_now = ephem.jd_local(b) + days
     with calc_lock:
         apply(b.settings)
-        jp = jhora_compat.jplace(("x", b.lat, b.lon, b.tz_offset))
+        jp = jhora_oracle.jplace(("x", b.lat, b.lon, b.tz_offset))
         want = jyogini.get_running_dhasa_for_given_date(jd_now, ephem.jd_local(b), jp, dhasa_level_index=2)
         moon, place = _moon(b)
         off = b.tz_offset / 24

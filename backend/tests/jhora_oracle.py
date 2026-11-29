@@ -1,12 +1,15 @@
-"""Test-only: make PyJHora's dasha functions (the parity oracles) count dasha years the way the app does.
+"""Test-only PyJHora oracle support. The runtime never imports PyJHora; the parity tests that compare the
+native code with it use this module for everything PyJHora needs:
 
-The runtime no longer touches PyJHora's dasha-year helpers; the oracle tests still compare against
-PyJHora's Vimshottari / Yogini / Narayana / Sudarshana / Mudda, which need the chart's dasha-year
-setting pushed into it: fixed modes replace its start/end helpers with plain arithmetic
-(days = years x constant), true modes use its own solar-arc searches. `install()` wraps
-`jhora_compat.sync` so that every `apply(cs)` in an oracle test also does this, and `uninstall()`
-removes it again; the `oracle_hooks` fixture (tests/conftest.py) does both around each oracle module.
-Without PyJHora it does nothing.
+  * `sync(cs)`: push a CalcSettings frame into PyJHora's process globals (ayanamsa, node kind, position
+    flags). `install_sync()` hooks it behind `ephem.apply_frame`, so every `apply(cs)` / `apply_frame(cs)`
+    in a test also configures the oracle (tests/conftest.py does this once per session);
+  * `jplace` / `jdate`: PyJHora's Place and Date structs;
+  * `install()` / `uninstall()`: make PyJHora's dasha functions count dasha years the way the app does
+    (fixed modes replace its start/end helpers with plain arithmetic, days = years x constant; true modes
+    use its own solar-arc searches); the `oracle_hooks` fixture does both around each oracle module.
+
+Without PyJHora (the isolated golden run) every function here is a no-op.
 """
 try:
     from jhora import const
@@ -14,11 +17,64 @@ try:
 except ImportError:                      # the jhora-free golden tests run with PyJHora blocked
     const = drik = None
 
+from app.astro import ephem
+
 _custom_year_days = None
 _orig = {}
 _YEAR_TYPES = {}
 _CUSTOM_YEARS = {}
 _state = {}
+_synced = {"on": False, "ids": False}
+
+
+def _drik_globals() -> dict:
+    """The namespace drik's own functions resolve module globals in (`drik.X = v` updates only a copy)."""
+    return drik.sidereal_longitude.__globals__
+
+
+def sync(cs) -> None:
+    """Push `cs` into PyJHora's globals (the swisseph half is `ephem.apply_frame`)."""
+    if const is None:
+        return
+    if not _synced["ids"]:
+        for name, sid in ephem.AYANAMSA_IDS.items():
+            const.available_ayanamsa_modes[name] = sid
+        ephem.configure(const._ephe_path)            # PyJHora's own ephemeris directory as a fallback
+        _synced["ids"] = True
+    drik.set_ayanamsa_mode(cs.ayanamsa)
+    const._use_true_nodes_for_rahu_ketu = cs.node == "true"
+    drik.set_planet_list(set_rahu_ketu_as_true_nodes=cs.node == "true")
+    const.PLANET_POSITIONS_TRUE = cs.positions == "true"
+    const.PLANET_POSITIONS_GEOCENTRIC = cs.center == "geocentric"
+    drik.refresh_planet_flags()
+    drik.PLANET_FLAGS = _drik_globals()["PLANET_FLAGS"]
+
+
+def install_sync() -> None:
+    """Make `ephem.apply_frame(cs)` also sync PyJHora."""
+    if const is None or _synced["on"]:
+        return
+    original = ephem.apply_frame
+
+    def apply_frame(cs):
+        original(cs)
+        sync(cs)
+
+    _state["apply_frame"] = original
+    ephem.apply_frame = apply_frame
+    _synced["on"] = True
+
+
+def jplace(place):
+    """PyJHora Place from a (name, latitude, longitude, timezone) tuple or Place."""
+    if isinstance(place, drik.Place):
+        return place
+    name, lat, lon, tz = place
+    return drik.Place(name, lat, lon, tz)
+
+
+def jdate(birth):
+    return drik.Date(birth.year, birth.month, birth.day)
 
 
 def _dhasa_year_duration(dhasa_duration_type=None, *a, **kw):
@@ -48,7 +104,6 @@ def _dhasa_start_jd(jd_birth, place, fraction_elapsed, total_dasa_years, dasha_s
 def install() -> None:
     if const is None or _orig:
         return
-    from app.astro import jhora_compat
     _YEAR_TYPES.update({"true_tropical": const.DHASA_YEAR_DURATION.TRUE_TROPICAL_YEAR,
                         "true_sidereal": const.DHASA_YEAR_DURATION.TRUE_SIDEREAL_YEAR})
     _CUSTOM_YEARS.update({"julian": 365.25, "gregorian": const.average_gregorian_year,
@@ -58,9 +113,10 @@ def install() -> None:
     dg["dhasa_year_duration"] = drik.dhasa_year_duration = _dhasa_year_duration
     dg["_get_dhasa_end_jd"], dg["_get_dhasa_start_jd"] = _dhasa_end_jd, _dhasa_start_jd
     drik._get_dhasa_end_jd, drik._get_dhasa_start_jd = _dhasa_end_jd, _dhasa_start_jd
-    original_sync = _state["sync"] = jhora_compat.sync
+    _state["year_default"] = const.dhasa_year_duration_default
+    original_sync = sync
 
-    def sync(cs):
+    def hooked_sync(cs):
         global _custom_year_days
         original_sync(cs)
         if cs.dasha_year in _CUSTOM_YEARS:
@@ -70,18 +126,19 @@ def install() -> None:
             _custom_year_days = None
             const.dhasa_year_duration_default = _YEAR_TYPES[cs.dasha_year]
 
-    jhora_compat.sync = sync
+    _state["sync"] = sync
+    globals()["sync"] = hooked_sync
 
 
 def uninstall() -> None:
     global _custom_year_days
     if not _orig:
         return
-    from app.astro import jhora_compat
     dg = drik.sidereal_longitude.__globals__
     dg["dhasa_year_duration"] = drik.dhasa_year_duration = _orig["year"]
     dg["_get_dhasa_end_jd"] = drik._get_dhasa_end_jd = _orig["end"]
     dg["_get_dhasa_start_jd"] = drik._get_dhasa_start_jd = _orig["start"]
-    jhora_compat.sync = _state.pop("sync")
+    globals()["sync"] = _state.pop("sync")
+    const.dhasa_year_duration_default = _state.pop("year_default")
     _orig.clear()
     _custom_year_days = None

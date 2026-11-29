@@ -1,6 +1,6 @@
 # Calculation validation
 
-The app uses Swiss Ephemeris directly for natal placements and uses its own whole-sign varga and fixed-year Vimshottari calculations. PyJHora 5.0.0 remains in use for the other modules documented below. Settings and engine versions contribute to a calculation fingerprint stored with each chart.
+The app uses Swiss Ephemeris directly for natal placements and uses its own whole-sign varga and fixed-year Vimshottari calculations. PyJHora 5.0.0 is no longer used at runtime: it is a test-only oracle (`backend/requirements-dev.txt`). Its rules were ported to native modules (`ashtakavarga`, `relations`, `vimshopaka`, `shadbala`, `tajaka`, `chesta`, `ishta`, `sudarshana`, `saham`, `narayana`, `yogini`, `almanac` and the matching tables), each reproducing PyJHora's results byte for byte, quirks included (listed in `docs/PENDING_OUTPUT_CHANGES.md`). Parity tests (`backend/tests/test_*_parity.py`) compare every port with PyJHora under `calc_lock`; frozen fixtures (`backend/tests/fixtures`, run by `test_golden_native.py` and `test_panchang_golden.py` with PyJHora blocked) keep that equality once PyJHora is absent. Settings and engine versions contribute to a calculation fingerprint stored with each chart.
 
 ## Recorded settings
 
@@ -9,26 +9,26 @@ Every setting lives in `backend/app/astro/settings.py` (`CalcSettings`, frozen, 
 | Setting | Default | Options / notes |
 |---|---|---|
 | `ayanamsa` | **LAHIRI** (Swiss Ephemeris) | LAHIRI_ICRC, LAHIRI_1940, LAHIRI_VP285, TRUE_CITRA. PyJHora's own default is TRUE_PUSHYA (~1.14 deg off Lahiri), so we always set one explicitly. Variants differ from SE Lahiri by about -1.1", -53", +23" (2022). |
-| `node` | **mean** | `true` is allowed only if a smoke test of PyJHora's true-node mode (Rahu equals `swe.TRUE_NODE`) passes; otherwise `ValueError`. `facts["node_check"]` compares mean vs true Rahu (D1 and D9 sign) so a chart sensitive to the choice is flagged. |
+| `node` | **mean** | `true` uses `swe.TRUE_NODE`. `facts["node_check"]` compares mean vs true Rahu (D1 and D9 sign) so a chart sensitive to the choice is flagged. |
 | `positions` | **true** (geometric, `FLG_TRUEPOS`) | `apparent` clears the flag (adds aberration/deflection). |
-| `center` | **geocentric** | `topocentric` sets `swe.FLG_TOPOCTR` and the observer location; Moon moves up to ~1° (parallax), Sun <8". PyJHora exposes it via `PLANET_POSITIONS_GEOCENTRIC=False` — patched into the module's private globals (see note on `drik` patching below). |
-| `dasha_year` | **julian**, 365.25 days | Existing profiles using the previous default retain `legacy_tropical`. Fixed alternatives include Gregorian 365.2425, sidereal 365.256363 and savana 360. The two variable solar-year modes use PyJHora. |
+| `center` | **geocentric** | `topocentric` sets `swe.FLG_TOPOCTR` and the observer location; Moon moves up to ~1° (parallax), Sun <8". the oracle tests push the same frame into PyJHora (`tests/jhora_oracle.py`). |
+| `dasha_year` | **julian**, 365.25 days | Existing profiles using the previous default retain `legacy_tropical`. Fixed alternatives include Gregorian 365.2425, sidereal 365.256363 and savana 360. The two variable solar-year modes are native Sun-arc searches (`dasha_years.py`). |
 | `chara_school`, `karaka_scheme`, `colord_rule`, `arudha_exception` | KNRao, 7_KNRao, school, standard | Read by the Jaimini layer. The engine's running Chara dasha maps KNRao and PVR; Rath raises `ValueError` (not implemented). |
 | `d24` | **forward** | `reverse` = PyJHora D24 method 2 (even signs counted from Cancer in reverse). |
 | `combust_table` | **surya_siddhanta** | `wide_variant` = the wider set of combustion orbs. Applied when the engine marks planets combust; recorded in `meta.arcs`. |
 | `gandanta_arc`, `sandhi_arc` | 10/3 deg (one nakshatra pada), 1.5 deg | Recorded for downstream consumers. |
-| Ephemeris | **Swiss (.se1 files)** | `backend/data/ephe/` ships `sepl_18`, `semo_18`, `seas_18` (1800-2400 AD). Without them pyswisseph silently falls back to Moshier; the engine logs a warning and records `meta.ephemeris`. PyJHora's own `data/ephe` is on the path too (fixed stars for True Chitra). |
+| Ephemeris | **Swiss (.se1 files)** | `backend/data/ephe/` ships `sepl_18`, `semo_18`, `seas_18` (1800-2400 AD). Without them pyswisseph silently falls back to Moshier; the engine logs a warning and records `meta.ephemeris`. The fixed-star file for True Chitra (`sefstars.txt`) ships in the same directory. |
 | Chara karakas | **7-karaka** (AK...DK, Rahu excluded) | PyJHora's `get_chara_karakas` returns the 8-karaka scheme; implemented directly by within-sign advancement. |
 | Varga methods | Own Parashari tables, version `parashari-v3-half-open` | D1, D2, D3, D4, D6, D7, D9, D10, D12, D16, D20, D24, D30, D40, D45 and D60. D30 has five unequal parts and a separately declared within-part degree convention. |
 | Geocoding | bundled `geonames_places_5k.csv` + timezonefinder/zoneinfo | fully offline; historical UTC offset from IANA tzdb. |
 
 Presets `default`, `drik`, `jh`, `iae` are approximations of Drik Panchang / Jagannatha Hora / IAE-Rashtriya-Panchang conventions and **must be verified against your own JH / Drik / IAE install** before being described as matching either.
 
-`drik.X` patching note: PyJHora 5 loads `drik` into a private globals dict while the visible module's `__dict__` is a copy. The engine patches the private dict (`drik.sidereal_longitude.__globals__`) — `drik.PLANET_FLAGS = ...` alone would be inert for PyJHora-internal calls, which is how `positions`/`center` propagate.
+`drik.X` patching note (tests only): PyJHora 5 loads `drik` into a private globals dict while the visible module's `__dict__` is a copy; `tests/jhora_oracle.py` patches the private dict (`drik.sidereal_longitude.__globals__`) so the oracle sees the same `positions`/`center` frame.
 
-PyJHora keeps calculation state in process globals; the engine serialises compute / running_vimshottari / running_chara / transit_positions under one re-entrant lock (`engine.calc_lock`) and re-applies settings only when they change. Other modules calling `drik` directly (panchang, precision) should hold `calc_lock` if they must be isolated from a settings switch.
+Swiss Ephemeris keeps calculation state in process globals (sidereal mode, flags, topocentric observer); the engine serialises compute / running_vimshottari / running_chara / transit_positions under one re-entrant lock (`engine.calc_lock`) and re-applies settings only when they change. Modules that call `ephem` / `almanac` directly (panchang, muhurta, precision) hold `calc_lock` and apply their frame.
 
-The app's half-open varga calculations treat an exact boundary as the beginning of the next part. Tests compare the interior of every supported part to the PyJHora oracle and check boundaries against the app's numeric convention.
+The app's half-open varga calculations treat an exact boundary as the beginning of the next part. Tests compare the interior of every supported part to the PyJHora oracle (test-only) and check boundaries against the app's numeric convention.
 
 ## Regression checks (automated, `backend/tests/`)
 
@@ -49,7 +49,7 @@ Sun at sidereal Taurus ingress on 15-May-1990, Moon in Uttara Ashadha, Rahu in C
 
 ## Pillar caveats
 
-- **Tajika**: full Varshaphala (`backend/app/astro/varsha.py`): exact solar return solved against `swe` to ~1e-6", Varsha Lagna, Muntha, five office-bearers (Varsheshwara via Pancha-vargiya bala, Muntha-lord, Varsha-lagna lord, birth-lagna lord, Trirashi-lord), Mudda dasha, and the classical Tajika yogas (Ithasala, Ishrafa, Kamboola…) via PyJHora's `tajaka`/`annual`/`mudda` APIs. Sahams are not implemented; the solar-return pillar reports that explicitly.
+- **Tajika**: full Varshaphala (`backend/app/astro/varsha.py`): exact solar return solved against `swe` to ~1e-6", Varsha Lagna, Muntha, five office-bearers (Varsheshwara via Pancha-vargiya bala, Muntha-lord, Varsha-lagna lord, birth-lagna lord, Trirashi-lord), Mudda dasha, and the classical Tajika yogas (Ithasala, Ishrafa, Kamboola…) via the native `tajaka` port (parity-tested against PyJHora's `tajaka`/`annual`/`mudda` APIs). Sahams are not implemented; the solar-return pillar reports that explicitly.
 - **KP/micro-timing**: implemented as monthly Jupiter/Saturn transit-over-domain-house + SAV≥28 bindu strength + ashtama-Shani flag. No cuspal sub-lord KP.
 - **Jaimini**: Chara dasha sign vs karaka sign / A10 / UL via rashi drishti (movable↔fixed, dual↔dual).
 - The four pillars can each return `unavailable` — missing data is reported, never guessed.

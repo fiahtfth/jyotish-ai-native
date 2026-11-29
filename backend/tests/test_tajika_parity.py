@@ -23,7 +23,8 @@ from jhora.horoscope.dhasa.annual import mudda
 from jhora.horoscope.transit import tajaka as jtajaka, tajaka_yoga
 from jhora.panchanga import drik
 
-from app.astro import chesta, ephem, ishta, jhora_compat, tajaka
+from tests import jhora_oracle
+from app.astro import chesta, ephem, ishta, tajaka
 from app.astro.engine import apply, calc_lock, dasha_clock, dasha_year_days
 from app.astro.settings import CalcSettings
 
@@ -49,7 +50,7 @@ def _tally(name, ran):
 def _case(m):
     y, mo, d, h, mi, lat, lon, tz, years = m
     jd = ephem.julian_day(y, mo, d, h, mi, 0)
-    return (jd, ephem.Place("x", lat, lon, tz), jhora_compat.jplace(("x", lat, lon, tz)), years,
+    return (jd, ephem.Place("x", lat, lon, tz), jhora_oracle.jplace(("x", lat, lon, tz)), years,
             drik.Date(y, mo, d), (h, mi, 0))
 
 
@@ -162,7 +163,7 @@ def test_known_year_late_solar_return():
     with calc_lock:
         apply(CalcSettings())
         late = tajaka.next_solar_date(jd, place, 2)
-        want = drik.next_solar_date(jd, jhora_compat.jplace(("x", 0.0, 0.0, 0.0)), years=2)
+        want = drik.next_solar_date(jd, jhora_oracle.jplace(("x", 0.0, 0.0, 0.0)), years=2)
     assert late == want and late - jd > 700
 
 

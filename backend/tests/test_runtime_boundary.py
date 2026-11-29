@@ -1,17 +1,9 @@
-"""PyJHora stays a test oracle; runtime code may import it only from the quarantined modules.
-
-Phase 1 of the removal: every module below still calls PyJHora for something with no
-native replacement yet (dasha/chart helpers, sunrise-based panchang, matching, ...).
-Shrink ALLOWLIST as modules are converted; never grow it.
-"""
+"""PyJHora is a test-only oracle: nothing under app/ may import it."""
 import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
-ALLOWLIST = {
-    "astro/jhora_compat.py",
-}
 
 
 def _uses_jhora(tree: ast.AST) -> bool:
@@ -40,8 +32,8 @@ def _offenders() -> set[str]:
     return out
 
 
-def test_only_allowlisted_runtime_modules_import_pyjhora():
-    assert _offenders() == ALLOWLIST
+def test_app_never_imports_pyjhora():
+    assert _offenders() == set()
 
 
 def test_ephem_imports_only_swisseph_and_stdlib():

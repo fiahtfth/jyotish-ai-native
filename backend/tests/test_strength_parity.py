@@ -16,7 +16,8 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 from jhora import utils
 from jhora.horoscope.chart import ashtakavarga as jav, charts, house
 
-from app.astro import ashtakavarga as av, ephem, jhora_compat, relations, vimshopaka
+from tests import jhora_oracle
+from app.astro import ashtakavarga as av, ephem, relations, vimshopaka
 from app.astro.engine import _rasi_positions, apply, calc_lock
 from app.astro.settings import CalcSettings
 
@@ -120,7 +121,7 @@ def _vim_case(m, cs=None):
     jd = ephem.julian_day(y, mo, d, h)
     with calc_lock:
         apply(cs)
-        want = charts.vimsopaka_shodhasavarga_of_planets(jd, jhora_compat.jplace(("x", lat, lon, tz)))
+        want = charts.vimsopaka_shodhasavarga_of_planets(jd, jhora_oracle.jplace(("x", lat, lon, tz)))
         rasi = _rasi_positions(jd - tz / 24.0, ephem.Place("x", lat, lon, tz), cs)[0]
     return rasi, want
 
@@ -133,7 +134,7 @@ def _lagna_differs_in_a_varga(cs, m, rasi) -> bool:
     jd = ephem.julian_day(y, mo, d, h)
     with calc_lock:
         apply(cs)
-        oracle = charts.rasi_chart(jd, jhora_compat.jplace(("x", lat, lon, tz)))[0][1]
+        oracle = charts.rasi_chart(jd, jhora_oracle.jplace(("x", lat, lon, tz)))[0][1]
     mine = rasi[0][1]
     differs = any(vimshopaka.varga_position(n, *oracle)[0] != vimshopaka.varga_position(n, *mine)[0]
                   for n in vimshopaka.WEIGHTS)
@@ -235,5 +236,5 @@ def test_frozen_fixture_still_equals_pyjhora(case):
     jd = ephem.julian_day(y, mo, d, h, mi, 0)
     with calc_lock:
         apply(CalcSettings())
-        want = charts.vimsopaka_shodhasavarga_of_planets(jd, jhora_compat.jplace(("x", lat, lon, tz)))
+        want = charts.vimsopaka_shodhasavarga_of_planets(jd, jhora_oracle.jplace(("x", lat, lon, tz)))
     assert [want[p][2] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-9)

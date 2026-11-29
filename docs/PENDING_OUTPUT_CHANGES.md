@@ -3,6 +3,12 @@
 The removal is a pure refactor: no stored or displayed output may change. Anything that would
 change an output string or number is recorded here for a deliberate output-version decision.
 
+This file is the list of deferred output changes. They will be applied together as one versioned
+output change (a new calculation-engine version in `engine.fingerprint()`, with stored charts keeping
+their old fingerprint), after which the entries are removed from here. Until then the native code keeps
+every PyJHora result byte for byte, quirks included; the parity tests (against PyJHora as a test-only
+oracle) and the frozen fixtures in `backend/tests/fixtures` hold it there.
+
 ## Output text
 
 - `backend/app/astro/engine.py:344` (`_ashtakavarga_extras`, `facts.ashtakavarga.shodhana.source`)
@@ -59,18 +65,18 @@ implementation would not have; correcting any of them changes stored numbers.
 - **Saptavargaja bala**: the Moolatrikona score (45) is given for the Moolatrikona *sign* in the Rasi
   whatever the degree; Scorpio and Aquarius are always owned by Mars and Saturn here.
 
-## Components left on PyJHora (via `jhora_compat`)
+## Former PyJHora components (now native ports; behaviour deliberately unchanged)
 
-- **Chesta bala** (`jhora_compat.cheshta_bala`): PyJHora sums per-digit table entries (Ujjain 1900
+- **Chesta bala** (`chesta.cheshta_bala`): PyJHora sums per-digit table entries (Ujjain 1900
   epoch, rounded to 2-4 decimals, one entry with a typo) for the mean longitudes. A native mean-motion
   computation differs by hundredths of a virupa, so the row cannot be reproduced without copying the
-  tables. Decision needed: accept the small change and go native, or keep PyJHora.
-- **Ishta phala in the precision layer** (`jhora_compat.ishta_phala`, `precision.py` magnitude basis):
+  tables. Decision needed: keep the ported table-sum (current), or switch to a native mean-motion computation (changes hundredths of a virupa).
+- **Ishta phala in the precision layer** (`ishta.ishta_phala`, `precision.py` magnitude basis):
   PyJHora scores non-exalted planets from `const.compound_planet_relations`, a fixed 9x9 table that
   looks like the relations of one sample chart rather than the chart's own five-fold relationships,
   so the stored "ishta phala X/60" values are not BPHS. The app's own `strength.compute` Ishta/Kashta
   (sqrt(Uchcha x Cheshta)) is native and unchanged. Decision needed: switch the precision basis to
-  the BPHS formula (changes the number shown) or keep PyJHora.
+  the BPHS formula (changes the number shown) or keep the ported table (current).
 - **Lagna under TRUE_CITRA** (not a legacy reading, an existing difference): chalit longitudes use
   the engine Lagna, which differs from PyJHora's by up to ~0.01 degrees for that ayanamsa.
 
@@ -209,10 +215,10 @@ rules; AGPL-3.0 provenance comments). `facts["narayana"]` is built from it via `
 
 ## PyJHora dasha-year hooks removed from the runtime (phase 5, no output change)
 
-`jhora_compat` no longer patches PyJHora's dasha-year helpers (`dhasa_year_duration`, `_get_dhasa_end_jd`,
+The runtime no longer patches PyJHora's dasha-year helpers (`dhasa_year_duration`, `_get_dhasa_end_jd`,
 `_get_dhasa_start_jd`) or sets `const.dhasa_year_duration_default`: nothing in the runtime reads them.
 The parity tests that still use PyJHora's dasha functions as oracles install the same hooks from
-`tests/jhora_oracle.py` (wrapped around `jhora_compat.sync` by `tests/conftest.py`; a no-op without PyJHora).
+`tests/jhora_oracle.py` (installed by the `oracle_hooks` fixture in `tests/conftest.py`; a no-op without PyJHora).
 
 ## Phase 5 review follow-ups
 
@@ -252,3 +258,16 @@ Native in `app/astro/almanac.py` (AGPL-3.0 provenance comments); `panchang.py`, 
   sunset), snapped to the next sign within one arc second of a sign end. The output `source` string still
   says "via PyJHora"; reword it together with the other source strings in the final output change.
 - **Tithi before the Mahabharata date** (JD < 588465) shifts the count by one; kept, unreachable in practice.
+
+## Phase 6 review follow-ups
+
+- **`almanac.karana`** compares the *civil clock hour* of the instant asked about with the tithi's
+  mid-time, which is measured from local midnight of the tithi's own start day; across midnight (a tithi
+  ending after 24:00, or a sunrise before the UT offset) the half of the tithi can be picked wrongly.
+  Kept as PyJHora has it.
+- **`almanac.yogam`** computes the follow-up yoga's fraction left from the *first* instant's clock hour
+  (PyJHora's closure), not from the follow-up instant; the fraction is not displayed but is part of the
+  returned list.
+- **`daily_panchang` frame**: it now takes `calc_lock` and applies the chart's calculation settings
+  (from `facts.meta.calc_settings`, or an explicit `settings`) instead of using whatever frame was
+  applied last; identical output whenever the chart's frame was the last applied, which is the normal flow.

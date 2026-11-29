@@ -15,7 +15,8 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 from jhora.horoscope.dhasa.raasi import narayana as jnarayana
 from jhora.panchanga import drik
 
-from app.astro import ephem, jaimini, jhora_compat, narayana, tajaka
+from tests import jhora_oracle
+from app.astro import ephem, jaimini, narayana, tajaka
 from app.astro.engine import apply, calc_lock, dasha_clock, dasha_year_days
 from app.astro.settings import CalcSettings
 
@@ -38,7 +39,7 @@ def test_narayana_matches_pyjhora(mode, frame, m):
     y, mo, d, h, mi, lat, lon, tz = m
     cs = CalcSettings(dasha_year=mode, **FRAMES[frame])
     jd = ephem.julian_day(y, mo, d, h, mi, 0)
-    place, jp = ephem.Place("x", lat, lon, tz), jhora_compat.jplace(("x", lat, lon, tz))
+    place, jp = ephem.Place("x", lat, lon, tz), jhora_oracle.jplace(("x", lat, lon, tz))
     with calc_lock:
         apply(cs)
         try:

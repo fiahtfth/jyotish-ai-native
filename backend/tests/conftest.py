@@ -10,6 +10,8 @@ import pytest
 from app.config import settings
 from tests import jhora_oracle
 
+jhora_oracle.install_sync()      # every apply_frame(cs) in a test also configures the PyJHora oracle
+
 # Modules that exercise the legacy pillars/chat-analysis path.
 _PILLARS_MODULES = {
     "test_chat_llm_first",
