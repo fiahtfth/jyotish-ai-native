@@ -119,7 +119,8 @@ def test_strength_keys_and_shadbala_ratio(ref):
         if n != "Sun":     # PyJHora uses 5 rupas for the Sun; BPHS 6.5
             assert st[n]["shadbala_ratio"] == pytest.approx(pj[i], abs=0.011), n
     assert st["Sun"]["shadbala_ratio"] == pytest.approx(rupas[0] / 6.5, abs=0.01)
-    assert st["Moon"]["strong"] is False and st["Mars"]["strong"] is True
+    # Moon 0.79 -> 1.01 once Nathonnata, Hora and Paksha follow the corrected rules (legacy.A1/A2/A6)
+    assert st["Moon"]["strong"] is True and st["Mars"]["strong"] is True
     assert st["Mars"]["vimshopaka"] == f["vimshopaka"]["Mars"]
     assert st["Venus"]["jagradadi"] == "Jagrat"                      # exalted
     assert S.VERIFIED["deeptadi"] is False

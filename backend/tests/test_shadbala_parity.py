@@ -29,6 +29,8 @@ from app.astro.ephem import EphemerisError
 from app.astro.engine import _rasi_positions, apply, calc_lock
 from app.astro.settings import CalcSettings
 
+pytestmark = pytest.mark.usefixtures("pyjhora_compat")
+
 _N = int(os.environ.get("SHADBALA_PARITY_EXAMPLES", "40"))
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 

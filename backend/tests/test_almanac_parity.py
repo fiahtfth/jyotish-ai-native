@@ -23,6 +23,8 @@ from app.astro import almanac, ephem
 from app.astro.engine import apply, calc_lock
 from app.astro.settings import CalcSettings
 
+pytestmark = pytest.mark.usefixtures("pyjhora_compat")
+
 _N = int(os.environ.get("ALMANAC_PARITY_EXAMPLES", "25"))
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 

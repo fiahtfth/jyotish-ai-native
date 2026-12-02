@@ -1,34 +1,16 @@
-# Pending output changes (deferred during the PyJHora runtime removal)
+# Pending output changes
 
-The removal is a pure refactor: no stored or displayed output may change. Anything that would
-change an output string or number is recorded here for a deliberate output-version decision.
+The corrections of the 2026-12 output version (`engine.OUTPUT_VERSION = "2026-12-native-1"`; see
+`docs/CALCULATION_VALIDATION.md`) are applied and their entries removed from this file. What is left are
+the legacy readings that are still kept on purpose (each changes stored numbers if corrected) and the
+decisions still open. The kept readings are the ones the PyJHora parity tests (run with the
+`pyjhora_compat` fixture) and the frozen fixtures in `backend/tests/fixtures` hold.
 
-This file is the list of deferred output changes. They will be applied together as one versioned
-output change (a new calculation-engine version in `engine.fingerprint()`, with stored charts keeping
-their old fingerprint), after which the entries are removed from here. Until then the native code keeps
-every PyJHora result byte for byte, quirks included; the parity tests (against PyJHora as a test-only
-oracle) and the frozen fixtures in `backend/tests/fixtures` hold it there.
+## Output text still naming PyJHora
 
-## Output text
-
-- `backend/app/astro/engine.py:344` (`_ashtakavarga_extras`, `facts.ashtakavarga.shodhana.source`)
-  - Current: `"PyJHora trikona/ekadhipatya shodhana (PVR rasimana multipliers)"`
-  - Proposed: `"Trikona and Ekadhipatya shodhana; Rasi multipliers 7,10,8,4,10,5,7,8,9,5,11,12 (Virgo 5), Graha multipliers 5,5,8,5,10,7,5"`
-  - Why: it is no longer PyJHora code, and the multipliers are the alternate set (Virgo 5), not the PVR set (Virgo 6), so the text is wrong twice over.
-- `backend/app/astro/strength.py:41` (`SOURCES["vimshopaka"]`, shown in `strength.*.sources`)
-  - Current: `"BPHS ch.7 (Vimshopaka, Shodasha-varga scheme) via PyJHora"`
-  - Proposed: `"BPHS ch.7 (Vimshopaka, Shodasha-varga scheme)"`
-  - Why: computed natively by `app/astro/vimshopaka.py`.
-- `backend/app/astro/strength.py:11-12` (module docstring, not output)
-  - Current: `STR.VIMSHOPAKA (BPHS ch.7): Shodasha-varga scheme via PyJHora charts.vimsopaka_shodhasavarga_of_planets (out of 20).`
-  - Proposed: `... computed by app/astro/vimshopaka.py (out of 20).`
-- `backend/app/astro/engine.py:684` (`facts.vimshottari.basis`)
-  - Current: `"PyJHora variable solar-year convention"` (true_tropical / true_sidereal modes)
-  - Proposed: `"solar-arc variable-year convention"`
-  - Why: now native; deferred because the label is stored with charts.
-- `backend/app/astro/engine.py:365` (`facts.bhava_bala.note`, still PyJHora until phase 3b)
-  - Current: `"index 0 = house 1; ratio = rupas / PyJHora minimum_bhava_bala_rupa"`
-  - Proposed: decide when Bhava Bala is native.
+- `backend/app/api_extra.py` (not part of the 2026-12 change; another change is in progress there):
+  `sahams_note` ("Sahams (Arabic parts) per Tajika Neelakanthi as implemented in PyJHora; ...") and the
+  Shadbala note ("Component order as returned by PyJHora 5.0."). Reword once that file is free.
 
 ## Vimshopaka decisions (numbers)
 
@@ -36,24 +18,21 @@ oracle) and the frozen fixtures in `backend/tests/fixtures` hold it there.
   `(longitude x 30) mod 30` as the D30 tie-break degree (PyJHora's), not the Leo/Cancer hora and the
   linear-in-part D30 degree that the app displays in `facts.vargas`. Decision: switch Vimshopaka to the
   displayed D2/D30 (changes Vimshopaka values) or keep the split.
-- **`LEGACY_RULE2_DISPOSITOR` in `app/astro/vimshopaka.py`.** PyJHora's co-lord Rule 2 compares the
-  dispositor's planet number with a sign number. Kept so output is identical. Flipping it to the
-  corrected reading changes Vimshopaka in about 13% of charts (192 of 1500 sampled).
+- **A node compared with itself as co-lord.** `vimshopaka.stronger_colord` compares the co-lords' signs
+  through the chart, so a node (Ketu for Scorpio, Rahu for Aquarius) that is the stronger co-lord of the sign
+  it occupies is compared with itself and scores index 0 (5 virupas) in Vimshopaka. Kept as PyJHora has it;
+  the Rule 2 correction (each of Mercury, Jupiter and the dispositor counted once, by position) does not
+  touch this.
 - **Always-forward D24.** Vimshopaka ignores `CalcSettings.d24 == "reverse"`. Decision: honour it (changes
   Vimshopaka for reverse-D24 charts) or keep.
 
-## Shadbala / Bhava Bala (phase 3b): PyJHora readings kept so stored charts do not move
+## Shadbala / Bhava Bala (phase 3b): PyJHora readings still kept so stored charts do not move
 
-Native in `backend/app/astro/shadbala.py`, byte-identical to PyJHora 5.0 on 900+ random charts across
-frames. Each item below is a deliberate legacy variant (named in a code comment) that a BPHS
-implementation would not have; correcting any of them changes stored numbers.
+Native in `backend/app/astro/shadbala.py`, byte-identical to PyJHora 5.0 (in compat mode) on 900+ random
+charts across frames. Each item below is a deliberate legacy variant (named in a code comment) that a BPHS
+implementation would not have. (Dig, Paksha, Yuddha, the Ahargana leap days, Hora, Nathonnata midnight and
+Mercury's Lagna tie-break were corrected in 2026-12.)
 
-- **Dig bala** is not folded to 0..180: `|cusp - longitude| / 3` can exceed 60 virupas.
-- **Paksha bala** uses `|Sun - Moon| / 3` without folding: above 180 degrees it passes 60.
-- **Yuddha bala**: closeness ignores the 360-degree wrap; the positive share goes to the planet
-  with the lower longitude, not to the winner.
-- **Abda / Masa / Vara lords**: the Ahargana count adds leap days only after the base year
-  (1951 / 1827), so earlier years are counted as 365-day years.
 - **Ayana bala**: the ayanamsa is read at the *local* Julian day, not UT; the declination comes
   from a 7-point Surya Siddhanta table interpolation, not the ephemeris.
 - **Bhava Dig bala**: the sign-group cusp ranges are inclusive and the later group wins on an edge.
@@ -64,6 +43,9 @@ implementation would not have; correcting any of them changes stored numbers.
   within the first 15 degrees of its sign.
 - **Saptavargaja bala**: the Moolatrikona score (45) is given for the Moolatrikona *sign* in the Rasi
   whatever the degree; Scorpio and Aquarius are always owned by Mars and Saturn here.
+- **Polar rise/set** (not a legacy reading): at latitudes where the Sun does not rise or set,
+  `ephem.sunrise_hours` raises `EphemerisError` (PyJHora returned a garbage number such as
+  -58841194.0), so Shadbala and Bhava Bala become unavailable for that chart.
 
 ## Former PyJHora components (now native ports; behaviour deliberately unchanged)
 
@@ -80,56 +62,15 @@ implementation would not have; correcting any of them changes stored numbers.
 - **Lagna under TRUE_CITRA** (not a legacy reading, an existing difference): chalit longitudes use
   the engine Lagna, which differs from PyJHora's by up to ~0.01 degrees for that ayanamsa.
 
-## Shadbala legacy defects found in review (kept; each changes stored numbers if corrected)
-
-- **Hora bala weekday flips at noon (significant).** `shadbala.hora` takes the weekday from
-  `ceil(jd_local + 1) % 7`, which changes at local noon, not at sunrise. A birth between local noon
-  and midnight (about 40% of charts) gets the wrong hora lord. The hora lord also feeds the war
-  totals in Yuddha bala. Correct: the sunrise-to-sunrise weekday (`ephem.weekday`). Impact: 60
-  virupas of Kala bala moves from one planet to another for roughly four charts in ten.
-- **Nathonnata bala midnight mirrored.** `ephem.midnight_hours` returns `12 - mid` when the midpoint of
-  the previous sunset and this sunrise is before noon (`mid + 12` mod 24 is correct). Kolkata,
-  1 March 2000: 0.19 instead of 23.81. Impact: up to about 1.9 virupa of Nathonnata bala, wherever the
-  midpoint is before noon (much of eastern India).
-- **Yuddha bala has no war threshold and stops at the first pair.** BPHS needs two planets within 1
-  degree. Here the nearest pair at any distance is "at war", and if that pair includes the Sun or Moon
-  the score is zero without trying the next pair. Impact: small values for planets far apart; missed
-  real wars when the Sun or Moon is the nearest planet to another.
-- **Mercury's tie-break counts the Lagna as a candidate** (`shadbala.benefics_and_malefics`): when
-  Mercury shares a sign with equal numbers of benefics and malefics, the nearest of the planets and
-  the Lagna decides, and the Lagna makes Mercury malefic. It feeds Paksha and Drik bala. BPHS has no
-  such rule. Impact: Mercury's classification changes for charts with a Lagna conjunct Mercury at a tie.
-- **Polar rise/set** (not a legacy reading): at latitudes where the Sun does not rise or set,
-  `ephem.sunrise_hours` now raises `EphemerisError` (PyJHora returned a garbage number such as
-  -58841194.0), so Shadbala and Bhava Bala become unavailable for that chart.
-
-## Tajika / Varsha / Mudda / Chesta / Ishta (phase 4a): ported from PyJHora, byte-identical
+## Tajika / Varsha / Mudda / Chesta / Ishta (phase 4a): ported from PyJHora, still kept
 
 Native in `app/astro/tajaka.py`, `chesta.py`, `chesta_tables.py`, `ishta.py`; ported tables carry an
-"ported from PyJHora ..., AGPL-3.0" comment. Each item is a legacy variant that a correct
-implementation would change.
+"ported from PyJHora ..., AGPL-3.0" comment. (The year-late and interpolated solar return, the Pancha
+Vargeeya Drekkana / Navamsa terms, the Tajika aspect test and the Mudda seed lord were corrected in 2026-12.)
 
-- **Annual chart cast a year late (significant, rare).** `tajaka.next_solar_date` steps day by day for
-  a day whose Sun lies in (target, target + 1 degree). When the Sun moves more than 1 degree a day
-  (December to January births, about 2% of those) it steps over the window and returns the return a
-  whole year late. The annual chart (and, for topocentric charts, the return date) uses it. The
-  geocentric `return_jd` already uses the exact Newton return, so for those charts the annual chart
-  and the return instant disagree. The search also treats local-clock Julian days as UT.
-- **Topocentric solar return** is interpolated from the Sun over one day and can be about 7 minutes
-  from the exact return.
 - **Annual-chart Lagna** is computed with the rise-time flags (including FLG_TRUEPOS) and the
   Placidus call, so under TRUE_CITRA it differs by up to ~0.01 degree from the engine's natal Lagna;
   planets roll into the next sign when within one arc second of a sign end.
-- **Pancha Vargeeya bala adds the planet's number (0..6) twice instead of Drekkana and Navamsa bala**
-  (a dict is zipped as its keys). Correct: Drekkana own/friend/enemy 10 / 5 / 2.5, Navamsa 5 / 2.5 /
-  1.25. The app's x0.8 rescale is kept on top. Impact: the year-lord ranking (Varsheshwara) and the
-  Tajika yoga strength gates use these values.
-- **Tajika aspects**: the ported aspect test includes the semi-sextile (2nd/12th) as a "neutral aspect"
-  and detects a conjunction by removing the first planet in the sign from the list (not the aspecting
-  planet), so conjunction is asymmetric between the two planets. `varsha.tajika_yogas` uses its own
-  aspect rule (no 2nd/12th); the precision layer's ithasala watch uses the ported one.
-- **Mudda seed lord**: the natal Moon-nakshatra lord's planet *number* plus the completed years indexes
-  the Mudda order (mod 9) instead of its position in that order.
 - **Chesta bala**: mean longitudes are assembled from rounded per-digit table entries (Raman's
   Ujjain-1900 tables, one typo in the Moon's last row, unused) using the decimal text of the day count;
   the Sun's mean position is linear. True mean-motion would change the row by hundredths of a virupa.
@@ -182,30 +123,21 @@ Native in `app/astro/sudarshana.py`, `saham.py` and the tables in `matching.py` 
   is `None` or not after the start does the same. After `MAX_CYCLES` (200) cycles without a match the
   last Mahadasha of the last cycle is returned (`chosen = last`), so a date more than about 2,400 years
   after birth reads as that period. Both are kept as commented legacy behaviour.
-- **Sahams wording** (`api_extra.py:203-204`, `sahams_note`): "Sahams (Arabic parts) per Tajika
-  Neelakanthi as implemented in PyJHora; ..." still names PyJHora. Future wording change once the
-  package is removed (text unchanged for now).
 
 ## Narayana dasha (phase 5): ported from PyJHora, byte-identical
 
 Native in `app/astro/narayana.py` (progression tables, period lengths, antardasha order, stronger-sign
 rules; AGPL-3.0 provenance comments). `facts["narayana"]` is built from it via `jaimini.narayana_rows`.
 
-- **Last Narayana period end uses a fixed year (known defect, NOT fixed).** `jaimini.narayana_rows` ends
-  the final Mahadasha at `start + years x 365.2425 days` whatever the chart's `dasha_year` setting
-  (julian, sidereal, savana_360, true years ...). The other period ends follow the chart's clock. Correct:
-  end it on the chart's own clock. Impact: the last period's reported end date can be off by up to about
-  two months for a 360-day savana chart (12-year period) and by days for the other modes.
 - **Every end is cross-checked against `start + years x year length`** and replaced by it when more than 30
   days apart; a child under a day is split proportionally; a swisseph or convergence error in the
   clock silently falls back to the naive end (PyJHora caught every exception; the port catches only
   `swisseph.Error` and `EphemerisError`).
 - **Stronger-sign rules** keep PyJHora's: rule 1 counts planets (nodes included, the Lagna not), rule 2
-  counts Mercury, Jupiter and the lord (the lord's sign, not its number) in or aspecting the sign, rule 3
+  counts Mercury, Jupiter and the lord (each once, by position) in or aspecting the sign, rule 3
   exalted planets, rule 4 the lord's odd/even placement, rule 5 dual > fixed > movable, rule 6 the
   lords' degrees (a node counts 30 - degree). The co-lord of Scorpio and Aquarius (Mars/Ketu, Saturn/Rahu)
-  is chosen by `vimshopaka.stronger_colord` including its legacy Rule 2 (dispositor number against
-  sign number) and, inside the antardasha seed, the longer Narayana period before the degree rule.
+  is chosen by `vimshopaka.stronger_colord` and, inside the antardasha seed, the longer Narayana period before the degree rule.
 - **Seed and chart**: the seed sign is the stronger of the Lagna sign and its 7th, from the Tajika-style
   chart (legacy Lagna, snapped planets); Ketu or Saturn in the seed sign selects the exception
   progressions; Saturn in the antardasha seed sign forces forward counting and Ketu reverses it
@@ -219,12 +151,6 @@ The runtime no longer patches PyJHora's dasha-year helpers (`dhasa_year_duration
 `_get_dhasa_start_jd`) or sets `const.dhasa_year_duration_default`: nothing in the runtime reads them.
 The parity tests that still use PyJHora's dasha functions as oracles install the same hooks from
 `tests/jhora_oracle.py` (installed by the `oracle_hooks` fixture in `tests/conftest.py`; a no-op without PyJHora).
-
-## Phase 5 review follow-ups
-
-- **`jaimini.narayana_rows` source string** (`facts["narayana"]["source"]`): currently
-  `"PyJHora Narayana dasa (rasi chart, default method)"`; future wording once PyJHora is gone, for
-  example `"Narayana dasa (rasi chart, PVR method)"`. Unchanged for now (stored with charts).
 
 ## Panchang, muhurta, Gulika / Maandi (phase 6): ported from PyJHora, byte-identical
 
@@ -255,16 +181,11 @@ Native in `app/astro/almanac.py` (AGPL-3.0 provenance comments); `panchang.py`, 
   the mean node; the Lagna there is the Placidus-with-true-position call (differs from the engine's Lagna
   by up to ~0.01 degree for TRUE_CITRA).
 - **Gulika / Maandi** use the weekday ruler's eighth of the day (night eighths before sunrise or after
-  sunset), snapped to the next sign within one arc second of a sign end. The output `source` string still
-  says "via PyJHora"; reword it together with the other source strings in the final output change.
+  sunset), snapped to the next sign within one arc second of a sign end.
 - **Tithi before the Mahabharata date** (JD < 588465) shifts the count by one; kept, unreachable in practice.
 
 ## Phase 6 review follow-ups
 
-- **`almanac.karana`** compares the *civil clock hour* of the instant asked about with the tithi's
-  mid-time, which is measured from local midnight of the tithi's own start day; across midnight (a tithi
-  ending after 24:00, or a sunrise before the UT offset) the half of the tithi can be picked wrongly.
-  Kept as PyJHora has it.
 - **`almanac.yogam`** computes the follow-up yoga's fraction left from the *first* instant's clock hour
   (PyJHora's closure), not from the follow-up instant; the fraction is not displayed but is part of the
   returned list.

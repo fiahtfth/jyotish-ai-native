@@ -21,7 +21,7 @@ from app.astro.engine import apply, calc_lock, dasha_clock, dasha_year_days
 from app.astro.settings import CalcSettings
 
 _N = int(os.environ.get("NARAYANA_PARITY_EXAMPLES", "25"))
-pytestmark = pytest.mark.usefixtures("oracle_hooks")
+pytestmark = pytest.mark.usefixtures("oracle_hooks", "pyjhora_compat")
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 MODES = ["julian", "gregorian", "sidereal", "savana_360", "true_tropical", "true_sidereal"]
 FRAMES = [dict(), dict(center="topocentric", ayanamsa="TRUE_CITRA"), dict(positions="apparent", node="true")]

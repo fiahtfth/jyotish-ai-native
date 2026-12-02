@@ -224,6 +224,7 @@ def test_return_jd_geocentric_matches_ephem():
         assert abs(varsha.return_jd(b, k) - want) < 1e-6
 
 
+@pytest.mark.usefixtures("pyjhora_compat")
 def test_return_jd_topocentric_equals_pyjhora_path():
     from app.astro import varsha
     b = _birth(1984, 7, 13, CalcSettings(center="topocentric"))

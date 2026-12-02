@@ -336,18 +336,20 @@ def sunrise_jd(jd_local_, place) -> float:
     return clock_jd(jd_local_, sunrise_hours(jd_local_, place))
 
 
-def midnight_hours(jd_local_, place) -> float:
-    """Midnight as the strength rules have always taken it: half the sum of this day's sunrise and
-    the previous sunset (both as clock hours), mirrored about 00:00 when that is before noon
-    (12 - mid) and reduced by 12 otherwise.
+def midnight_hours(jd_local_, place, legacy: bool = False) -> float:
+    """Clock hour of midnight: 12 hours after half the sum of this day's sunrise and the previous
+    sunset (both as clock hours), modulo 24 (Kolkata, 1 March 2000: 23.81).
 
-    Legacy variant: the true midnight is (mid + 12) mod 24, so for mid < 12 (much of eastern
-    India: Kolkata 1 March 2000 gives 0.19 instead of 23.81) this is the mirror image."""
+    `legacy` (the caller passes legacy.A2_MIDNIGHT; this module imports nothing of the app): the old
+    mirrored reading, 12 - mid when that half-sum is before noon and mid - 12 otherwise, which gives
+    0.19 for the Kolkata date."""
     rise = clock_hours(jd_local_, sunrise_hours(jd_local_, place))
     prev = jd_local_ - 1
     prev_set = clock_hours(prev, sunset_hours(prev, place))
     mid = 0.5 * (rise + prev_set)
-    return 12 - mid if mid < 12 else mid - 12
+    if legacy:
+        return 12 - mid if mid < 12 else mid - 12
+    return (mid + 12) % 24
 
 
 def day_hours(jd_local_, place) -> tuple:

@@ -43,6 +43,9 @@ _applied: CalcSettings | None = None
 
 EPHE_DIR = ephem.EPHE_DIR
 PYJHORA_VERSION = "5.0.0"
+# Calculation-output version: bump with every deliberate change of computed numbers or text
+# (it is part of the fingerprint, so charts stored under an older version keep their old one).
+OUTPUT_VERSION = "2026-12-native-1"
 _CLASSICAL_BODIES = ephem.CLASSICAL_BODIES
 
 VARGA_FUNCS = divisions.chart_functions()
@@ -182,7 +185,7 @@ def node_chart_sensitivity(jd, place, rasi, cs: CalcSettings, year_days: float) 
 
 def fingerprint(settings: dict) -> str:
     base = {
-        "pyjhora": PYJHORA_VERSION, "pyswisseph": swe.version,
+        "pyjhora": PYJHORA_VERSION, "pyswisseph": swe.version, "output": OUTPUT_VERSION,
         "calc_settings": settings.get("calc_settings") or DEFAULT_SETTINGS.fingerprint_dict(),
         "houses": "whole-sign (sripati bhava for cusps)",
         "vargas": divisions.VERSION,
@@ -332,7 +335,7 @@ def _ashtakavarga_extras(bav, sav, planet_signs, occupied) -> dict:
             "raasi_pinda": {K.PLANET_NAMES[i]: raasi[i] for i in range(7)},
             "graha_pinda": {K.PLANET_NAMES[i]: graha[i] for i in range(7)},
             "shodhya_pinda": {K.PLANET_NAMES[i]: sodhya[i] for i in range(7)},
-            "source": "PyJHora trikona/ekadhipatya shodhana (PVR rasimana multipliers)",
+            "source": "Trikona and Ekadhipatya shodhana; Rasi multipliers 7,10,8,4,10,5,7,8,9,5,11,12 (Virgo 5), Graha multipliers 5,5,8,5,10,7,5",
         }
     except Exception:
         log.exception("ashtakavarga shodhana unavailable")
@@ -354,7 +357,7 @@ def _convergence_facts(jd, place, rasi, shad) -> dict:
         bb = shadbala.bhava_bala(rasi, place, jd, shad[6])
         out["bhava_bala"] = {"virupas": [float(x) for x in bb[0]], "rupas": [float(x) for x in bb[1]],
                              "ratio": [float(x) for x in bb[2]],
-                             "note": "index 0 = house 1; ratio = rupas / PyJHora minimum_bhava_bala_rupa"}
+                             "note": "index 0 = house 1; ratio = rupas / 7 (the minimum Bhava Bala rupas)"}
     except Exception:
         log.exception("bhava_bala unavailable")
     try:
@@ -374,15 +377,18 @@ def _convergence_facts(jd, place, rasi, shad) -> dict:
     return out
 
 
-def _narayana_periods(b) -> list:
-    """Narayana Mahadasha / antardasha rows for a birth, on the chart's dasha-year clock."""
+def _narayana_periods(b, with_end: bool = False):
+    """Narayana Mahadasha / antardasha rows for a birth, on the chart's dasha-year clock (with
+    `with_end`: (rows, the local Julian day the last period ends on that clock))."""
     place = ephem.Place(b.place_label, b.lat, b.lon, b.tz_offset)
     jd = ephem.jd_local(b)
     clock = dasha_clock(b.settings, place)
     offset = place.timezone / 24
     shift = ((lambda ref, years: ref + years * clock) if isinstance(clock, float)
              else (lambda ref, years: clock(ref - offset, years) + offset))
-    return native_narayana.periods(tajaka.chart_at(jd, place), jd, dasha_year_days(b.settings, jd, place), shift)
+    year_days = dasha_year_days(b.settings, jd, place)
+    rows, last_end = native_narayana.periods_with_end(tajaka.chart_at(jd, place), jd, year_days, shift)
+    return (rows, last_end) if with_end else rows
 
 
 def _depth_facts(facts, b, jd, place, dob, tob, rasi=None) -> dict:
@@ -419,7 +425,8 @@ def _depth_facts(facts, b, jd, place, dob, tob, rasi=None) -> dict:
             except Exception:
                 log.exception("jaimini %s unavailable", key)
     try:
-        out["narayana"] = J.narayana_rows(_narayana_periods(b))
+        rows, last_end = _narayana_periods(b, with_end=True)
+        out["narayana"] = J.narayana_rows(rows, last_end)
     except Exception:
         log.exception("narayana dasha unavailable")
     return out
@@ -643,6 +650,7 @@ class ChartEngine:
 
         facts = {
             "meta": {
+                "output_version": OUTPUT_VERSION,
                 "ayanamsa": {"id": cs.ayanamsa, "degrees": round(ay, 6), "dms": _dms(ay)},
                 "ephemeris": eph, "node": cs.node, "positions": cs.positions,
                 "ephemeris_flags": ephemeris_flags,
@@ -680,7 +688,7 @@ class ChartEngine:
                 "notes": list(func.get("notes", [])),
             },
             "vimshottari": {"periods": md, "birth_balance": {"lord": K.PLANET_NAMES[balance_lord], "years": balance_years},
-                            "basis": "native fixed-year UT" if fixed_days else "PyJHora variable solar-year convention"},
+                            "basis": "native fixed-year UT" if fixed_days else "solar-arc variable-year convention"},
             "jaimini": jaimini,
             "sarvastakavarga": sav,
             "ashtakavarga": ashtaka,

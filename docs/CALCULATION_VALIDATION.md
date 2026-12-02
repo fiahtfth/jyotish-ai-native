@@ -1,6 +1,22 @@
 # Calculation validation
 
-The app uses Swiss Ephemeris directly for natal placements and uses its own whole-sign varga and fixed-year Vimshottari calculations. PyJHora 5.0.0 is no longer used at runtime: it is a test-only oracle (`backend/requirements-dev.txt`). Its rules were ported to native modules (`ashtakavarga`, `relations`, `vimshopaka`, `shadbala`, `tajaka`, `chesta`, `ishta`, `sudarshana`, `saham`, `narayana`, `yogini`, `almanac` and the matching tables), each reproducing PyJHora's results byte for byte, quirks included (listed in `docs/PENDING_OUTPUT_CHANGES.md`). Parity tests (`backend/tests/test_*_parity.py`) compare every port with PyJHora under `calc_lock`; frozen fixtures (`backend/tests/fixtures`, run by `test_golden_native.py` and `test_panchang_golden.py` with PyJHora blocked) keep that equality once PyJHora is absent. Settings and engine versions contribute to a calculation fingerprint stored with each chart.
+The app uses Swiss Ephemeris directly for natal placements and uses its own whole-sign varga and fixed-year Vimshottari calculations. PyJHora 5.0.0 is no longer used at runtime: it is a test-only oracle (`backend/requirements-dev.txt`). Its rules were ported to native modules (`ashtakavarga`, `relations`, `vimshopaka`, `shadbala`, `tajaka`, `chesta`, `ishta`, `sudarshana`, `saham`, `narayana`, `yogini`, `almanac` and the matching tables). Settings and engine versions contribute to a calculation fingerprint stored with each chart.
+
+## Output version 2026-12-native-1
+
+`engine.OUTPUT_VERSION` ("2026-12-native-1") is part of `engine.fingerprint()` (key `"output"`; the `"pyjhora"` key is kept) and is reported in `facts.meta.output_version`. Charts stored before it keep their old fingerprint. It applies these corrections, each behind a switch in `backend/app/astro/legacy.py` (True = the old PyJHora reading, default False = corrected):
+
+- A1 Hora bala from the sunrise-to-sunrise weekday, equal hours from sunrise, the weekday ruler first.
+- A2 Nathonnata midnight is (midpoint + 12) mod 24 and the distance is taken on the 24-hour circle (Kolkata 2000-03-01: 23.81, was 0.19).
+- A3 Yuddha bala: only Mars, Mercury, Jupiter, Venus, Saturn within 1 degree (wrapping 360), every such pair, the stronger planet gains.
+- A4 Mercury's tie-break no longer counts the Lagna. A5 Dig bala and A6 Paksha bala fold the arc to 0..180.
+- A7 Ahargana counts leap days before the base year (Abda / Masa / Vara lords).
+- A8 co-lord Rule 2 counts Mercury, Jupiter and the dispositor once each by actual position (`LEGACY_RULE2_DISPOSITOR`).
+- A9 the last Narayana period ends on the chart's dasha-year clock. A14 Karana from the elongation.
+- A10 exact solar return (annual chart and topocentric return date; never a year late). A11 Pancha Vargeeya bala uses Drekkana and Navamsa scores. A12 Mudda seed lord by its place in the Mudda order. A13 Tajika aspects (no 2nd/12th, symmetric conjunction).
+- The source / note strings that named PyJHora are reworded (Ashtakavarga shodhana, Bhava Bala note, Vimshottari basis, Vimshopaka, Narayana, Gulika / Maandi, Mudda scheme).
+
+Parity with PyJHora holds in compat mode only: the parity tests (`backend/tests/test_*_parity.py`, `test_ephem_parity.py`'s topocentric return) run with the `pyjhora_compat` fixture (`tests/conftest.py`), which switches every legacy flag on. The frozen fixtures in `backend/tests/fixtures` (run by `test_golden_native.py` and `test_panchang_golden.py` with PyJHora blocked) hold the corrected values; after a deliberate output change regenerate them with `cd backend && python -m tests.regen_golden [names]` (inputs kept, outputs rewritten from the native code) and review the diff. `tests/test_output_fixes.py` pins the legacy and corrected value of every fix. Case 12 of `narayana_synthetic_golden.json` is the one fixture whose input was edited by hand (its old chart no longer exercised the longer-Narayana-period tie-break after the Rule 2 fix; the old chart is pinned under legacy Rule 2 in `test_output_fixes.py`). Remaining deliberate legacy readings are listed in `docs/PENDING_OUTPUT_CHANGES.md`.
 
 ## Recorded settings
 

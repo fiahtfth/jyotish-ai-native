@@ -3,9 +3,9 @@
 Everything is computed from the Rasi chart positions, the clock time and place; no
 ephemeris state beyond the sidereal mode applied by the engine. Values are in virupas
 (60 virupas = 1 rupa) and follow BPHS in structure, but several readings are the legacy
-variants the app's stored charts were computed with (marked "legacy variant" below): they
-depart from BPHS or are plain defects, are kept so stored output does not move, and are
-each listed in docs/PENDING_OUTPUT_CHANGES.md.
+variants the app's stored charts were computed with (marked "legacy variant" below). Those
+that are fixed in the 2026-12 output version sit behind a switch in app/astro/legacy.py
+(True = the old PyJHora reading); the rest are listed in docs/PENDING_OUTPUT_CHANGES.md.
 
 `positions` below is the engine's Rasi list [["L", (sign, deg)], [0, (sign, deg)], ... [8, ...]].
 """
@@ -16,7 +16,7 @@ import math
 import swisseph as swe
 
 from . import constants as K
-from . import ephem, relations, vargas
+from . import ephem, legacy, relations, vargas
 
 SEVEN = range(7)
 OWN = K.OWN_SIGNS
@@ -127,10 +127,18 @@ def placidus_cusps(jd_ut: float, lat: float, lon: float) -> list:
 
 
 def dig(planets: dict, cusps: list) -> list:
-    # Legacy variant: the distance from the powerless cusp is not folded back to 0..180
-    # (BPHS reduces an arc over 180 degrees), so a planet far round the zodiac can score
-    # above 60 virupas. Kept so stored charts do not move.
-    return [round(abs(cusps[DIG_ZERO_CUSP[p]] - _long(planets[p])) / 3, 2) for p in SEVEN]
+    # BPHS ch.27: the strength is the arc from the powerless cusp, reduced to 0..180, over 3
+    # (60 virupas at the opposite point). Legacy (legacy.A5_DIG): the arc was not folded, so a
+    # planet far round the zodiac scored above 60 virupas.
+    out = []
+    for p in SEVEN:
+        arc = abs(cusps[DIG_ZERO_CUSP[p]] - _long(planets[p]))
+        if not legacy.A5_DIG:
+            arc %= 360
+            if arc > 180:
+                arc = 360 - arc
+        out.append(round(arc / 3, 2))
+    return out
 
 
 # ------------------------------------------------------------------ Naisargika bala
@@ -147,9 +155,9 @@ def benefics_and_malefics(planets: dict, lagna=None) -> tuple:
     """(benefics, malefics) among Sun..Saturn: Jupiter and Venus benefic; Sun, Mars, Saturn
     malefic; the waxing Moon benefic, the waning Moon malefic; Mercury follows the majority of
     the planets in its sign (alone or with more benefics: benefic), and on a tie the planet
-    nearest to it in the sign decides; the Lagna counts as a candidate there (and, not being
-    a benefic, makes Mercury malefic) when `lagna` = (sign, degree) is given. This also feeds
-    Paksha and Drik bala; BPHS has no such rule (legacy variant)."""
+    nearest to it in the sign decides (BPHS has no such tie-break; it is the app's convention).
+    Legacy (legacy.A4_MERCURY_LAGNA): the Lagna `lagna` = (sign, degree) was also a candidate
+    there and, not being a benefic, made Mercury malefic. Feeds Paksha and Drik bala."""
     benefic, malefic = [4, 5], [0, 2, 6]
     elongation = (_long(planets[1]) - _long(planets[0])) % 360
     (malefic if elongation > 180 else benefic).append(1)
@@ -162,7 +170,7 @@ def benefics_and_malefics(planets: dict, lagna=None) -> tuple:
         malefic.append(3)
     else:
         field = dict(planets)
-        if lagna is not None:
+        if lagna is not None and legacy.A4_MERCURY_LAGNA:
             field = {"L": lagna, **field}
         mates = [p for p in field if p != 3 and _sign(field[p]) == mercury_sign]
         nearest = min(mates, key=lambda p: abs(field[p][1] - planets[3][1]), default=None)
@@ -226,13 +234,17 @@ def nathonnatha(jd_local: float, place) -> list:
     """Diurnal strength: Mercury always 60; Sun, Jupiter, Venus rise towards noon, Moon, Mars
     and Saturn towards midnight (BPHS ch.27).
 
-    Legacy variant: the midnight it measures from is `ephem.midnight_hours`, which mirrors the
-    midpoint of previous sunset and sunrise about 00:00 (12 - mid) instead of adding 12 hours
-    modulo 24, so wherever that midpoint is before noon (e.g. Kolkata, 1 March 2000: 0.19 h
-    instead of 23.81 h) the Nathonnata values are off by about 1.9 virupa."""
+    The strength is 5 virupas per hour of the circular distance from the midnight of
+    `ephem.midnight_hours` (0 at midnight, 60 twelve hours away). Legacy (legacy.A2_MIDNIGHT):
+    the midnight was mirrored (see ephem.midnight_hours) and the distance was not taken on the
+    24-hour circle, which is up to about 1.9 virupa off."""
     hour = ephem.jd_to_ymdh(jd_local)[3]
-    midnight = ephem.midnight_hours(jd_local, place)
-    gap = (hour - midnight) * 60 / 12 if hour < 12.0 else (24.0 + midnight - hour) * 60 / 12
+    midnight = ephem.midnight_hours(jd_local, place, legacy.A2_MIDNIGHT)
+    if legacy.A2_MIDNIGHT:
+        gap = (hour - midnight) * 60 / 12 if hour < 12.0 else (24.0 + midnight - hour) * 60 / 12
+    else:
+        away = (hour - midnight) % 24.0
+        gap = 5.0 * min(away, 24.0 - away)
     out = [0.0] * 7
     for p in (0, 4, 5):
         out[p] = round(gap, 2)
@@ -243,9 +255,12 @@ def nathonnatha(jd_local: float, place) -> list:
 
 
 def paksha(planets: dict, lagna=None) -> list:
-    # Legacy variant: the Sun-Moon distance is not folded to 0..180, so beyond 180 degrees
-    # the value passes 60 (BPHS folds it).
-    base = round(abs(_long(planets[0]) - _long(planets[1])) / 3.0, 2)
+    # BPHS ch.27: the Sun-Moon arc reduced to 0..180, over 3. Legacy (legacy.A6_PAKSHA): not
+    # folded, so beyond 180 degrees the value passed 60.
+    arc = abs(_long(planets[0]) - _long(planets[1]))
+    if not legacy.A6_PAKSHA and arc > 180:
+        arc = 360 - arc
+    base = round(arc / 3.0, 2)
     benefic, malefic = benefics_and_malefics(planets, lagna)
     out = [base] * 7
     for p in malefic:
@@ -286,11 +301,16 @@ _HORA_ORDER = (6, 4, 2, 0, 5, 3, 1)
 
 
 def _days_since(year: int, base_year: int, base_days: int) -> int:
-    """Days from the Ahargana base to 31 December of `year`. Legacy variant: before the base
-    year every year is counted as 365 days (leap days are only added after it)."""
+    """Days from the Ahargana base to 31 December of `year` (negative side included: before the base
+    year the leap days are taken off too). Legacy (legacy.A7_LEAP_DAYS): before the base year every
+    year counted as 365 days."""
+    def leap(y):
+        return (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
     years = year - base_year
-    leaps = sum(1 for y in range(base_year + 1, year + 1)
-                if (y % 4 == 0 and y % 100 != 0) or y % 400 == 0)
+    if years < 0 and not legacy.A7_LEAP_DAYS:
+        gone = range(year + 1, base_year + 1)
+        return base_days - sum(366 if leap(y) else 365 for y in gone)
+    leaps = sum(1 for y in range(base_year + 1, year + 1) if leap(y))
     return base_days + leaps * 366 + (years - leaps) * 365
 
 
@@ -314,21 +334,27 @@ def abda_masa_vara(jd_local: float, place) -> tuple:
 
 
 def hora(jd_local: float, place) -> list:
-    """The ruler of the planetary hour gets 60.
+    """The ruler of the planetary hour gets 60: the weekday ruler (sunrise to sunrise,
+    `ephem.weekday`) rules the first hour after sunrise and the rulers follow in the order Saturn,
+    Jupiter, Mars, Sun, Venus, Mercury, Moon, one clock hour each.
 
-    Legacy variant (significant): the weekday is `ceil(jd_local + 1) % 7`, which changes at
-    local noon rather than at sunrise, so a birth between local noon and midnight (about 40% of
-    charts) gets the previous civil day's hora sequence and a wrong hora lord. The correct
-    weekday is the sunrise-to-sunrise one, `ephem.weekday`. The hora lord also feeds the war
-    totals in `yuddha`."""
-    weekday = int(math.ceil(jd_local + 1) % 7)
+    Legacy (legacy.A1_HORA): the weekday was `ceil(jd_local + 1) % 7`, which changes at local noon
+    rather than at sunrise, and the start of the sequence was not the weekday ruler's place in it, so
+    the hora lord was usually wrong. It also feeds the war totals in `yuddha`."""
     hour = ephem.jd_to_ymdh(jd_local)[3]
     rise = ephem.sunrise_hours(jd_local, place)
-    if hour < rise:
-        weekday = (weekday - 1) % 7
-        hour += 24.0
     out = [0] * 7
-    out[_HORA_ORDER[(int(hour - rise) + weekday + 1) % 7]] = 60
+    if legacy.A1_HORA:
+        weekday = int(math.ceil(jd_local + 1) % 7)
+        if hour < rise:
+            weekday = (weekday - 1) % 7
+            hour += 24.0
+        out[_HORA_ORDER[(int(hour - rise) + weekday + 1) % 7]] = 60
+        return out
+    if hour < rise:
+        hour += 24.0                                # still the previous Vedic day
+    start = _HORA_ORDER.index(ephem.weekday(jd_local, place))   # planet ids 0..6 are the weekday rulers
+    out[_HORA_ORDER[(start + int(hour - rise)) % 7]] = 60
     return out
 
 
@@ -378,31 +404,41 @@ _DISC = {2: 9.4, 3: 6.6, 4: 190.4, 5: 16.6, 6: 158.0}
 
 
 def yuddha(planets: dict, parts: list) -> list:
-    """Planetary war: the two closest planets (neither Sun nor Moon) are compared on their other
-    strengths; the quotient over the difference in disc size goes to the first of the pair in
-    zodiac order and its negative to the second. `parts` = per-planet totals of the other
-    strengths.
+    """Planetary war (BPHS ch.27): two of Mars, Mercury, Jupiter, Venus, Saturn within 1 degree of
+    each other (on the 360-degree circle) are at war; the one with the higher other strengths
+    (`parts` = per-planet totals) wins, and the quotient of the strength difference over the
+    difference in disc size is added to the winner and taken from the loser. Every such pair counts.
 
-    Legacy variants: there is no war threshold (BPHS: within 1 degree), so the nearest pair at any
-    distance is "at war"; if that pair includes the Sun or Moon the whole score is zero and the
-    next-nearest pair is never tried; the closeness test does not wrap round 360 degrees; and the
-    positive share goes to the lower longitude whichever planet is stronger."""
+    Legacy (legacy.A3_YUDDHA): only the nearest pair of the seven planets at any distance, no wrap
+    round 360 degrees, zero for the whole chart if that pair held the Sun or Moon, and the positive
+    share to the lower longitude whichever planet was stronger."""
     out = [0] * 7
     longs = [_long(planets[p]) for p in SEVEN]
-    best = None
-    for a in longs:
-        for b in longs:
-            if a != b:
-                gap = abs(a - b)
-                if best is None or gap < best[0]:
-                    best = (gap, max(a, b), min(a, b))
-    lo, hi = sorted((best[1], best[2]))
-    pair = [longs.index(lo), longs.index(hi)]
-    if 0 in pair or 1 in pair:
+    if legacy.A3_YUDDHA:
+        best = None
+        for a in longs:
+            for b in longs:
+                if a != b:
+                    gap = abs(a - b)
+                    if best is None or gap < best[0]:
+                        best = (gap, max(a, b), min(a, b))
+        lo, hi = sorted((best[1], best[2]))
+        pair = [longs.index(lo), longs.index(hi)]
+        if 0 in pair or 1 in pair:
+            return out
+        first, second = pair
+        quotient = round(abs(parts[first] - parts[second]) / abs(_DISC[first] - _DISC[second]), 2)
+        out[first], out[second] = quotient, -quotient
         return out
-    first, second = pair
-    quotient = round(abs(parts[first] - parts[second]) / abs(_DISC[first] - _DISC[second]), 2)
-    out[first], out[second] = quotient, -quotient
+    fighters = sorted(_DISC)
+    for i, a in enumerate(fighters):
+        for b in fighters[i + 1:]:
+            gap = abs(longs[a] - longs[b])
+            if min(gap, 360 - gap) < 1.0:
+                win, lose = (a, b) if parts[a] >= parts[b] else (b, a)
+                quotient = round(abs(parts[a] - parts[b]) / abs(_DISC[a] - _DISC[b]), 2)
+                out[win] += quotient
+                out[lose] -= quotient
     return out
 
 

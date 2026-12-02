@@ -266,7 +266,19 @@ def test_calibrated_needs_two_specific_confirmations_and_an_unconfirmed_control(
 
 def test_confirming_the_control_in_chat_blocks_calibration():
     h = register_and_profile()
-    T.answer_checks(h, T.start_checks(h), real="Yes, that happened", control="Yes, that happened")
+    # a chart whose opening checks include a negative control (the default test chart's set depends on
+    # the strength numbers, so it is pinned here and the control is asserted, never assumed)
+    assert client.put("/api/profile", json={**T.ARJUN, "year": 1988, "month": 3, "day": 15}, headers=h).status_code == 200
+    out = T.start_checks(h)
+    asked = []
+    for _ in range(6):
+        last = out[-1] if out else {}
+        eid = last["meta"].get("event_id") if last.get("kind") == "options" else None
+        if not eid:
+            break
+        asked.append(eid)
+        out = send("Yes, that happened", h)
+    assert C.CONTROL_EVENT_ID in asked and len(asked) >= 3, asked
     assert client.get("/api/profile", headers=h).json()["calibration_state"] == "partial"
 
 

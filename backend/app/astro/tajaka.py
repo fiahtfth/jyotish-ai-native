@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import swisseph as swe
 
-from . import ephem, shadbala
+from . import ephem, legacy, shadbala, vargas
 
 # ---- constants (ported from PyJHora const.py, AGPL-3.0) ----------------------------------
 TRI_RASI_DAYTIME_LORDS = [0, 5, 6, 5, 4, 1, 3, 2, 6, 2, 4, 1]
@@ -42,6 +42,9 @@ VARSHA_VIMSOTTARI_ORDER = [0, 1, 2, 7, 4, 6, 3, 8, 5]          # keys of const.v
 VIMSOTTARI_ORDER = [8, 5, 0, 1, 2, 7, 4, 6, 3]
 VIMSOTTARI_YEARS = {8: 7, 5: 20, 0: 6, 1: 10, 2: 7, 7: 18, 4: 16, 6: 19, 3: 17}
 _NODES = (7, 8)
+# Tajika (Neelakanthi) aspects between signs: conjunction and the 3rd/11th, 4th/10th, 5th/9th and 7th
+# relationships; the 2nd/12th (semi-sextile) and 6th/8th do not aspect. Symmetric.
+TAJIKA_ASPECT_OFFSETS = frozenset({0, 2, 3, 4, 6, 8, 9, 10})
 # natural friends / enemies as PyJHora const.friendly_planets / enemy_planets, rows Sun..Ketu
 FRIENDLY = [[1, 2, 4], [0, 3], [0, 1, 4], [0, 5], [0, 1, 2], [3, 6, 7], [3, 5, 7], [5, 6], [0, 2]]
 ENEMY_OF = [[5, 6, 7], [], [3], [1, 8], [3, 5, 7], [0, 1], [0, 1, 2, 8], [0, 1, 2], [5, 6]]
@@ -101,6 +104,12 @@ def neutral_aspects_of_the_planet(hp, planet):
 
 
 def planets_have_aspects(hp, planet1, planet2) -> bool:
+    """Whether the two planets aspect each other (Tajika aspects, symmetric, by their signs). Legacy
+    (legacy.A13_ITHASALA_ASPECTS): the ported test that also took the 2nd/12th as an aspect and found a
+    conjunction by removing the first planet in the sign from the list, so it was asymmetric."""
+    if not legacy.A13_ITHASALA_ASPECTS:
+        houses = _planet_to_house(hp)
+        return (houses[planet2] - houses[planet1]) % 12 in TAJIKA_ASPECT_OFFSETS
     return any(str(planet2) in f(hp, planet1)[1]
                for f in (benefic_aspects_of_the_planet, malefic_aspects_of_the_planet,
                          neutral_aspects_of_the_planet))
@@ -180,11 +189,10 @@ def pancha_vargeeya_bala(positions) -> dict:
     """Kshetra + Uchcha + Hadda + (Drekkana + Navamsa), / 4 (PyJHora's divisor; the app rescales
     by 0.8 afterwards). `positions` = Rasi list with 'L' first.
 
-    Legacy variant (significant): PyJHora's Drekkana and Navamsa bala functions return a dict
-    that is then zipped with the other four lists, so what is added in their place is the planet's
-    number 0..6 (Sun 0 ... Saturn 6), twice. The proper scores (BPHS: own sign 10 / 5, friend 5 /
-    2.5, enemy 2.5 / 1.25 in the Drekkana / Navamsa) are not used. This reproduces the stored Varsha
-    year-lord choices; see docs/PENDING_OUTPUT_CHANGES.md."""
+    Drekkana and Navamsa bala score the planet's sign in D3 / D9 like Kshetra (own or exalted sign, friend,
+    enemy): 10 / 5 / 2.5 in the Drekkana, 5 / 2.5 / 1.25 in the Navamsa, else 0 (BPHS ch.27).
+    Legacy (legacy.A11_PANCHA_VARGEEYA): PyJHora zipped the two result dicts as their keys, so the
+    planet's number 0..6 was added in their place, twice."""
     planets = {p: pos for p, pos in positions if p != "L"}
     kb = []
     for p in range(7):
@@ -192,7 +200,17 @@ def pancha_vargeeya_bala(positions) -> dict:
         kb.append(30 if s > FRIEND else 15 if s == FRIEND else 7.5 if s == ENEMY else 0)
     ub = shadbala.uchcha(planets)
     hb = [_hadda_points(planets[p][0], planets[p][1], p) for p in range(7)]
-    pvb = [round(sum(x) / 4.0, 2) for x in zip(kb, ub, hb, range(7), range(7))]
+    if legacy.A11_PANCHA_VARGEEYA:
+        drek = nav = list(range(7))
+    else:
+        def varga_bala(number, points):
+            out = []
+            for p in range(7):
+                s = HOUSE_STRENGTHS[p][vargas.position(number, *planets[p])[0]]
+                out.append(points[0] if s > FRIEND else points[1] if s == FRIEND else points[2] if s == ENEMY else 0)
+            return out
+        drek, nav = varga_bala(3, (10, 5, 2.5)), varga_bala(9, (5, 2.5, 1.25))
+    pvb = [round(sum(x) / 4.0, 2) for x in zip(kb, ub, hb, drek, nav)]
     return {p: pvb[p] for p in range(7)}
 
 
@@ -241,9 +259,15 @@ def _next_solar_jd(jd: float, place, sun_long: float) -> float:
 
 
 def next_solar_date(jd_at_dob: float, place, years: int) -> float:
-    """Local-clock JD of the solar return `years - 1` years after birth (years = 1 is the birth)."""
+    """Local-clock JD of the solar return `years - 1` years after birth (years = 1 is the birth): the
+    exact instant the Sun returns to its natal sidereal longitude (`ephem.solar_return`). Legacy
+    (legacy.A10_SOLAR_RETURN): PyJHora's day-step search, which returns a return a whole year late
+    when the Sun moves more than 1 degree a day (December-January births) and is interpolated to
+    about 7 minutes."""
     if years == 1:
         return jd_at_dob
+    if not legacy.A10_SOLAR_RETURN:
+        return ephem.solar_return(jd_at_dob - place.timezone / 24.0, int(years) - 1, place) + place.timezone / 24.0
     ephem._observer(place)
     sun = snap_sign(_solar_longitude(jd_at_dob - place.timezone / 24.0) % 360.0)
     sun_long = sun[0] * 30.0 + sun[1]
@@ -291,15 +315,16 @@ def mudda_rows(jd_local: float, years: int, moon_long: float, year_days: float, 
     into one solar year. `moon_long` = natal Moon longitude (snapped D1), `year_days` = the chart's
     dasha-year length, `shift(ref_local_jd, years)` = local JD after that many dasha years.
 
-    Legacy variant: the seed lord is found by adding the number of completed years to the natal
-    Moon-nakshatra lord's *planet number* (not its place in the Mudda order) and indexing the Mudda
-    order with it. Ported from PyJHora mudda.py / vimsottari.py (AGPL-3.0)."""
+    The seed lord is the natal Moon-nakshatra lord's place in the Mudda order plus the completed years
+    (Ashwini, 0 completed: Ketu). Legacy (legacy.A12_MUDDA_SEED): the lord's planet *number* plus the
+    completed years indexed the Mudda order. Ported from PyJHora mudda.py / vimsottari.py (AGPL-3.0)."""
     one_star = 360 / 27.0
     nak = int(moon_long / one_star)
     rem = moon_long - nak * one_star
     natal_lord = VIMSOTTARI_ORDER[(nak - 3 + 3) % 9]
     completed = years - 1
-    lord = VARSHA_VIMSOTTARI_ORDER[(natal_lord + completed) % 9]
+    seed = natal_lord if legacy.A12_MUDDA_SEED else VARSHA_VIMSOTTARI_ORDER.index(natal_lord)
+    lord = VARSHA_VIMSOTTARI_ORDER[(seed + completed) % 9]
     lord_period_days = (VIMSOTTARI_YEARS[lord] / float(120)) * year_days
     start = jd_local + completed * year_days - (rem / one_star) * lord_period_days
     scale = 1.0 / 120

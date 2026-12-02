@@ -347,10 +347,10 @@ _MAGNITUDE_FROZEN = [
     (("e", 1969, 7, 20, 20, 17, 0, -33.9, 151.2, 10.0),
      dict(center="topocentric", ayanamsa="TRUE_CITRA", dasha_year="true_sidereal"),
      {"applied": True, "dasha_lord": "Saturn", "label": "modest",
-      "basis": ["Saturn shadbala 5.92 rupas vs required 5.0", "Saturn ishta phala 8/60, kashta 52/60"]}),
+      "basis": ["Saturn shadbala 4.59 rupas vs required 5.0", "Saturn ishta phala 8/60, kashta 52/60"]}),
     (("f", 1994, 11, 23, 6, 45, 0, 13.08, 80.27, 5.5), dict(dasha_year="savana_360"),
      {"applied": True, "dasha_lord": "Mercury", "label": "notable",
-      "basis": ["Mercury shadbala 8.34 rupas vs required 6.0", "Mercury ishta phala 22/60, kashta 38/60"]}),
+      "basis": ["Mercury shadbala 9.34 rupas vs required 6.0", "Mercury ishta phala 22/60, kashta 38/60"]}),
 ]
 
 

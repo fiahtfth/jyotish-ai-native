@@ -21,6 +21,8 @@ from app.astro import ashtakavarga as av, ephem, relations, vimshopaka
 from app.astro.engine import _rasi_positions, apply, calc_lock
 from app.astro.settings import CalcSettings
 
+pytestmark = pytest.mark.usefixtures("pyjhora_compat")
+
 _N = int(os.environ.get("STRENGTH_PARITY_EXAMPLES", "60"))
 HYP = settings(max_examples=_N, deadline=None, suppress_health_check=list(HealthCheck))
 
@@ -166,7 +168,8 @@ def test_corrected_rule_2_is_a_deliberate_output_change(monkeypatch):
     """PyJHora's co-lord Rule 2 compares the dispositor's planet number with a sign number; the
     app reproduces that (LEGACY_RULE2_DISPOSITOR) so stored charts do not move. The corrected
     reading changes Vimshopaka for roughly one chart in eight, so it is opt-in only."""
-    assert vimshopaka.LEGACY_RULE2_DISPOSITOR is True
+    from app.astro import legacy as legacy_flags
+    assert vimshopaka.LEGACY_RULE2_DISPOSITOR is legacy_flags.LEGACY_RULE2_DISPOSITOR is True
     import random
     rng = random.Random(3)
     moved = 0
@@ -175,9 +178,9 @@ def test_corrected_rule_2_is_a_deliberate_output_change(monkeypatch):
              rng.uniform(-50, 60), rng.uniform(-170, 170), rng.choice([0.0, 5.5, -5.0, 8.0]))
         rasi, want = _vim_case(m)
         legacy = vimshopaka.compute(rasi)
-        monkeypatch.setattr(vimshopaka, "LEGACY_RULE2_DISPOSITOR", False)
+        monkeypatch.setattr(legacy_flags, "LEGACY_RULE2_DISPOSITOR", False)
         fixed = vimshopaka.compute(rasi)
-        monkeypatch.setattr(vimshopaka, "LEGACY_RULE2_DISPOSITOR", True)
+        monkeypatch.setattr(legacy_flags, "LEGACY_RULE2_DISPOSITOR", True)
         assert all(legacy[p] == pytest.approx(want[p][2], abs=1e-9) for p in range(9))
         moved += any(abs(legacy[p] - fixed[p]) > 1e-9 for p in range(9))
     assert moved > 0
@@ -230,11 +233,15 @@ def _golden():
 
 
 @pytest.mark.parametrize("case", range(4))
-def test_frozen_fixture_still_equals_pyjhora(case):
+def test_frozen_fixture_inputs_still_equal_pyjhora(case):
     g = _golden()[case]
     y, mo, d, h, mi, lat, lon, tz = g["birth"]
     jd = ephem.julian_day(y, mo, d, h, mi, 0)
     with calc_lock:
         apply(CalcSettings())
         want = charts.vimsopaka_shodhasavarga_of_planets(jd, jhora_oracle.jplace(("x", lat, lon, tz)))
-    assert [want[p][2] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-9)
+    # the frozen file is regenerated with the corrected rules; under pyjhora_compat the native code on
+    # the same chart still equals the oracle
+    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+    got = vimshopaka.compute(rasi)
+    assert [want[p][2] for p in range(9)] == pytest.approx([got[p] for p in range(9)], abs=1e-9)

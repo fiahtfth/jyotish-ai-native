@@ -24,7 +24,7 @@ import logging
 import swisseph as swe
 
 from . import constants as K
-from . import ephem
+from . import ephem, legacy
 from . import tajaka
 from .engine import BirthInput, apply, birth_fingerprint, calc_lock, dasha_clock, dasha_year_days
 
@@ -37,7 +37,7 @@ MUNTHA_BAD_HOUSES = {6, 8, 12}
 
 # Tajika (Neelakanthi) aspects: conjunction plus the 3/11, 4/10, 5/9 and 7/7
 # sign relationships. Signs 2/12 and 6/8 apart do not aspect each other.
-_TAJIKA_ASPECT_OFFSETS = frozenset({0, 2, 3, 4, 6, 8, 9, 10})
+_TAJIKA_ASPECT_OFFSETS = tajaka.TAJIKA_ASPECT_OFFSETS
 
 
 def _aspects(a_sign: int, b_sign: int) -> bool:
@@ -88,14 +88,13 @@ def _lagna_of(positions) -> int:
 def _return_jd(birth: BirthInput, completed_years: int) -> float:
     """Local-clock JD of the k-th solar return. Caller holds `calc_lock` with settings applied.
 
-    Topocentric frames stay on PyJHora's root-finder: it interpolates the Sun's
-    topocentric longitude over a day and lands up to ~7 min from the exact
-    return, so only its own answer reproduces the existing dates. Geocentric
-    frames agree with it to ~1e-6 day and use the Newton solver in `ephem`.
+    The exact Newton return of `ephem` in every frame (topocentric included). Legacy
+    (legacy.A10_SOLAR_RETURN): topocentric frames used PyJHora's day-step search, up to ~7 min from the
+    exact return and a year late when the Sun moves more than 1 degree a day.
     """
     if completed_years == 0:
         return _jd_birth(birth)
-    if birth.settings.center == "topocentric":
+    if legacy.A10_SOLAR_RETURN and birth.settings.center == "topocentric":
         return tajaka.next_solar_date(_jd_birth(birth), _place(birth), completed_years + 1)
     return (ephem.solar_return(ephem.jd_ut(birth), completed_years, _place(birth))
             + birth.tz_offset / 24.0)
@@ -474,8 +473,8 @@ def varsha(birth: BirthInput, completed_years: int,
     try:
         with calc_lock:
             apply(birth.settings)
-            rec["mudda"] = {"scheme": "PyJHora Varsha-Vimshottari (seed lord from natal "
-                                      "nakshatra lord + completed years; natal balance carried)",
+            rec["mudda"] = {"scheme": "Varsha-Vimshottari (seed lord = the natal Moon-nakshatra lord's "
+                                      "place in the Mudda order advanced by the completed years; natal balance carried)",
                             "periods": mudda_periods(birth, completed_years + 1)}
     except Exception as exc:
         errors.append({"section": "mudda", "reason": f"{type(exc).__name__}: {exc}"})

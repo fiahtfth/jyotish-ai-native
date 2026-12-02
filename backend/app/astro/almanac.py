@@ -16,7 +16,7 @@ import warnings
 
 import swisseph as swe
 
-from . import ephem
+from . import ephem, legacy
 from .tajaka import legacy_ascendant
 
 # PyJHora const.mahabharatha_tithi_julian_day: before this date the tithi count is shifted by one
@@ -296,13 +296,22 @@ def yogam(jd_local, place) -> list:
 
 
 def karana(jd_local, place) -> tuple:
-    """(karana 1..60, start, end): each tithi holds two karanas."""
+    """(karana 1..60, start, end): each tithi holds two karanas of 6 degrees of elongation, so the
+    karana is floor(elongation / 6) + 1 (the first or second half of the tithi, whose start and end
+    come from `tithi`). Legacy (legacy.A14_KARANA): the half was chosen by comparing the civil clock
+    hour of the instant with the tithi's mid-time, which is wrong across midnight."""
     hours = swe.revjul(jd_local, swe.GREG_CAL)[3]
     t = tithi(jd_local, place)
     t_start, t_end = t[1], t[2]
     t_mid = 0.5 * (t_start + t_end)
     k = t[0] * 2 - 1
-    if hours > t_mid:
+    if not legacy.A14_KARANA:
+        jd_ut = jd_local - place.timezone / 24.
+        elongation = (_longitude(jd_ut, swe.MOON, place) - _longitude(jd_ut, swe.SUN, place)) % 360
+        second = int(elongation // 6) % 2 == 1
+    else:
+        second = hours > t_mid
+    if second:
         k += 1
         return k, t_mid, t_end
     return k, t_start, t_mid

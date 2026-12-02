@@ -21,6 +21,7 @@ Documented choices
   the period's own sign.
 """
 from . import constants as K
+from . import ephem, legacy
 
 SAVYA = {0, 1, 2, 6, 7, 8}          # Ar Ta Ge Li Sc Sg: counted forward
 SCHOOLS = ("KNRao", "PVR", "Rath")
@@ -419,8 +420,11 @@ def raja_yogas(facts) -> list[dict]:
     return out
 
 
-def narayana_rows(rows) -> dict:
-    """Group PyJHora Narayana rows [((md, ad), (y, m, d, fh), years)] into MD periods."""
+def narayana_rows(rows, last_end=None) -> dict:
+    """Group Narayana rows [((md, ad), (y, m, d, fh), years)] into MD periods. `last_end` = the local
+    Julian day on which the last Mahadasha ends on the chart's own dasha-year clock
+    (`narayana.last_end_jd`); without it, or under legacy.A9_NARAYANA_END, the end is taken at
+    365.2425-day years whatever the chart's dasha-year setting (off by up to ~2 months for savana_360)."""
     from datetime import date, timedelta
 
     def iso(t):
@@ -436,11 +440,13 @@ def narayana_rows(rows) -> dict:
         a["end"] = b["start"]
     if mds:
         _, start, years = rows[-1]
-        # legacy: the last Mahadasha ends at 365.2425-day years whatever the chart's dasha-year setting
-        # (the other ends follow the chart's clock); known defect, listed in docs/PENDING_OUTPUT_CHANGES.md
-        end = date(int(start[0]), int(start[1]), int(start[2])) + timedelta(days=float(years) * 365.2425)
+        if last_end is not None and not legacy.A9_NARAYANA_END:
+            y, m, d, _h = ephem.jd_to_ymdh(last_end)
+            end = date(int(y), int(m), int(d))
+        else:
+            end = date(int(start[0]), int(start[1]), int(start[2])) + timedelta(days=float(years) * 365.2425)
         mds[-1]["end"] = end.isoformat()
-    return {"periods": mds, "source": "PyJHora Narayana dasa (rasi chart, default method)",
+    return {"periods": mds, "source": "Narayana dasa (rasi chart, PVR method)",
             "rule": "JM.NARAYANA"}
 
 

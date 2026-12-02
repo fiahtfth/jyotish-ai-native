@@ -71,7 +71,7 @@ def compute(facts: dict, jd=None, place=None, dob=None, tob=None) -> dict:
             for key, fn in (("gulika", almanac.gulika_longitude), ("mandi", almanac.maandi_longitude)):
                 s, d = fn(dob, tob, place)
                 out[key] = {**_pt(int(s) * 30 + float(d), lag), "rule": f"SP.{key.upper()}",
-                            "source": "BPHS ch.3 upagrahas via PyJHora"}
+                            "source": "BPHS ch.3 upagrahas"}
         except Exception:
             log.exception("gulika/mandi unavailable")
     return out

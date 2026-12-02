@@ -41,3 +41,12 @@ def oracle_hooks():
     yield
     jhora_oracle.uninstall()
     engine._applied = None
+
+
+@pytest.fixture
+def pyjhora_compat(monkeypatch):
+    """Every legacy switch on (app/astro/legacy.py): the native code then reproduces PyJHora, which the
+    parity modules compare against. The default (switches off) is the corrected 2026-12 behaviour."""
+    from app.astro import legacy
+    for name in legacy.all_flags():
+        monkeypatch.setattr(legacy, name, True)

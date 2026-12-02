@@ -189,8 +189,13 @@ def _children(parent_sign, start, end, years, orders, year_days, shift):
 
 
 def periods(positions, jd_local: float, year_days: float, shift) -> list:
-    """Mahadasha / antardasha rows [((md, ad), (y, m, d, hour), years), ...] over two 12-sign cycles
-    for a chart [['L', (s, d)], [0, (s, d)] ... [8, ...]] born at `jd_local`; `year_days` = the chart's
+    """The rows of `periods_with_end`."""
+    return periods_with_end(positions, jd_local, year_days, shift)[0]
+
+
+def periods_with_end(positions, jd_local: float, year_days: float, shift) -> tuple:
+    """(rows, local Julian day on which the last Mahadasha ends on the chart's clock): Mahadasha /
+    antardasha rows [((md, ad), (y, m, d, hour), years), ...] over two 12-sign cycles for a chart [['L', (s, d)], [0, (s, d)] ... [8, ...]] born at `jd_local`; `year_days` = the chart's
     dasha-year length and `shift(ref_local_jd, years)` its clock."""
     chart = {p: pos for p, pos in positions}
     seed, progression = mahadasha_progression(chart)
@@ -205,4 +210,4 @@ def periods(positions, jd_local: float, year_days: float, shift) -> list:
             for child, c_start, _c_end, c_years in _children(sign, cursor, end, years, orders, year_days, shift):
                 rows.append(((sign, child), swe.revjul(c_start, swe.GREG_CAL), round(c_years, 3)))
             cursor = end
-    return rows
+    return rows, cursor

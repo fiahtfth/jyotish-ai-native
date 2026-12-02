@@ -10,6 +10,7 @@ stronger one, judged inside that varga, is the lord (rules below).
 from __future__ import annotations
 
 from . import constants as K
+from . import legacy
 from . import relations
 from . import shadbala
 from . import vargas
@@ -31,7 +32,14 @@ _NODE_EXALT = {RAHU: {1, 2}, KETU: {7, 8}}       # signs the nodes are exalted i
 # the dispositor's planet number compared against the sign number. Keeping that makes the
 # output identical to every stored chart; the corrected reading (False) changes Vimshopaka
 # in about one chart in eight. Flip only after a deliberate output-version decision.
-LEGACY_RULE2_DISPOSITOR = True
+
+
+def __getattr__(name):                      # alias: the switch itself lives in app.astro.legacy
+    if name == "LEGACY_RULE2_DISPOSITOR":
+        return legacy.LEGACY_RULE2_DISPOSITOR
+    raise AttributeError(name)
+
+
 _FIRE_SEED = {0: 0, 1: 3, 2: 6, 3: 9}            # D27 start sign by element of the sign
 
 
@@ -97,12 +105,14 @@ def stronger_colord(chart: dict, sign: int, legacy_rule2: bool | None = None, da
     `chart` = {"L": (sign, deg), 0..8: (sign, deg)}. Rules in order: (basic) if exactly
     one lord sits in the sign itself the other is stronger; (1) more planets conjoined
     (the Lagna counts); (2) more of Mercury, Jupiter and the dispositor conjoining or
-    aspecting the lord's sign; (3) exalted beats not exalted; (4) dual > fixed > movable
+    aspecting the lord's sign (each planet once, by its actual sign; legacy.LEGACY_RULE2_DISPOSITOR
+    restores the old reading: the dispositor's number compared with the sign number, and Mercury or
+    Jupiter counted twice when it is the dispositor); (3) exalted beats not exalted; (4) dual > fixed > movable
     sign; (5) the one further advanced in its sign (a node counts 30 - degree). During a dasha
     calculation (`dasha_years(sign)` given) the lord whose sign carries the longer Narayana dasha
     wins before the degree rule (5a).
     """
-    legacy = LEGACY_RULE2_DISPOSITOR if legacy_rule2 is None else legacy_rule2
+    legacy_on = legacy.LEGACY_RULE2_DISPOSITOR if legacy_rule2 is None else legacy_rule2
     a, b = _CO_LORDS[sign]
     sa, sb = chart[a][0], chart[b][0]
     if sa == sign and sb != sign:
@@ -119,14 +129,14 @@ def stronger_colord(chart: dict, sign: int, legacy_rule2: bool | None = None, da
 
     def helpers(s):
         disp = K.SIGN_LORD[s]
-        trio = (3, 4, disp)
-        if legacy:
+        trio = {3, 4, disp}                          # a Mercury / Jupiter dispositor counts once
+        if legacy_on:
             # inherited reading: the dispositor's planet NUMBER is compared with the sign
             # number, so it only counts when the two happen to coincide
             together = sum(1 for x in (chart[3][0], chart[4][0], disp) if x == s)
         else:
             together = sum(1 for x in trio if chart[x][0] == s)
-        seen = sum(1 for x in trio if _aspects(chart[x][0], s))
+        seen = sum(1 for x in ((3, 4, disp) if legacy_on else trio) if _aspects(chart[x][0], s))
         return together + seen
 
     ha, hb = helpers(sa), helpers(sb)

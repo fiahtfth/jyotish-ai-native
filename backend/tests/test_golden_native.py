@@ -1,8 +1,10 @@
 """Frozen golden values for the native strength / Tajika code. Needs no PyJHora.
 
-The fixtures in tests/fixtures were generated from the native code after asserting equality with
-PyJHora; these tests keep that equality alive once PyJHora is gone. This file must never import
-`jhora` (tests/test_golden_native_isolated.py checks it by running this file and
+The fixtures in tests/fixtures were first generated from the native code after asserting equality with
+PyJHora. Since the 2026-12 output version they hold the corrected values: `python -m tests.regen_golden
+[names]` rewrites the outputs (keeping the inputs) from the compute_<kind>(g) helpers below, and the
+parity modules prove the native code still equals PyJHora under the `pyjhora_compat` fixture. This file
+must never import `jhora` (tests/test_golden_native_isolated.py checks it by running this file and
 test_panchang_golden.py with PyJHora blocked).
 """
 import json
@@ -37,18 +39,28 @@ def _pos(chart):
 STRENGTH = _load("strength_golden.json")
 
 
-@pytest.mark.parametrize("case", range(len(STRENGTH)))
-def test_ashtakavarga_and_vimshopaka_match_frozen_values(case):
-    g = STRENGTH[case]
+def _json(value):
+    return json.loads(json.dumps(value))
+
+
+def compute_strength(g):
+    """The output fields of one strength_golden.json case, from its input `rasi`."""
     rasi = [[b, tuple(p)] for b, p in g["rasi"]]
     signs = [s for _, (s, _d) in rasi[1:8]]
     bav, sav, prastara = av.bhinna(signs, rasi[0][1][0])
-    assert (bav, sav, prastara) == (g["bav"], g["sav"], g["prastara"])
     tri, eka, rp, gp, sp = av.shodhana(bav, signs, {s for _, (s, _d) in rasi})
-    assert tri[:7] == g["trikona"] and eka[:7] == g["ekadhipatya"]
-    assert (rp, gp, sp) == (g["rasi_pinda"], g["graha_pinda"], g["shodhya_pinda"])
     vim = vimshopaka.compute(rasi)
-    assert [vim[p] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-12)
+    return _json({"bav": bav, "sav": sav, "prastara": prastara, "trikona": tri[:7], "ekadhipatya": eka[:7],
+                  "rasi_pinda": rp, "graha_pinda": gp, "shodhya_pinda": sp,
+                  "vimshopaka": [vim[p] for p in range(9)]})
+
+
+@pytest.mark.parametrize("case", range(len(STRENGTH)))
+def test_ashtakavarga_and_vimshopaka_match_frozen_values(case):
+    g = STRENGTH[case]
+    got = compute_strength(g)
+    assert {k: v for k, v in got.items() if k != "vimshopaka"} == {k: g[k] for k in got if k != "vimshopaka"}
+    assert got["vimshopaka"] == pytest.approx(g["vimshopaka"], abs=1e-12)
 
 
 # ------------------------------------------------------------------ Shadbala / Bhava Bala / chalit
@@ -64,29 +76,52 @@ def test_shadbala_fixture_covers_the_hard_cases():
     assert sum(1 for g in SHADBALA if (g["birth"][0] + 0.5 + g["birth"][3] / 24) % 1 >= 0.5) >= 10
 
 
-@pytest.mark.parametrize("case", range(len(SHADBALA)))
-def test_shadbala_matches_frozen_values(case):
-    g = SHADBALA[case]
-    cs = FRAMES[g["frame"]]
+def _shadbala_outputs(g, frame):
     jd, lat, lon, tz = g["birth"]
     place = ephem.Place("x", lat, lon, tz)
     rasi = [[b, tuple(p)] for b, p in g["rasi"]]
-    ephem.apply_frame(cs)
+    ephem.apply_frame(frame)
     sb = shadbala.shadbala(rasi, jd, place, g["chesta"])
     bb = shadbala.bhava_bala(rasi, place, jd, sb[6])
-    sun = app_strength._sun_ayana_cheshta(jd, place, rasi)
-    assert json.dumps(sb) == json.dumps(g["shadbala"])
-    assert [[float(x) for x in r] for r in bb] == [[float(x) for x in r] for r in g["bhava_bala"]]
-    assert sun == g["sun_ayana_cheshta"]
-    chalit = shadbala.bhava_chalit(rasi)
-    assert [[r[0], sorted(r[2])] for r in chalit] == [[r[0], r[2]] for r in g["chalit"]]
-    for got, want in zip(chalit, g["chalit"]):
-        assert all(abs(x - y) < 1e-9 for x, y in zip(got[1], want[1]))
+    return _json({"shadbala": sb, "bhava_bala": [[float(x) for x in r] for r in bb],
+                  "chalit": [[r[0], list(r[1]), sorted(r[2])] for r in shadbala.bhava_chalit(rasi)],
+                  "sun_ayana_cheshta": app_strength._sun_ayana_cheshta(jd, place, rasi)})
+
+
+def compute_shadbala(g):
+    """The output fields of one shadbala_golden.json case."""
+    return _shadbala_outputs(g, FRAMES[g["frame"]])
+
+
+def _assert_shadbala_outputs(got, g):
+    assert json.dumps(got["shadbala"]) == json.dumps(g["shadbala"])
+    assert got["bhava_bala"] == [[float(x) for x in r] for r in g["bhava_bala"]]
+    assert got["sun_ayana_cheshta"] == g["sun_ayana_cheshta"]
+    assert [[r[0], r[2]] for r in got["chalit"]] == [[r[0], r[2]] for r in g["chalit"]]
+    for have, want in zip(got["chalit"], g["chalit"]):
+        assert all(abs(x - y) < 1e-9 for x, y in zip(have[1], want[1]))
+
+
+@pytest.mark.parametrize("case", range(len(SHADBALA)))
+def test_shadbala_matches_frozen_values(case):
+    g = SHADBALA[case]
+    _assert_shadbala_outputs(compute_shadbala(g), g)
 
 
 # ------------------------------------------------------------------ unsnapped input (the snap rule)
 
 SNAP = _load("snap_golden.json")
+
+
+def compute_snap(g):
+    """The output fields of one snap_golden.json case (chalit as the sorted planet lists only)."""
+    out = _shadbala_outputs(g, CalcSettings())
+    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
+    vim = vimshopaka.compute(rasi)
+    out["chalit"] = [r[2] for r in out["chalit"]]
+    out["vimshopaka"] = _json([vim[p] for p in range(9)])
+    return out
+
 
 
 @pytest.mark.parametrize("case", range(len(SNAP)), ids=[g["name"] for g in SNAP])
@@ -95,18 +130,12 @@ def test_unsnapped_input_gives_the_frozen_values(case):
     by PyJHora's chart code; a Lagna 1e-8 deg below a sign end is left in its sign. The native code
     must do both when handed the raw engine positions."""
     g = SNAP[case]
-    jd, lat, lon, tz = g["birth"]
-    place = ephem.Place("x", lat, lon, tz)
-    rasi = [[b, tuple(p)] for b, p in g["rasi"]]
-    ephem.apply_frame(CalcSettings())
-    sb = shadbala.shadbala(rasi, jd, place, g["chesta"])
-    bb = shadbala.bhava_bala(rasi, place, jd, sb[6])
-    vim = vimshopaka.compute(rasi)
-    assert json.dumps(sb) == json.dumps(g["shadbala"])
-    assert [[float(x) for x in r] for r in bb] == [[float(x) for x in r] for r in g["bhava_bala"]]
-    assert [sorted(r[2]) for r in shadbala.bhava_chalit(rasi)] == g["chalit"]
-    assert [vim[p] for p in range(9)] == pytest.approx(g["vimshopaka"], abs=1e-12)
-    assert app_strength._sun_ayana_cheshta(jd, place, rasi) == g["sun_ayana_cheshta"]
+    got = compute_snap(g)
+    assert json.dumps(got["shadbala"]) == json.dumps(g["shadbala"])
+    assert got["bhava_bala"] == [[float(x) for x in r] for r in g["bhava_bala"]]
+    assert got["chalit"] == g["chalit"]
+    assert got["vimshopaka"] == pytest.approx(g["vimshopaka"], abs=1e-12)
+    assert got["sun_ayana_cheshta"] == g["sun_ayana_cheshta"]
 
 
 def test_snap_rule_rolls_planets_but_not_the_lagna():
@@ -128,7 +157,7 @@ def test_snap_golden_covers_both_cases():
 TAJIKA = _load("tajika_golden.json")
 
 
-def test_tajika_fixture_covers_frames_modes_and_the_year_late_return():
+def test_tajika_fixture_covers_frames_modes_and_fast_sun_births():
     assert len(TAJIKA) >= 45
     assert {g["frame"] for g in TAJIKA} == {0, 1, 2}
     assert {g["settings"]["dasha_year"] for g in TAJIKA} == {
@@ -140,9 +169,8 @@ def test_tajika_fixture_covers_frames_modes_and_the_year_late_return():
                and ephem.jd_to_ymdh(g["birth"][0])[1] in (12, 1)) >= 3                  # fast-Sun births
 
 
-@pytest.mark.parametrize("case", range(len(TAJIKA)))
-def test_tajika_matches_frozen_values(case):
-    g = TAJIKA[case]
+def compute_tajika(g):
+    """The output fields of one tajika_golden.json case."""
     cs = CalcSettings.from_dict(g["settings"])
     jd, lat, lon, tz = g["birth"]
     place = ephem.Place("x", lat, lon, tz)
@@ -155,16 +183,27 @@ def test_tajika_matches_frozen_values(case):
              else (lambda ref, yy: clock(ref - off, yy) + off))
     rows = tajaka.mudda_rows(jd, g["years"], natal[2][1][0] * 30 + natal[2][1][1],
                              dasha_years.dasha_year_days(cs, jd, place), shift)
-    assert return_jd == pytest.approx(g["return_jd"], abs=1e-9)
-    if g["return_jd"] - jd > 700:                    # the year-late return PyJHora has always given
-        assert return_jd - jd > 700
-    assert _pos(chart) == _pos([[a, tuple(b)] for a, b in g["annual"]])
     pvb = tajaka.pancha_vargeeya_bala(chart)
-    assert [pvb[k] for k in range(7)] == g["pvb"]
-    assert [[bool(tajaka.ithasala_yoga(chart, a, b)[0]) for b in range(7)] for a in range(7)] == g["ithasala"]
-    assert [[list(a), list(b[:3]), c] for a, b, c in rows] == [[a, b[:3], c] for a, b, c in g["mudda"]]
-    assert json.dumps(chesta.cheshta_bala(jd, place)) == json.dumps(g["chesta"])
-    assert ishta.ishta_phala(jd, place) == g["ishta"]
+    return _json({"return_jd": return_jd, "annual": [[a, list(b)] for a, b in chart],
+                  "pvb": [pvb[k] for k in range(7)],
+                  "ithasala": [[bool(tajaka.ithasala_yoga(chart, a, b)[0]) for b in range(7)] for a in range(7)],
+                  "mudda": [[list(a), list(b), c] for a, b, c in rows],
+                  "chesta": chesta.cheshta_bala(jd, place), "ishta": ishta.ishta_phala(jd, place)})
+
+
+@pytest.mark.parametrize("case", range(len(TAJIKA)))
+def test_tajika_matches_frozen_values(case):
+    g = TAJIKA[case]
+    jd = g["birth"][0]
+    got = compute_tajika(g)
+    assert got["return_jd"] == pytest.approx(g["return_jd"], abs=1e-9)
+    # the exact return: (years - 1) sidereal years after birth, never a year late (the fast-Sun births
+    # of PyJHora's day-step search used to come a whole year late)
+    assert abs(got["return_jd"] - jd - (g["years"] - 1) * ephem.SIDEREAL_YEAR) < 2
+    for key in ("annual", "pvb", "ithasala", "ishta"):
+        assert got[key] == g[key], key
+    assert [[a, b[:3], c] for a, b, c in got["mudda"]] == [[a, b[:3], c] for a, b, c in g["mudda"]]   # not the hours
+    assert json.dumps(got["chesta"]) == json.dumps(g["chesta"])
 
 
 # ------------------------------------------------------------------ small native checks
@@ -267,9 +306,8 @@ def test_narayana_fixture_covers_modes_and_frames():
     assert kinds["saturn"] >= 1 and kinds["ketu"] >= 5 and kinds["normal"] >= 20, kinds
 
 
-@pytest.mark.parametrize("case", range(len(NARAYANA)))
-def test_narayana_matches_frozen_values(case):
-    g = NARAYANA[case]
+def compute_narayana(g):
+    """The output fields of one narayana_golden.json case."""
     cs = CalcSettings.from_dict(g["settings"])
     jd, lat, lon, tz = g["birth"]
     place = ephem.Place("x", lat, lon, tz)
@@ -278,14 +316,21 @@ def test_narayana_matches_frozen_values(case):
     off = tz / 24
     shift = ((lambda ref, yy: ref + yy * clock) if isinstance(clock, float)
              else (lambda ref, yy: clock(ref - off, yy) + off))
-    rows = narayana.periods(tajaka.chart_at(jd, place), jd, dasha_years.dasha_year_days(cs, jd, place), shift)
-    assert len(rows) == len(g["rows"]) == 288
-    for (lords, start, years), (wl, ws, wy) in zip(rows, g["rows"]):
-        assert list(lords) == wl and years == wy
+    year_days = dasha_years.dasha_year_days(cs, jd, place)
+    rows, last_end = narayana.periods_with_end(tajaka.chart_at(jd, place), jd, year_days, shift)
+    return _json({"rows": [[list(lords), list(start), years] for lords, start, years in rows],
+                  "grouped": jaimini.narayana_rows(rows, last_end)})
+
+
+@pytest.mark.parametrize("case", range(len(NARAYANA)))
+def test_narayana_matches_frozen_values(case):
+    g = NARAYANA[case]
+    got = compute_narayana(g)
+    assert len(got["rows"]) == len(g["rows"]) == 288
+    for (lords, start, years), (wl, ws, wy) in zip(got["rows"], g["rows"]):
+        assert lords == wl and years == wy
         assert tuple(start[:3]) == tuple(ws[:3]) and abs(start[3] - ws[3]) < 1e-3
-    # the grouped view, including the last period's end taken at 365.2425-day years whatever the
-    # chart's dasha-year setting (a legacy defect kept in jaimini.narayana_rows)
-    assert json.loads(json.dumps(jaimini.narayana_rows(rows))) == g["grouped"]
+    assert got["grouped"] == g["grouped"]       # includes the last period's end on the chart's clock
 
 
 # ------------------------------------------------------------------ Narayana: co-lord rule 5a, Saturn / Ketu exceptions
@@ -318,14 +363,20 @@ def test_narayana_synthetic_fixture_coverage():
             assert g["progression"] == narayana.KETU_EXCEPTION_PROGRESSION[g["seed"]]
 
 
+def compute_narayana_synthetic(g):
+    """The output fields of one narayana_synthetic_golden.json case."""
+    chart = _synthetic_chart(g)
+    seed, table = narayana.mahadasha_progression(chart)
+    return _json({"orders": [narayana.antardhasa_order(chart, s) for s in range(12)],
+                  "durations": [narayana.dhasa_duration(chart, s) for s in range(12)],
+                  "seed": seed, "progression": list(table)})
+
+
 @pytest.mark.parametrize("case", range(len(NARAYANA_SYNTHETIC)))
 def test_narayana_synthetic_charts_match_frozen_values(case):
     g = NARAYANA_SYNTHETIC[case]
-    chart = _synthetic_chart(g)
-    assert [narayana.antardhasa_order(chart, s) for s in range(12)] == g["orders"]
-    assert [narayana.dhasa_duration(chart, s) for s in range(12)] == g["durations"]
-    seed, table = narayana.mahadasha_progression(chart)
-    assert seed == g["seed"] and list(table) == g["progression"]
+    got = compute_narayana_synthetic(g)
+    assert got == {k: g[k] for k in got}
 
 
 # ------------------------------------------------------------------ almanac (panchanga primitives)
@@ -357,35 +408,40 @@ def test_almanac_fixture_covers_the_hard_cases():
     assert any("(" in t for c in cases if "ok" in c["durm"] for t in c["durm"]["ok"])   # day-offset suffix
 
 
-@pytest.mark.parametrize("case", range(len(ALMANAC["cases"])))
-def test_almanac_matches_frozen_values(case):
-    g = ALMANAC["cases"][case]
+def compute_almanac(g):
+    """The output fields of one almanac_golden.json case (`cases`); each is {"ok": value} or {"err": name}."""
     jd, lat, lon, tz = g["birth"]
     place = ephem.Place("x", lat, lon, tz)
     ephem.apply_frame(FRAMES[g["frame"]])
     sr = g["sr_jd"]
-    assert _out(lambda: almanac.sunrise(jd, place)) == g["sunrise"]
-    assert _out(lambda: almanac.sunset(jd, place)) == g["sunset"]
-    assert _out(lambda: almanac.vaara(jd, place)) == g["vaara"]
-    assert _out(lambda: almanac.raahu_kaalam(jd, place)) == g["raahu"]
-    assert _out(lambda: almanac.yamaganda_kaalam(jd, place)) == g["yama"]
-    assert _out(lambda: almanac.gulikai_kaalam(jd, place)) == g["gulikai"]
-    assert _out(lambda: almanac.durmuhurtam(jd, place)) == g["durm"]
-    assert _out(lambda: almanac.abhijit_muhurta(jd, place)) == g["abhijit"]
-    assert _out(lambda: almanac.gauri_choghadiya(jd, place)) == g["chog"]
-    assert _out(lambda: almanac.tithi(sr, place)) == g["tithi"]
-    assert _out(lambda: almanac.nakshatra(sr, place)) == g["nakshatra"]
-    assert _out(lambda: almanac.yogam(sr, place)) == g["yogam"]
-    assert _out(lambda: almanac.karana(sr, place)) == g["karana"]
-    assert _out(lambda: almanac.tithi(jd, place)) == g["tithi_noon"]
-    assert _out(lambda: almanac.lunar_month(sr, place)) == g["lunar_month"]
-    assert _out(lambda: almanac.ascendant(jd, place)) == g["asc"]
+    out = {"sunrise": _out(lambda: almanac.sunrise(jd, place)),
+           "sunset": _out(lambda: almanac.sunset(jd, place)),
+           "vaara": _out(lambda: almanac.vaara(jd, place)),
+           "raahu": _out(lambda: almanac.raahu_kaalam(jd, place)),
+           "yama": _out(lambda: almanac.yamaganda_kaalam(jd, place)),
+           "gulikai": _out(lambda: almanac.gulikai_kaalam(jd, place)),
+           "durm": _out(lambda: almanac.durmuhurtam(jd, place)),
+           "abhijit": _out(lambda: almanac.abhijit_muhurta(jd, place)),
+           "chog": _out(lambda: almanac.gauri_choghadiya(jd, place)),
+           "tithi": _out(lambda: almanac.tithi(sr, place)),
+           "nakshatra": _out(lambda: almanac.nakshatra(sr, place)),
+           "yogam": _out(lambda: almanac.yogam(sr, place)),
+           "karana": _out(lambda: almanac.karana(sr, place)),
+           "tithi_noon": _out(lambda: almanac.tithi(jd, place)),
+           "lunar_month": _out(lambda: almanac.lunar_month(sr, place)),
+           "asc": _out(lambda: almanac.ascendant(jd, place))}
     y, m, d = g["ymd"]
     dob = type("D", (), {"year": y, "month": m, "day": d})
-    for u in g["upagraha"]:
-        tob = tuple(u["tob"])
-        assert _out(lambda: [almanac.gulika_longitude(dob, tob, place),
-                             almanac.maandi_longitude(dob, tob, place)]) == u["res"]
+    out["upagraha"] = [{**u, "res": _out(lambda: [almanac.gulika_longitude(dob, tuple(u["tob"]), place),
+                                                  almanac.maandi_longitude(dob, tuple(u["tob"]), place)])}
+                       for u in g["upagraha"]]
+    return _json(out)
+
+
+@pytest.mark.parametrize("case", range(len(ALMANAC["cases"])))
+def test_almanac_matches_frozen_values(case):
+    g = ALMANAC["cases"][case]
+    assert compute_almanac(g) == {k: g[k] for k in compute_almanac(g)}
 
 
 @pytest.mark.parametrize("case", range(len(ALMANAC["lunar_extra"])))

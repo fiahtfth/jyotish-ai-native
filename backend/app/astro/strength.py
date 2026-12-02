@@ -8,8 +8,8 @@ Rules
 - STR.SHADBALA_MIN (BPHS ch.27, Shadbala): required minimum in rupas — Sun 6.5,
   Moon 6, Mars 5, Mercury 7, Jupiter 6.5, Venus 5.5, Saturn 5. PyJHora's table
   uses 5 for the Sun; `pyjhora_ratio` keeps its figure, `shadbala_ratio` uses BPHS.
-- STR.VIMSHOPAKA (BPHS ch.7): Shodasha-varga scheme via PyJHora
-  charts.vimsopaka_shodhasavarga_of_planets (out of 20).
+- STR.VIMSHOPAKA (BPHS ch.7): Shodasha-varga scheme computed by
+  app/astro/vimshopaka.py (out of 20).
 - STR.ISHTA_KASHTA (BPHS, Ishta-Kashta phala): Ishta = sqrt(Uchcha x Cheshta),
   Kashta = sqrt((60-Uchcha) x (60-Cheshta)). Uchcha bala = arc from the deep
   debilitation point / 3. Cheshta bala: Mars..Saturn from PyJHora shadbala;
@@ -41,7 +41,7 @@ BPHS_MIN_RUPAS = {"Sun": 6.5, "Moon": 6.0, "Mars": 5.0, "Mercury": 7.0,
                   "Jupiter": 6.5, "Venus": 5.5, "Saturn": 5.0}
 SOURCES = {
     "shadbala_ratio": "BPHS ch.27 (Shadbala minimums)",
-    "vimshopaka": "BPHS ch.7 (Vimshopaka, Shodasha-varga scheme) via PyJHora",
+    "vimshopaka": "BPHS ch.7 (Vimshopaka, Shodasha-varga scheme)",
     "ishta_kashta": "BPHS (Ishta-Kashta phala): sqrt(Uchcha x Cheshta)",
     "baaladi": "BPHS ch.45 (Baaladi avastha)",
     "jagradadi": "BPHS ch.45 (Jagradadi avastha)",
