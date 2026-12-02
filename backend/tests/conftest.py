@@ -5,10 +5,24 @@ Chat-flow tests were written against the four-pillar engine (IMPLEMENTATION_PLAN
 assert the legacy reply path pin ENGINE=pillars. Tests for the core engine's chat
 path set ENGINE=core explicitly.
 """
-import pytest
+import atexit
+import os
+import shutil
+import tempfile
 
-from app.config import settings
-from tests import jhora_oracle
+# Set before anything imports app.config: otherwise every plain `pytest` run uses the dev database
+# (backend/jyotish.db) and whatever LLM provider backend/.env selects. An explicit environment wins.
+_TMP = tempfile.mkdtemp(prefix="jyotish-tests-")
+atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
+os.environ.setdefault("JYOTISH_DATABASE_URL", f"sqlite:///{_TMP}/tests.db")
+os.environ.setdefault("JYOTISH_DEV_INSECURE_JWT", "true")
+os.environ.setdefault("JYOTISH_LLM_PROVIDER", "offline")
+os.environ.setdefault("JYOTISH_OPENING_CHECKS", "true")   # the calibration-flow suites need the opening questions
+
+import pytest  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from tests import jhora_oracle  # noqa: E402
 
 jhora_oracle.install_sync()      # every apply_frame(cs) in a test also configures the PyJHora oracle
 

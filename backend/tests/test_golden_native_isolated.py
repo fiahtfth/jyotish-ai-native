@@ -46,7 +46,7 @@ pan = panchang.daily_panchang(date(2025, 3, 3), panchang.place_of(b), facts)
 assert pan["tithi"]["name"] and pan["windows"]["rahu_kaalam"]
 scan = muhurta.scan("vivah", date(2025, 2, 1), date(2025, 2, 4), 25.39, 82.57, "Bhadohi", native_facts=facts,
                     settings=CalcSettings())
-assert "slots" in scan or scan
+assert scan["scanned_steps"] > 0 and isinstance(scan["slots"], list)
 assert "jhora" not in {m.split(".")[0] for m in sys.modules if sys.modules[m] is not None}
 print("BHADOHI OK", facts["lagna"]["sign"], pan["tithi"]["index"])
 """

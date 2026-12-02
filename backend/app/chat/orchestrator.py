@@ -857,6 +857,11 @@ def start_conversation(db: Session, conv: Conversation, profile: BirthProfile) -
                  f"({facts['planets']['Moon']['nakshatra']['name']} nakshatra).")
     _add_msg(db, conv, "assistant", hello)
 
+    # The past-event questions are not part of the opening by default; a chart goes
+    # straight to the reading. "Check my birth time" still re-enters them.
+    if not settings.OPENING_CHECKS:
+        _settle_pending(profile)
+
     if profile.calibration_state != "pending":
         conv.state = "open"
         conv.pending_event_id = ""

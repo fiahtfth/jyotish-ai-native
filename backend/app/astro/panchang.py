@@ -204,7 +204,8 @@ def daily_panchang(when: date, place, facts=None, settings=None) -> dict:
     """Five limbs at local sunrise + day windows; personalized if `facts`.
 
     Runs under `calc_lock` in the calculation frame of `settings` (default: the frame the chart `facts`
-    were computed in; with neither, the frame applied last)."""
+    were computed in; with neither, the frame applied last). A caller that already holds `calc_lock` in another
+    frame should pass `settings` that match it: applying a different frame stays in effect for the caller."""
     chart_frame = ((facts or {}).get("meta") or {}).get("calc_settings")
     if settings is None and chart_frame:
         settings = CalcSettings.from_dict(chart_frame)

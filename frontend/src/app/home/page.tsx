@@ -2,12 +2,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AppNav from "@/components/AppNav";
-import { ConfidenceChip, VerdictChip, formatWindow } from "@/components/AnswerCard";
-import { api, errMsg, getHome, token, type HomeOverview, type HomeYearItem } from "@/lib/api";
+import { api, errMsg, getHome, token, type HomeOverview } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 const panel = "rounded-xl border border-bord bg-card p-4 sm:p-6";
-const CAUTION = ["not_indicated", "weak"];
 
 // Fallback when /api/home is not available: build the brief from the chart dashboard.
 async function briefFromDashboard(): Promise<HomeOverview> {
@@ -67,26 +65,6 @@ export default function Home() {
   const dashaText = !dasha ? "" : typeof dasha === "string" ? dasha
     : t("homeDashaText", { maha: dasha.maha, antar: dasha.antar, until: fmtDate(dasha.until) });
 
-  const items = data?.year_overview ?? [];
-  const caution = items.find(i => CAUTION.includes(i.verdict));
-  const top = items.filter(i => i !== caution).slice(0, 3);
-
-  const topicCard = (i: HomeYearItem, warn = false) => {
-    const w = formatWindow(i.window, lang);
-    return (
-      <li key={i.topic}>
-        <button type="button" onClick={() => ask(i.label)} aria-label={`${i.label}. ${t("homeAskTopic")}`}
-          className={`h-full w-full space-y-2 rounded-xl border bg-card p-4 text-left hover:border-accent ${warn ? "border-amber-500/60" : "border-bord"}`}>
-          {warn && <div className="text-xs font-medium text-amber-700 dark:text-amber-400">{t("homeCaution")}</div>}
-          <div className="font-serif-astro text-lg">{i.label}</div>
-          <div className="flex flex-wrap items-center gap-2"><VerdictChip verdict={i.verdict} /><ConfidenceChip level={i.confidence} /></div>
-          <div className="text-xs text-muted">{t("homeWhen")}: {w ?? t("homeNoWindow")}</div>
-          {i.why[0] && <p className="text-sm">{i.why[0].text}</p>}
-        </button>
-      </li>
-    );
-  };
-
   const cc = data?.chart_check;
   const checked = !!cc && ["checked", "verified", "done", "good", "ok"].includes(cc.state);
 
@@ -132,12 +110,6 @@ export default function Home() {
             {!partial && !brief && <p className="text-muted">{t("homeEmpty")}</p>}
             {!partial && (
               <>
-                <section aria-labelledby="h-year" className="space-y-3">
-                  <h2 id="h-year" className="font-serif-astro text-xl">{t("homeThisYear")}</h2>
-                  {items.length === 0 ? <p className="text-sm text-muted">{t("homeEmpty")}</p> : (
-                    <ul className="grid gap-3 sm:grid-cols-2">{top.map(i => topicCard(i))}{caution && topicCard(caution, true)}</ul>
-                  )}
-                </section>
                 {cc && (
                   <section aria-labelledby="h-check" className={`${panel} space-y-2`}>
                     <h2 id="h-check" className="font-serif-astro text-xl">{t("homeChartCheck")}</h2>

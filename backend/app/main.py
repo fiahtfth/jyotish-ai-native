@@ -367,6 +367,9 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
         for p in list(user.profiles):
             db.delete(p)
         db.flush()
+        # the flush already deleted the profiles and conversations; drop the user's cached
+        # collections so deleting the user does not queue the same rows for deletion again
+        db.expire(user)
         db.delete(user)
         db.commit()
     except Exception:

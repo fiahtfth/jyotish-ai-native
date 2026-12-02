@@ -5,7 +5,7 @@ const password = "E2e-pass-12345";
 
 test.describe.configure({ mode: "serial" });
 
-test("register, birth details, calibration, chat, sign out/in, privacy, delete", async ({ page }) => {
+test("register, birth details, chat, sign out/in, privacy, delete", async ({ page }) => {
   const browserErrors: string[] = [];
   page.on("pageerror", error => browserErrors.push(error.message));
   // Register
@@ -35,26 +35,11 @@ test("register, birth details, calibration, chat, sign out/in, privacy, delete",
   await page.waitForURL(/\/home/);
   await page.getByRole("link", { name: /chat/i }).first().click();
   await page.waitForURL(/\/chat/);
-  const no = page.getByRole("button", { name: "No, that didn't happen" });
+  // The chat opens straight to the reading: no past-event questions.
   const continueReading = page.getByRole("button", { name: "Continue with the reading" });
-  await expect(continueReading).toBeVisible();
-  await Promise.all([
-    page.waitForResponse(r => r.url().endsWith("/api/chat/stream") && r.ok()),
-    page.getByRole("button", { name: "Ask me a few questions instead" }).click(),
-  ]);
-  await expect(no).toBeVisible();
-  const warn = page.getByText(/predictions may be less accurate/);
-  let i = 0;
-  while (i < 12 && !(await warn.isVisible())) {
-    await Promise.all([
-      page.waitForResponse(r => r.url().endsWith("/api/chat/stream") && r.ok()),
-      no.click(),
-    ]);
-    i += 1;
-    await expect(page.getByText("No, that didn't happen", { exact: true }).and(page.locator(".chat-message"))).toHaveCount(i);
-    await expect(page.getByPlaceholder(/ask anything/i)).toBeEnabled();
-  }
-  await expect(warn).toBeVisible();
+  await expect(page.getByText(/predictions may be less accurate/)).toBeVisible();
+  await expect(continueReading).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ask me a few questions instead" })).toHaveCount(0);
   // A typed question must work immediately, without pressing Continue or editing the time.
   const box = page.getByPlaceholder(/ask anything/i);
   const sendBtn = page.getByRole("button", { name: "Send", exact: true });

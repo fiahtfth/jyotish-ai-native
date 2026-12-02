@@ -15,6 +15,7 @@ geocoder>=1.38
 geopy>=2.4
 timezonefinder>=6.5
 pytz>=2022.1
+tzdata>=2024.1
 python-dateutil>=2.8
 numpy>=1.24
 requests>=2.31

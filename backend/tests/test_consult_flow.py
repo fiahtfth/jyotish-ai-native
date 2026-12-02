@@ -147,6 +147,19 @@ def test_opening_invites_the_clients_own_dated_events_first():
     assert client.get("/api/calibration", headers=h).json()["events"] == []
 
 
+def test_opening_goes_straight_to_the_reading_by_default(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "OPENING_CHECKS", False)
+    h = register_and_profile()
+    msgs = client.get("/api/chat/history", headers=h).json()
+    text = " ".join(m["content"] for m in msgs)
+    assert "3–5 major events" not in text
+    assert not any("Ask me a few questions instead" in (m.get("meta") or {}).get("options", []) for m in msgs)
+    assert "What would you like to explore?" in msgs[-1]["content"]
+    assert client.get("/api/profile", headers=h).json()["calibration_state"] == "skipped"
+    assert client.get("/api/calibration", headers=h).json()["events"] == []
+
+
 def test_own_events_run_the_milestone_search_and_skip_generated_questions(monkeypatch):
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)

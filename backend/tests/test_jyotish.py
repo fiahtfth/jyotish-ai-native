@@ -415,7 +415,8 @@ def test_token_revoked_after_account_deletion():
     tok_b = client.post("/api/auth/register",
                         json={"terms_accepted": True, "age_confirmed": True, "email": email_b, "password": "password123"}).json()["access_token"]
     uid_b = client.get("/api/auth/me", headers={"authorization": f"Bearer {tok_b}"}).json()["id"]
-    assert uid_b != uid_a
+    # uid_b may equal uid_a (an older SQLite table without AUTOINCREMENT reuses ids); the token
+    # nonce must keep the deleted account's token out either way.
     assert client.get("/api/auth/me", headers=ha).status_code == 401
 
     # Even if an id is reused (e.g. DB reset), a token minted for a previous
