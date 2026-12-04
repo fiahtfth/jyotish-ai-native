@@ -105,8 +105,13 @@ def test_due_list_and_outcome_recording_validation():
     _make(pid, start=date.today() + timedelta(days=1), end=date.today() + timedelta(days=30))   # not ended
     _make(pid, forecast="abstain")                                                               # not scorable
     answered = _make(pid, outcome="did_not")
-    ids = [r["id"] for r in client.get("/api/predictions/due", headers=h).json()["due"]]
+    rows = client.get("/api/predictions/due", headers=h).json()["due"]
+    ids = [r["id"] for r in rows]
     assert ids == [due]
+    assert rows[0]["profile_id"] == pid and isinstance(rows[0]["profile_name"], str)
+    assert rows[0]["registered"] and len(rows[0]["registration_sha256"]) == 64
+    assert rows[0]["created_at"].endswith("+00:00")
+    assert rows[0]["success_criteria"] == "promotion in window"
     assert client.get("/api/predictions/due", headers=other).json()["count"] == 0
     assert client.get("/api/predictions/due").status_code == 401
     assert [r["id"] for r in client.get("/api/predictions/history", headers=h).json()["answered"]] == [answered]

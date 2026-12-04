@@ -1092,7 +1092,10 @@ def admin_feedback(limit: int = Query(default=100, ge=1, le=500),
 
 @app.get("/api/health")
 def health():
-    status = {"ok": True, "llm_provider": settings.LLM_PROVIDER}
+    status = {"ok": True, "llm_provider": settings.LLM_PROVIDER,
+              "features": {"kp": settings.KP_ENABLED,
+                           "palmistry": False
+                           and bool(settings.GEMINI_API_KEY) and settings.LLM_EXTERNAL_CONSENT}}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):
         status["revision"] = revision
     return status

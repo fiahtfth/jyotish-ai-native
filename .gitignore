@@ -10,3 +10,5 @@ dist/
 .pytest_cache/
 *.tsbuildinfo
 .venv/
+.venv-palm/
+backend/app/astro/palm/weights/

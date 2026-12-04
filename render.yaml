@@ -24,7 +24,9 @@ services:
       - key: JYOTISH_ENV
         value: prod
       - key: JYOTISH_DATABASE_URL
-        sync: false        # Neon Postgres URL — REQUIRED, see note above
+        fromDatabase:
+          name: jyotish-db
+          property: connectionString
       - key: JYOTISH_LLM_PROVIDER
         value: gemini
       # server-level switch; account terms disclose external AI processing
@@ -40,3 +42,11 @@ services:
         generateValue: true
       - key: SENTRY_DSN
         sync: false        # optional error tracking
+
+# Render free Postgres — expires after 90 days, fine for the pilot. For a
+# longer-lived deployment use a paid instance or an external database.
+databases:
+  - name: jyotish-db
+    plan: free
+    databaseName: jyotish
+    user: jyotish

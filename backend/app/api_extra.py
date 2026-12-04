@@ -3,13 +3,17 @@
 Auth and profile ownership reuse main.py's helpers (imported lazily inside
 handlers to avoid a circular import: main includes this router at the end).
 """
+import base64
+import io
 import logging
 import re
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -17,11 +21,13 @@ from . import geo
 from .astro import constants as K
 from .astro import jaimini as J
 from .astro import ephem, matching, muhurta, prashna, saham, varsha
+from .astro import palm as palm_cv
 from .astro import vimshottari as native_vimshottari
 from .astro.engine import BirthInput, _rasi_positions, apply, calc_lock, dasha_year_days, engine
 from .auth import current_user
 from .chat import orchestrator
 from .db import BirthProfile, User, get_db
+from .llm import providers
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -241,6 +247,81 @@ def prashna_cast(body: PrashnaIn, user: User = Depends(current_user)):
     out["cast"]["location_source"] = src
     out["rectification"] = prashna.rectification_hint(out, birth)
     return out
+
+
+# ------------------------------------------------------------------ palmistry
+
+def palmistry_reading(image: UploadFile = File(...),
+                      hand: Optional[Literal["left", "right", "both"]] = Form(None),
+                      focus: Optional[str] = Form(None),
+                      user: User = Depends(current_user)):
+    """Read a palm photograph with the user's consent and Gemini vision."""
+    _main()._require_ai_terms(user)
+    if user.ai_withdrawn_at is not None or not user.llm_consent:
+        raise HTTPException(403, "Enable AI processing in Privacy before requesting a palm reading.")
+    _main()._rate_limit(user.id, "palmistry", 5, "slow down — too many palm readings")
+    if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
+    image_bytes = image.file.read(8 * 1024 * 1024 + 1)
+    if len(image_bytes) > 8 * 1024 * 1024:
+        raise HTTPException(413, "Palm image must be at most 8MB.")
+    if not image_bytes:
+        raise HTTPException(422, "Upload a non-empty palm photograph.")
+    if focus and len(focus) > 2000:
+        raise HTTPException(422, "Keep your palmistry question under 2000 characters.")
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as photo:
+            if photo.format not in {"JPEG", "PNG", "WEBP"}:
+                raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
+            if photo.width * photo.height > 24_000_000 or getattr(photo, "n_frames", 1) != 1:
+                raise HTTPException(422, "Use a single still photo no larger than 24 megapixels.")
+            photo.load()
+            clean = ImageOps.exif_transpose(photo).convert("RGB")
+            clean.thumbnail((1600, 1600))
+            output = io.BytesIO()
+            clean.save(output, format="JPEG", quality=90)
+            image_bytes = output.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise HTTPException(422, "The photo could not be decoded. Upload a valid JPEG, PNG or WebP image.")
+    # Deterministic CV pass — non-fatal: fall back to pure vision on any failure.
+    measurements = None
+    hand_geometry = None
+    overlay_b64 = ""
+    overlay_bytes = None
+    quality = {"status": "unavailable", "warnings": []}
+    try:
+        analysis = palm_cv.analyze(image_bytes)
+        measurements = analysis.get("lines")
+        hand_geometry = analysis.get("hand_geometry")
+        overlay_b64 = analysis.get("annotated_png_b64") or ""
+        overlay_bytes = base64.b64decode(overlay_b64, validate=True) if overlay_b64 else None
+        reported = analysis.get("quality")
+        if isinstance(reported, dict):
+            quality = {key: reported[key] for key in (
+                "status", "warnings", "mask_fill_fraction", "candidate_line_count",
+                "landmark_template_fallback") if key in reported}
+        else:
+            quality = {"status": "unknown", "warnings": []}
+    except Exception as exc:
+        measurements, hand_geometry, overlay_b64, overlay_bytes = None, None, "", None
+        quality = {"status": "unavailable", "warnings": []}
+        log.warning("palm CV analysis failed, using vision only: %s", exc)
+    try:
+        result = providers.palm_reading(image_bytes, "image/jpeg", hand or "",
+                                        focus or "", measurements=measurements,
+                                        overlay_bytes=overlay_bytes, quality=quality,
+                                        hand_geometry=hand_geometry)
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
+    except httpx.HTTPError:
+        raise HTTPException(502, "Palm reading failed — the model is unavailable right now.")
+    keys = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+    return {"reading": result["reading"],
+            "sections": {key: result["sections"].get(key, "") for key in keys},
+            "annotated_image": overlay_b64,
+            "measurements": measurements,
+            "hand_geometry": hand_geometry,
+            "cv_quality": quality}
 
 
 # ------------------------------------------------------------------ report views
