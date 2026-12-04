@@ -28,10 +28,6 @@ export default function Birth() {
   const [hourS, setHourS] = useState("");
   const [minS, setMinS] = useState("");
   const [ampm, setAmpm] = useState<"" | "AM" | "PM">("");
-  const [rq, setRq] = useState("");
-  const [rPlaces, setRPlaces] = useState<Place[]>([]);
-  const [rPlace, setRPlace] = useState<Place | null>(null);
-  const rdeb = useRef<ReturnType<typeof setTimeout>>(null);
   const unknownTime = f.birth_time_precision === "unknown";
 
   useEffect(() => {
@@ -45,11 +41,6 @@ export default function Birth() {
       setDayS(String(p.day)); setMonthS(String(p.month)); setYearS(String(p.year));
       setHourS(String(p.hour % 12 === 0 ? 12 : p.hour % 12)); setMinS(String(p.minute));
       setAmpm(p.hour >= 12 ? "PM" : "AM");
-      if (p.residence_name) {
-        setRq([p.residence_name, p.residence_state, p.residence_country].filter(Boolean).join(", "));
-        setRPlace({ name: p.residence_name, state: p.residence_state ?? "", country: p.residence_country ?? "",
-                    latitude: p.residence_latitude ?? 0, longitude: p.residence_longitude ?? 0 });
-      }
       if (p.place_name) {
         setQ(`${p.place_name}, ${p.place_country}`);
         // normalize profile shape -> geo-search shape used by submit()
@@ -65,13 +56,6 @@ export default function Birth() {
     if (deb.current) clearTimeout(deb.current);
     if (v.trim().length < 2) { setPlaces([]); return; }
     deb.current = setTimeout(() => api.geoSearch(v.trim()).then(setPlaces).catch(() => {}), 300);
-  }
-
-  function searchResidence(v: string) {
-    setRq(v); setRPlace(null);
-    if (rdeb.current) clearTimeout(rdeb.current);
-    if (v.trim().length < 2) { setRPlaces([]); return; }
-    rdeb.current = setTimeout(() => api.geoSearch(v.trim()).then(setRPlaces).catch(() => {}), 300);
   }
 
   const dd = parseInt(dayS, 10), mm = parseInt(monthS, 10), yy = parseInt(yearS, 10);
@@ -104,12 +88,13 @@ export default function Birth() {
     setBusy(true);
     try {
       const save = adding && !created ? api.createProfile : api.putProfile;
+      // Residence fields are no longer collected or sent.
+      const { residence_name, residence_state, residence_country, residence_latitude, residence_longitude, ...rest } = f;
+      void residence_name; void residence_state; void residence_country; void residence_latitude; void residence_longitude;
       const p = await save({
-        ...f,
+        ...rest,
         day: dd, month: mm, year: yy, hour: hour24, minute: unknownTime ? 0 : mi,
         second: unknownTime ? 0 : f.second,
-        residence_name: rPlace?.name ?? "", residence_state: rPlace?.state ?? "", residence_country: rPlace?.country ?? "",
-        residence_latitude: rPlace?.latitude ?? null, residence_longitude: rPlace?.longitude ?? null,
         dst_fold: fold ?? f.dst_fold,
         place_name: location.name, place_state: location.state, place_country: location.country,
         latitude: location.latitude, longitude: location.longitude,
@@ -264,21 +249,6 @@ export default function Birth() {
           )}
           {place && <div className="text-xs text-muted mt-1">{place.latitude.toFixed(2)}° / {place.longitude.toFixed(2)}° · {place.timezone_name}</div>}
         </div>}
-        <div className="relative">
-          <label className="text-xs text-muted">{t("residenceLabel")}</label>
-          <input value={rq} onChange={e => searchResidence(e.target.value)} placeholder={t("residencePh")} className={inp} />
-          {rPlaces.length > 0 && !rPlace && (
-            <div className="absolute z-10 mt-1 w-full bg-card border border-bord rounded-lg shadow-lg max-h-56 overflow-auto">
-              {rPlaces.map((p, i) => (
-                <button key={i} type="button"
-                  onClick={() => { setRPlace(p); setRq(`${p.name}${p.state ? `, ${p.state}` : ""}, ${p.country}`); setRPlaces([]); }}
-                  className="w-full text-left px-3 py-2 text-sm hover:bg-bgsoft">
-                  {p.name}{p.state ? `, ${p.state}` : ""}, {p.country}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
         <div>
           <label className="text-xs text-muted">{t("genderLabel")}</label>
           <select value={f.gender ?? ""} onChange={e => setF({ ...f, gender: (e.target.value || null) as ProfileIn["gender"] })} className={inp}>

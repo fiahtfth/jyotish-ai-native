@@ -3,9 +3,45 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AppNav from "@/components/AppNav";
 import { api, errMsg, getHome, token, type HomeOverview } from "@/lib/api";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, type Key } from "@/lib/i18n";
 
 const panel = "rounded-xl border border-bord bg-card p-4 sm:p-6";
+
+// Curated positive-trait lookup, keyed by normalized nakshatra / moon-sign name.
+const NAK_KEYS: Record<string, Key> = {
+  ashwini: "nakAshwini", bharani: "nakBharani", krittika: "nakKrittika", rohini: "nakRohini",
+  mrigashira: "nakMrigashira", ardra: "nakArdra", punarvasu: "nakPunarvasu", pushya: "nakPushya",
+  ashlesha: "nakAshlesha", magha: "nakMagha", purvaphalguni: "nakPurvaPhalguni", uttaraphalguni: "nakUttaraPhalguni",
+  hasta: "nakHasta", chitra: "nakChitra", swati: "nakSwati", vishakha: "nakVishakha",
+  anuradha: "nakAnuradha", jyeshtha: "nakJyeshtha", mula: "nakMula", purvaashadha: "nakPurvaAshadha",
+  uttaraashadha: "nakUttaraAshadha", shravana: "nakShravana", dhanishta: "nakDhanishta", shatabhisha: "nakShatabhisha",
+  purvabhadrapada: "nakPurvaBhadrapada", uttarabhadrapada: "nakUttaraBhadrapada", revati: "nakRevati",
+};
+const NAK_ALIASES: Record<string, string> = {
+  mrigashirsha: "mrigashira", mrigasira: "mrigashira", shatabhishak: "shatabhisha",
+  poorvaphalguni: "purvaphalguni", uttaraphalguni2: "uttaraphalguni", poorvaashadha: "purvaashadha",
+  poorvabhadrapada: "purvabhadrapada", jyestha: "jyeshtha", shravan: "shravana", dhanishtha: "dhanishta",
+};
+const NAK_HI: Record<string, string> = {
+  ashwini: "अश्विनी", bharani: "भरणी", krittika: "कृत्तिका", rohini: "रोहिणी",
+  mrigashira: "मृगशिरा", ardra: "आर्द्रा", punarvasu: "पुनर्वसु", pushya: "पुष्य",
+  ashlesha: "आश्लेषा", magha: "मघा", purvaphalguni: "पूर्वफाल्गुनी", uttaraphalguni: "उत्तरफाल्गुनी",
+  hasta: "हस्त", chitra: "चित्रा", swati: "स्वाति", vishakha: "विशाखा",
+  anuradha: "अनुराधा", jyeshtha: "ज्येष्ठा", mula: "मूल", purvaashadha: "पूर्वाषाढ़ा",
+  uttaraashadha: "उत्तराषाढ़ा", shravana: "श्रवण", dhanishta: "धनिष्ठा", shatabhisha: "शतभिषा",
+  purvabhadrapada: "पूर्वभाद्रपद", uttarabhadrapada: "उत्तरभाद्रपद", revati: "रेवती",
+};
+const MOON_KEYS: Record<string, Key> = {
+  aries: "moonAries", taurus: "moonTaurus", gemini: "moonGemini", cancer: "moonCancer",
+  leo: "moonLeo", virgo: "moonVirgo", libra: "moonLibra", scorpio: "moonScorpio",
+  sagittarius: "moonSagittarius", capricorn: "moonCapricorn", aquarius: "moonAquarius", pisces: "moonPisces",
+};
+const SIGN_HI: Record<string, string> = {
+  aries: "मेष", taurus: "वृषभ", gemini: "मिथुन", cancer: "कर्क", leo: "सिंह", virgo: "कन्या",
+  libra: "तुला", scorpio: "वृश्चिक", sagittarius: "धनु", capricorn: "मकर", aquarius: "कुंभ", pisces: "मीन",
+};
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 
 // Fallback when /api/home is not available: build the brief from the chart dashboard.
 async function briefFromDashboard(): Promise<HomeOverview> {
@@ -65,8 +101,22 @@ export default function Home() {
   const dashaText = !dasha ? "" : typeof dasha === "string" ? dasha
     : t("homeDashaText", { maha: dasha.maha, antar: dasha.antar, until: fmtDate(dasha.until) });
 
-  const cc = data?.chart_check;
-  const checked = !!cc && ["checked", "verified", "done", "good", "ok"].includes(cc.state);
+  // Deterministic positive personality line: nakshatra first, moon sign as fallback.
+  let personality = "";
+  if (brief) {
+    let nk = norm(brief.nakshatra || "");
+    nk = NAK_ALIASES[nk] ?? nk;
+    if (brief.nakshatra && NAK_KEYS[nk]) {
+      const name = lang === "hi" ? (NAK_HI[nk] ?? brief.nakshatra) : brief.nakshatra;
+      personality = t("persNakshatra", { nakshatra: name, traits: t(NAK_KEYS[nk]) });
+    } else {
+      const sg = norm(brief.moon_sign || "");
+      if (brief.moon_sign && MOON_KEYS[sg]) {
+        const name = lang === "hi" ? (SIGN_HI[sg] ?? brief.moon_sign) : brief.moon_sign;
+        personality = t("persMoon", { sign: name, traits: t(MOON_KEYS[sg]) });
+      }
+    }
+  }
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col">
@@ -101,6 +151,12 @@ export default function Home() {
                 {!brief.time_known && <p role="status" className="rounded-lg bg-accentsoft p-3 text-sm">{t("homeTimeUnknown")}</p>}
               </section>
             )}
+            {personality && (
+              <section aria-labelledby="h-personality" className={`${panel} space-y-2`}>
+                <h2 id="h-personality" className="font-serif-astro text-xl">{t("persTitle")}</h2>
+                <p className="text-sm leading-relaxed">{personality}</p>
+              </section>
+            )}
             {partial && (
               <div role="status" className={`${panel} space-y-3 text-sm`}>
                 <p>{t("homeComingSoon")}</p>
@@ -110,13 +166,6 @@ export default function Home() {
             {!partial && !brief && <p className="text-muted">{t("homeEmpty")}</p>}
             {!partial && (
               <>
-                {cc && (
-                  <section aria-labelledby="h-check" className={`${panel} space-y-2`}>
-                    <h2 id="h-check" className="font-serif-astro text-xl">{t("homeChartCheck")}</h2>
-                    <p className="text-sm" role="status">{checked ? t("ccGood") : t("ccNot")}{cc.personal_fit ? ` (${cc.personal_fit})` : ""}</p>
-                    {!checked && <button type="button" onClick={() => ask(t("ccQuestion"))} className="rounded-lg bg-accent px-4 py-2 text-white">{t("ccButton")}</button>}
-                  </section>
-                )}
                 {!!data?.suggested_questions?.length && (
                   <section aria-labelledby="h-q" className="space-y-3">
                     <h2 id="h-q" className="font-serif-astro text-xl">{t("homeSuggested")}</h2>
