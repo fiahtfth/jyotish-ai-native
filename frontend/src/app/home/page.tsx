@@ -90,7 +90,6 @@ export default function Home() {
     return () => { active = false; };
   }, [router, version]);
 
-  const ask = (q: string) => router.push(`/chat?q=${encodeURIComponent(q)}`);
   const fmtDate = (d: string) => {
     const dt = new Date(d);
     return isNaN(dt.getTime()) ? d : dt.toLocaleDateString(lang === "hi" ? "hi-IN" : "en-GB", { month: "long", year: "numeric" });
@@ -164,20 +163,6 @@ export default function Home() {
               </div>
             )}
             {!partial && !brief && <p className="text-muted">{t("homeEmpty")}</p>}
-            {!partial && (
-              <>
-                {!!data?.suggested_questions?.length && (
-                  <section aria-labelledby="h-q" className="space-y-3">
-                    <h2 id="h-q" className="font-serif-astro text-xl">{t("homeSuggested")}</h2>
-                    <ul className="flex flex-wrap gap-2">
-                      {data.suggested_questions.slice(0, 6).map(q => (
-                        <li key={q}><button type="button" onClick={() => ask(q)} className="rounded-full border border-bord bg-card px-3 py-1.5 text-sm hover:border-accent">{q}</button></li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-              </>
-            )}
           </>
         )}
       </main>
