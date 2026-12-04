@@ -1,4 +1,4 @@
-:HL["/_next/static/chunks/2qj3v0r-52fa6.css","style"]
+:HL["/_next/static/chunks/3tbbdfuqfj313.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"varshaphala","h":96,"c":"$Q2"}]]
-0:{"b":"So46ba0gpwkuNP5gbNZS5","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"kZcbfoGanar3ElfvJzW3e","t":{"t":{"s":"","h":80,"c":"$Q1"}}}

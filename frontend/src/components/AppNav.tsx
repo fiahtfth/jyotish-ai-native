@@ -7,7 +7,7 @@ export default function AppNav() {
   const { t } = useI18n();
   const path = usePathname() || "";
   const main = [["/home", t("navHome")], ["/chat", t("navChat")], ["/matching", t("svcMatching")],
-    ["/muhurta", t("svcMuhurta")], ["/predictions", t("myPredictions")]];
+    ["/muhurta", t("svcMuhurta")]];
   const on = (h: string) => path === h || path.startsWith(h + "/");
   const cls = (a: boolean) => `whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${a ? "bg-accentsoft text-accent font-medium" : "text-muted hover:text-accent"}`;
   return (

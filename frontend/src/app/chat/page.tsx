@@ -5,12 +5,10 @@ import ClassicalEvidence from "@/components/ClassicalEvidence";
 import AnswerCard, { type Card as AnswerCardData } from "@/components/AnswerCard";
 import { api, clearToken, errMsg, streamSend, token, type Me, type Msg } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
-import type { PredictionsResponse } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import NorthChart from "@/components/Chart";
 import AppNav from "@/components/AppNav";
 import ServiceAgreement from "@/components/ServiceAgreement";
-import PredictionOutcome from "@/components/PredictionOutcome";
 
 // chart messages carry either the chart map directly or {varga, chart: map}
 const chartOf = (c: unknown) => ((c as { chart?: ChartData }).chart ?? (c as ChartData));
@@ -35,10 +33,6 @@ export default function Chat() {
   const [live, setLive] = useState<string | null>(null);
   const [bannerOff, setBannerOff] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
-  const [predOpen, setPredOpen] = useState(false);
-  const [preds, setPreds] = useState<PredictionsResponse | null>(null);
-  const [predErr, setPredErr] = useState("");
-  const [followupBusy, setFollowupBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const tempId = useRef(-1);
   const sending = useRef(false);
@@ -120,20 +114,6 @@ export default function Chat() {
     try { await api.resendVerify(); setResendMsg(t("resent")); } catch (e) { setResendMsg(errMsg(e)); }
   }
 
-  async function openPreds() {
-    setMenu(false); setPredOpen(true); setPredErr("");
-    try { setPreds(await api.predictions()); } catch (e) { setPredErr(errMsg(e)); }
-  }
-
-  async function changeFollowups(enabled: boolean) {
-    setFollowupBusy(true);
-    try {
-      const updated = await api.predictionFollowups(enabled);
-      setPreds(previous => previous ? { ...previous, ...updated } : previous);
-    } catch (e) { setPredErr(errMsg(e)); }
-    finally { setFollowupBusy(false); }
-  }
-
   async function acceptTerms() {
     if (!termsAgreed || termsBusy) return;
     setTermsBusy(true); setTermsError("");
@@ -212,8 +192,6 @@ export default function Chat() {
               <div className="absolute right-0 mt-2 w-56 bg-card border border-bord rounded-lg shadow-lg text-sm z-20">
                 <button onClick={() => router.push("/birth")} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("editBirth")}</button>
                 <a href="/dashboard" className="block px-3 py-2 hover:bg-bgsoft">{t("chartDashboard")}</a>
-                <a href="/predictions" className="block px-3 py-2 hover:bg-bgsoft">{t("pastPredictions")}</a>
-                <button onClick={openPreds} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("myPredictions")}</button>
                 <button onClick={() => { setLang(lang === "en" ? "hi" : "en"); setMenu(false); }} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("language")}</button>
                 <button onClick={() => { setMenu(false); reset(); }} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("restart")}</button>
                 <button onClick={downloadData} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("download")}</button>
@@ -373,65 +351,6 @@ export default function Chat() {
         </div>
       </div>
 
-      {predOpen && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={t("predTitle")}
-          onClick={() => setPredOpen(false)}>
-          <div className="w-full max-w-md max-h-[80vh] overflow-y-auto bg-card border border-bord rounded-2xl p-5 shadow-lg" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-serif-astro text-xl">{t("predTitle")}</h2>
-              <button onClick={() => setPredOpen(false)} className="text-sm text-muted border border-bord rounded-lg px-3 py-1">{t("close")}</button>
-            </div>
-            {predErr ? <div className="text-red-500 text-sm">{predErr}</div>
-              : !preds ? <div className="text-muted text-sm">{t("loading")}</div>
-              : (
-                <>
-                  <label className="mb-4 flex items-center gap-2 text-sm">
-                    <input type="checkbox" disabled={followupBusy} checked={!!preds.followups_enabled}
-                      onChange={event => { void changeFollowups(event.target.checked); }} />
-                    {t("predictionFollowups")}
-                  </label>
-                  {preds.scorecard && <section aria-label={t("scorecard")} className="mb-4 space-y-2">
-                    <h3 className="font-semibold text-sm">{t("scorecard")}</h3>
-                    <p className="text-xs text-muted">{t("scorecardNote")}</p>
-                    <dl className="grid grid-cols-3 gap-2 text-center text-xs">
-                      {([["issued_forecasts", "issuedForecasts"], ["abstentions", "abstentions"], ["scored", "scoredOutcomes"], ["hits", "hits"], ["misses", "misses"], ["unresolved", "pending"]] as const).map(([key, label]) => <div key={key} className="bg-bgsoft rounded-lg p-2"><dt>{t(label)}</dt><dd className="text-lg font-semibold">{preds.scorecard![key]}</dd></div>)}
-                    </dl>
-                  </section>}
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs mb-4">
-                    {([["total", "total"], ["happened", "happened"], ["partly", "partly"], ["did_not", "didNot"], ["unsure", "unsure"], ["pending", "pending"]] as const).map(([k, label]) => (
-                      <div key={k} className="bg-bgsoft rounded-lg py-2">
-                        <div className="text-lg font-semibold">{preds.aggregate[k]}</div>
-                        <div className="text-muted">{t(label)}</div>
-                      </div>
-                    ))}
-                  </div>
-                  {preds.predictions.length === 0 && <div className="text-muted text-sm">{t("noPredictions")}</div>}
-                  <ul className="space-y-2">
-                    {preds.predictions.map(r => {
-                      const o = r.outcome;
-                      const label = o === "happened" ? t("happened") : o === "partly" ? t("partly") : o === "did_not" ? t("didNot") : o === "unsure" ? t("unsure") : o === "outside_window" ? t("outsideWindow") : t("pending");
-                      return (
-                        <li key={r.id} className="border border-bord rounded-lg p-2.5 text-sm">
-                          <div><span className="font-medium capitalize">{r.domain}</span>{r.question ? ` — ${r.question}` : ""}</div>
-                          {r.success_criteria && <p className="mt-1 text-xs">{r.success_criteria}</p>}
-                          {r.forecast === "abstain" && <p className="text-xs text-muted">{t("abstentions")}</p>}
-                          {r.window_start && r.window_end && (
-                            <div className="text-xs text-muted">{r.window_start} → {r.window_end}</div>
-                          )}
-                          <div className="mt-1 text-xs text-muted flex justify-between">
-                            <span className="inline-block rounded-md bg-accentsoft text-accent px-2 py-0.5 font-medium">{r.forecast === "abstain" ? t("abstentions") : label}</span>
-                            <span>{(r.created_at || "").slice(0, 10)}</span>
-                          </div>
-                          <PredictionOutcome record={r} onSaved={async () => { setPreds(await api.predictions()); }} />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
