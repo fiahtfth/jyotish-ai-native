@@ -43,6 +43,8 @@ export default function Chat() {
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [termsBusy, setTermsBusy] = useState(false);
   const [termsError, setTermsError] = useState("");
+  const [synthesis, setSynthesis] = useState<{ key: string; text: string } | null>(null);
+  const synthesisRequested = useRef("");
 
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
 
@@ -187,11 +189,32 @@ export default function Chat() {
   const greetingParts = [t("greetNamaste", { name: displayName ? `${namePrefix}${displayName}` : "" })];
   const personality = personalityLine(brief?.nakshatra, brief?.moon_sign, lang, t);
   const outerStyle = lagnaStyle(brief?.lagna, lang, t);
-  if (personality) greetingParts.push([personality, outerStyle].filter(Boolean).join(" "));
+  const personalityPart = personality ? [personality, outerStyle].filter(Boolean).join(" ") : "";
+  if (personalityPart) greetingParts.push(personalityPart);
   const chapterTheme = dashaText ? dashaTheme(dasha, lang, t) : null;
-  const closing = [dashaText ? t("greetDasha", { dasha: dashaText }) : "", chapterTheme, t("greetInvite")].filter(Boolean).join(" ");
+  const dashaSentence = dashaText ? t("greetDasha", { dasha: dashaText }) : "";
+  const synthesisInput = [personalityPart, [dashaSentence, chapterTheme].filter(Boolean).join(" ")]
+    .filter(Boolean).join("\n\n");
+  const closing = [dashaSentence, chapterTheme, t("greetInvite")].filter(Boolean).join(" ");
   greetingParts.push(closing);
-  const greeting = greetingParts.join("\n\n");
+  const templateGreeting = greetingParts.join("\n\n");
+  const synthesisKey = `${lang}\n${synthesisInput}`;
+  const synthesized = synthesisInput && synthesis?.key === synthesisKey ? synthesis.text : "";
+  const greeting = synthesized
+    ? [greetingParts[0], synthesized, t("greetInvite")].filter(Boolean).join("\n\n")
+    : templateGreeting;
+  const canSynthesize = !!me && !me.ai_terms_required && me.ai_processing_enabled !== false && !!me.llm_consent;
+
+  useEffect(() => {
+    if (!canSynthesize || loading || msgs.length !== 0 || !synthesisInput || synthesisRequested.current === synthesisKey) return;
+    synthesisRequested.current = synthesisKey;
+    api.synthesizePersonality(synthesisInput, lang)
+      .then(res => {
+        // Stale responses are harmless: their key no longer matches the current input.
+        if (res.synthesis) setSynthesis({ key: synthesisKey, text: res.synthesis });
+      })
+      .catch(() => {});          // the deterministic template is already visible
+  }, [canSynthesize, loading, msgs.length, synthesisInput, synthesisKey, lang]);
 
   return (
     <div className="h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">

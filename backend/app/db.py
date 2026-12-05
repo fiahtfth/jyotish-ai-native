@@ -278,6 +278,18 @@ class ProblemReport(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
+class SynthesisCache(Base):
+    """Hash-keyed cache for one-time rewrites of deterministic client text.
+    Rows are shared across users because the cache key is only the input text
+    and language, never account or birth-profile data."""
+    __tablename__ = "synthesis_cache"
+    input_hash = Column(String, primary_key=True)
+    lang = Column(String, nullable=False)
+    input_text = Column(Text, nullable=False)
+    output_text = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+
+
 _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BASELINE_REVISION = "0001"
 

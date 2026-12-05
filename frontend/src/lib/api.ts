@@ -231,6 +231,8 @@ export const api = {
     method: "PUT", body: JSON.stringify({ permission_confirmed }) }),
   history: () => req<Msg[] | { messages: Msg[] }>("/api/chat/history"),
   send: (text: string) => req<Msg[]>("/api/chat/send", { method: "POST", body: JSON.stringify({ text }) }),
+  synthesizePersonality: (text: string, lang: "en" | "hi") => req<{ synthesis: string | null }>(
+    "/api/personality/synthesize", { method: "POST", body: JSON.stringify({ text, lang }) }),
   resetChat: () => req("/api/chat/reset", { method: "POST" }),
   chart: (v: string) => req(`/api/chart/${v}`),
   chartDashboard: (date = "") => req<ChartDashboard>(`/api/chart-dashboard${date ? `?as_of=${encodeURIComponent(date)}` : ""}`),

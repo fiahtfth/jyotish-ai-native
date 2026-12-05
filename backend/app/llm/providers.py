@@ -597,6 +597,37 @@ def _available_providers(allow_external):
     return providers_to_try
 
 
+def direct_generate(system: str, messages: list[dict], timeout: float = 20) -> tuple[str, str]:
+    """Small non-chat generation with the configured provider fallback chain.
+
+    generate() is deliberately conversation-shaped: it prepends the long chat
+    persona, grounds and verifies chart answers, and ultimately returns an
+    offline chat message. Utility rewrites need the same provider availability,
+    consent gates and fallback order without that offline text being mistaken
+    for model output, so they use this narrower helper. It returns
+    ("", "offline") when no configured provider produces text.
+    """
+    candidates = _available_providers(True)
+    if not candidates or not _llm_slots.acquire(blocking=False):
+        return "", "offline"
+    try:
+        for name in candidates:
+            try:
+                log.info("LLM utility call provider=%s model=%s temperature=%s",
+                         name, pinned_model_id(name), _temperature())
+                text = PROVIDERS[name](system, messages, timeout=timeout)
+                cleaned = _plain_reply(plain_text(text)) if text else ""
+            except Exception as exc:
+                log.warning("LLM utility provider %s failed: %s", name, type(exc).__name__)
+                continue
+            if cleaned:
+                return cleaned, name
+            log.warning("LLM utility provider %s returned empty text", name)
+    finally:
+        _llm_slots.release()
+    return "", "offline"
+
+
 def conversation_topic(messages, *, allow_external, timeout=None):
     """Use recent messages to select a known topic. Only a validated label
     can be passed back to the calculation engine."""
