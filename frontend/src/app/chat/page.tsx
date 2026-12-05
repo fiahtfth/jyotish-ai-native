@@ -3,9 +3,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
 import AnswerCard, { type Card as AnswerCardData } from "@/components/AnswerCard";
-import { api, clearToken, errMsg, streamSend, token, type Me, type Msg } from "@/lib/api";
+import { api, clearToken, errMsg, getHome, streamSend, token, type HomeOverview, type Me, type Msg } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
+import { personalityLine } from "@/lib/personality";
 import NorthChart from "@/components/Chart";
 import AppNav from "@/components/AppNav";
 import ServiceAgreement from "@/components/ServiceAgreement";
@@ -30,6 +31,7 @@ export default function Chat() {
   const dark = useSyncExternalStore(subscribeDark, getDark, getDarkServer);
   const [menu, setMenu] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
+  const [home, setHome] = useState<HomeOverview | null>(null);
   const [live, setLive] = useState<string | null>(null);
   const [bannerOff, setBannerOff] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
@@ -51,9 +53,12 @@ export default function Chat() {
       if (sending.current) return;
       const version = ++loadVersion.current;
       try {
-        const [account, history] = await Promise.all([api.me(), api.history()]);
+        const [account, history, overview] = await Promise.all([
+          api.me(), api.history(), getHome().catch(() => null),
+        ]);
         if (disposed || version !== loadVersion.current || sending.current) return;
         setMe(account);
+        setHome(overview);
         setMsgs(Array.isArray(history) ? history : history.messages || []);
         setChatError("");
       } catch (e) {
@@ -68,7 +73,7 @@ export default function Chat() {
     return () => { disposed = true; window.removeEventListener("focus", onFocus); };
   }, [router]);
 
-  // /chat?q=... (from Home): ask that question once, after history has loaded
+  // /chat?q=...: ask that question once, after history has loaded
   const preAsked = useRef(false);
   useEffect(() => {
     if (preAsked.current || loading || chatError || !me || me.ai_terms_required) return;
@@ -172,6 +177,20 @@ export default function Chat() {
   const lastOptIdx = msgs.reduce((acc, m, i) => (m.kind === "options" && m.meta?.options?.length ? i : acc), -1);
   const optionsActive = lastOptIdx >= 0 && lastOptIdx > msgs.reduce((acc, m, i) => (m.role === "user" ? i : acc), -1);
 
+  const brief = home?.chart_brief;
+  const dasha = brief?.current_dasha;
+  const dashaText = typeof dasha === "string" ? dasha
+    : dasha ? `${dasha.maha} major period, ${dasha.antar} sub-period until ${dasha.until}` : "";
+  const emailName = me?.email?.split("@")[0]?.trim() || "";
+  const displayName = me?.display_name?.trim() || emailName;
+  const namePrefix = lang === "hi" ? " " : ", ";
+  const greetingParts = [t("greetNamaste", { name: displayName ? `${namePrefix}${displayName}` : "" })];
+  const personality = personalityLine(brief?.nakshatra, brief?.moon_sign, lang, t);
+  if (personality) greetingParts.push(personality);
+  const closing = [dashaText ? t("greetDasha", { dasha: dashaText }) : "", t("greetInvite")].filter(Boolean).join(" ");
+  greetingParts.push(closing);
+  const greeting = greetingParts.join("\n\n");
+
   return (
     <div className="h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
       <AppNav />
@@ -220,6 +239,13 @@ export default function Chat() {
 
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
+        {!loading && msgs.length === 0 && (
+          <div className="flex justify-start">
+            <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
+              {greeting}
+            </div>
+          </div>
+        )}
         {msgs.map((m, i) => {
           if (m.kind === "options") {
             return (
