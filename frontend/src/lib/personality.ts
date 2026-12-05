@@ -29,6 +29,15 @@ const MOON_KEYS: Record<string, Key> = {
   leo: "moonLeo", virgo: "moonVirgo", libra: "moonLibra", scorpio: "moonScorpio",
   sagittarius: "moonSagittarius", capricorn: "moonCapricorn", aquarius: "moonAquarius", pisces: "moonPisces",
 };
+const LAGNA_KEYS: Record<string, Key> = {
+  aries: "lagnaAries", taurus: "lagnaTaurus", gemini: "lagnaGemini", cancer: "lagnaCancer",
+  leo: "lagnaLeo", virgo: "lagnaVirgo", libra: "lagnaLibra", scorpio: "lagnaScorpio",
+  sagittarius: "lagnaSagittarius", capricorn: "lagnaCapricorn", aquarius: "lagnaAquarius", pisces: "lagnaPisces",
+};
+const DASHA_KEYS: Record<string, Key> = {
+  sun: "dashaSun", moon: "dashaMoon", mars: "dashaMars", mercury: "dashaMercury",
+  jupiter: "dashaJupiter", venus: "dashaVenus", saturn: "dashaSaturn", rahu: "dashaRahu", ketu: "dashaKetu",
+};
 const SIGN_HI: Record<string, string> = {
   aries: "मेष", taurus: "वृषभ", gemini: "मिथुन", cancer: "कर्क", leo: "सिंह", virgo: "कन्या",
   libra: "तुला", scorpio: "वृश्चिक", sagittarius: "धनु", capricorn: "मकर", aquarius: "कुंभ", pisces: "मीन",
@@ -52,4 +61,23 @@ export function personalityLine(nakshatra: string | null | undefined, moonSign: 
     return t("persMoon", { sign: name, traits: t(MOON_KEYS[sg]) });
   }
   return null;
+}
+
+export function lagnaStyle(lagna: string | null | undefined, lang: Lang, t: Translate): string | null {
+  const key = LAGNA_KEYS[norm(lagna || "")];
+  if (!lagna || !key) return null;
+  return `${lang === "hi" ? "बाहरी तौर पर," : "Outwardly,"} ${t(key)}`;
+}
+
+function mahaLord(dasha: unknown): string {
+  if (typeof dasha === "string") return dasha.split(/\s+major period/i)[0];
+  if (dasha && typeof dasha === "object" && "maha" in dasha) {
+    return typeof dasha.maha === "string" ? dasha.maha : "";
+  }
+  return "";
+}
+
+export function dashaTheme(dasha: unknown, _lang: Lang, t: Translate): string | null {
+  const key = DASHA_KEYS[norm(mahaLord(dasha))];
+  return key ? t(key) : null;
 }

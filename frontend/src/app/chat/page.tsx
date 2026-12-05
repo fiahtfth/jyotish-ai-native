@@ -6,7 +6,7 @@ import AnswerCard, { type Card as AnswerCardData } from "@/components/AnswerCard
 import { api, clearToken, errMsg, getHome, streamSend, token, type HomeOverview, type Me, type Msg } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
-import { personalityLine } from "@/lib/personality";
+import { dashaTheme, lagnaStyle, personalityLine } from "@/lib/personality";
 import NorthChart from "@/components/Chart";
 import AppNav from "@/components/AppNav";
 import ServiceAgreement from "@/components/ServiceAgreement";
@@ -186,8 +186,10 @@ export default function Chat() {
   const namePrefix = lang === "hi" ? " " : ", ";
   const greetingParts = [t("greetNamaste", { name: displayName ? `${namePrefix}${displayName}` : "" })];
   const personality = personalityLine(brief?.nakshatra, brief?.moon_sign, lang, t);
-  if (personality) greetingParts.push(personality);
-  const closing = [dashaText ? t("greetDasha", { dasha: dashaText }) : "", t("greetInvite")].filter(Boolean).join(" ");
+  const outerStyle = lagnaStyle(brief?.lagna, lang, t);
+  if (personality) greetingParts.push([personality, outerStyle].filter(Boolean).join(" "));
+  const chapterTheme = dashaText ? dashaTheme(dasha, lang, t) : null;
+  const closing = [dashaText ? t("greetDasha", { dasha: dashaText }) : "", chapterTheme, t("greetInvite")].filter(Boolean).join(" ");
   greetingParts.push(closing);
   const greeting = greetingParts.join("\n\n");
 
