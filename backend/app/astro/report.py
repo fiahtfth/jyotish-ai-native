@@ -276,15 +276,12 @@ def build_report(facts, birth: BirthInput, *, calibrated: bool,
         if watch:
             lines.append("Watch months (eclipse near a natal planet): "
                          + ", ".join(watch) + ".")
-        if not calibrated:
-            lines.append("Birth time is not yet calibrated, so the "
-                         "lagna-sensitive layers (Lagna Sudarshana, Shadbala "
-                         "magnitude, annual-chart triggers) were left out.")
+        # Pilot bypass: uncalibrated charts still omit Lagna-sensitive layers
+        # internally, but the retired birth-time-check warning is not shown.
     else:
         sections["domains"] = []
         sections["watch_months"] = []
-        lines.append("Predictions are paused for this chart — the three "
-                     "past-event checks haven't lined up yet. The chart "
+        lines.append("Predictions are currently paused for this chart. The chart "
                      "facts above are still fully computed.")
 
     sections["reading"] = lines

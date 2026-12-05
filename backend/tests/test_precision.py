@@ -194,13 +194,18 @@ def _calibrated_client():
     h = {"authorization": f"Bearer {tok}"}
     c.put("/api/profile", json=ARJUN, headers=h)
     c.get("/api/chat/history", headers=h)
-    out = c.post("/api/chat/send", json={"text": "Ask me a few questions instead"}, headers=h).json()
-    for _ in range(6):
-        eid = out[-1]["meta"].get("event_id") if out[-1].get("kind") == "options" else None
-        if not eid:
-            break
-        answer = "No, that didn't happen" if eid.endswith("_ctl") else "Yes, that happened"
-        out = c.post("/api/chat/send", json={"text": answer}, headers=h).json()
+    # Calibration no longer has a user-facing path; set the dormant state
+    # directly for tests of calculations that depend on a calibrated chart.
+    from app.db import SessionLocal, BirthProfile, Conversation
+    uid = c.get("/api/auth/me", headers=h).json()["id"]
+    db = SessionLocal()
+    prof = db.query(BirthProfile).filter(BirthProfile.user_id == uid).first()
+    conv = db.query(Conversation).filter(Conversation.user_id == uid).first()
+    prof.calibration_state = "calibrated"
+    prof.predictions_allowed = True
+    conv.state = "open"
+    conv.pending_event_id = ""
+    db.commit(); db.close()
     return c, h
 
 

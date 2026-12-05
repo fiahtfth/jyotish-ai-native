@@ -70,8 +70,9 @@ class Settings:
     # AI service" message is used.
     LLM_SLOT_WAIT_SECONDS: float = float(os.environ.get("JYOTISH_LLM_SLOT_WAIT", "8"))
 
-    # The opening past-event questions ("Ask me a few questions instead") are off by default:
-    # a new chart goes straight to the reading. Asking "check my birth time" still starts them.
+    # The opening past-event questions ("Ask me a few questions instead") are off by default.
+    # The pilot bypass in the chat orchestrator treats them as off regardless; this setting
+    # remains in place so the dormant flow can be re-enabled deliberately.
     OPENING_CHECKS: bool = os.environ.get("JYOTISH_OPENING_CHECKS", "false").lower() == "true"
 
     # Consent gate: whether chart data may be sent to a third-party LLM.

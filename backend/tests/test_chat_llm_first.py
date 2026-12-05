@@ -178,24 +178,30 @@ def test_sade_sati_without_dates_uses_a_default_instead_of_asking():
 
 # ---- M4: birth-time checks never swallow conversation ----
 
-def test_hi_does_not_get_the_birth_time_notice_as_a_reply(model):
+def test_hi_never_gets_the_birth_time_notice(model):
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)
-    send("Continue with the reading", h)
-    T._db_profile_and_conv(h)
-    db, conv, _ = T._db_profile_and_conv(h)
-    # forget the notice so the next turn would carry it
-    for m in conv.messages:
-        meta = json.loads(m.meta_json or "{}")
-        meta.pop("birth_time_notice", None)
-        m.meta_json = json.dumps(meta)
-    db.commit()
-    db.close()
     out = send("hi", h)
     assert len(out) == 2 and out[-1]["content"] == "Model reply."
-    assert "less accurate" in out[-1]["meta"]["notice"]
+    assert "notice" not in out[-1]["meta"]
+    assert "birth_time_notice" not in out[-1]["meta"]
+    assert "less accurate" not in out[-1]["content"]
 
 
+def test_check_my_birth_time_does_not_enter_calibration(model):
+    h = register_and_profile()
+    client.get("/api/chat/history", headers=h)
+    out = send("check my birth time", h)
+    assert out[-1]["content"] == "Model reply."
+    assert out[-1]["kind"] != "options"
+    assert not out[-1]["meta"].get("event_id")
+    db, conv, _ = T._db_profile_and_conv(h)
+    assert conv.state == "open" and conv.pending_event_id == ""
+    db.close()
+    assert client.get("/api/calibration", headers=h).json()["events"] == []
+
+
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 @pytest.mark.parametrize("text, feedback", [
     ("yes but I want to ask about my marriage", "confirmed"),
     ("no, I was in college then", "rejected"),
@@ -213,6 +219,7 @@ def test_mixed_check_answer_records_the_answer_and_reaches_the_model(model, text
     db.close()
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_plain_button_answers_still_advance_the_checks():
     h = register_and_profile()
     T.start_checks(h)
@@ -220,6 +227,7 @@ def test_plain_button_answers_still_advance_the_checks():
     assert out[-1]["kind"] == "options" and out[-1]["meta"].get("event_id")
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_dated_statement_after_failed_checks_is_conversation(model, monkeypatch):
     h = register_and_profile()
     T._fail_calibration(h)

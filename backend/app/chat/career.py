@@ -463,7 +463,10 @@ def _chart_reading(facts, birth, calibrated):
                      f"the {d10['tenth_lord_house']}th house of D10.")
     elif varga and ruler in varga:
         text += f" In D10, the career divisional chart, {ruler} is in {constants.SIGN_NAMES[varga[ruler]['sign']]}."
-    if not calibrated or flips.get("D10"):
+    # Pilot bypass: the retired calibration verdict must not add a birth-time
+    # warning. Genuine cusp sensitivity from the user's stated time precision
+    # is still caveated.
+    if flips.get("D10"):
         text += " The D10 details depend on the recorded birth time."
     return text, {"tables": [table, cusp], "note": f"Traditional career indicators · {grade.lower()} support.",
                   "reading_facts": {"tenth_house_planets": tenth,

@@ -17,7 +17,7 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 os.environ.setdefault("JYOTISH_DATABASE_URL", f"sqlite:///{_TMP}/tests.db")
 os.environ.setdefault("JYOTISH_DEV_INSECURE_JWT", "true")
 os.environ.setdefault("JYOTISH_LLM_PROVIDER", "offline")
-os.environ.setdefault("JYOTISH_OPENING_CHECKS", "true")   # the calibration-flow suites need the opening questions
+os.environ.setdefault("JYOTISH_OPENING_CHECKS", "true")   # proves the pilot bypass ignores even an enabled flag
 
 import pytest  # noqa: E402
 

@@ -139,27 +139,52 @@ def _fake_eval(support=3, conflict=0, table=None):
     return evaluate
 
 
-def test_opening_invites_the_clients_own_dated_events_first():
+def test_opening_has_no_birth_time_check_or_calibration_options():
     h = register_and_profile()
-    first = client.get("/api/chat/history", headers=h).json()[-1]
-    assert "3–5 major events" in first["content"] and "month and year" in first["content"]
-    assert "Ask me a few questions instead" in first["meta"]["options"]
+    msgs = client.get("/api/chat/history", headers=h).json()
+    assert msgs and msgs[0]["role"] == "assistant"
+    text = " ".join(m["content"] for m in msgs).lower()
+    for retired in ("birth-time", "birth time", "less accurate", "3–5 major events",
+                    "ask me a few questions instead", "check my time"):
+        assert retired not in text
+    for m in msgs:
+        meta = m.get("meta") or {}
+        assert not meta.get("event_id")
+        assert not meta.get("birth_time_notice")
+        assert not meta.get("notice")
+        if m.get("kind") == "options":
+            assert "Ask me a few questions instead" not in meta.get("options", [])
+    assert client.get("/api/profile", headers=h).json()["calibration_state"] == "skipped"
     assert client.get("/api/calibration", headers=h).json()["events"] == []
 
 
-def test_opening_goes_straight_to_the_reading_by_default(monkeypatch):
+def test_reset_reopens_clean_without_reading_notice():
+    h = register_and_profile()
+    client.get("/api/chat/history", headers=h)
+    assert client.post("/api/chat/reset", headers=h).status_code == 200
+    msgs = client.get("/api/chat/history", headers=h).json()
+    assert msgs and all("less accurate" not in m["content"] for m in msgs)
+    assert all("birth time" not in m["content"].lower() and "birth-time" not in m["content"].lower()
+               for m in msgs)
+    assert all(not (m.get("meta") or {}).get("birth_time_notice") for m in msgs)
+    assert all(not (m.get("meta") or {}).get("event_id") for m in msgs)
+
+
+@pytest.mark.parametrize("opening_checks", [False, True])
+def test_opening_checks_flag_cannot_reenable_calibration_opening(monkeypatch, opening_checks):
     from app.config import settings
-    monkeypatch.setattr(settings, "OPENING_CHECKS", False)
+    monkeypatch.setattr(settings, "OPENING_CHECKS", opening_checks)
     h = register_and_profile()
     msgs = client.get("/api/chat/history", headers=h).json()
     text = " ".join(m["content"] for m in msgs)
     assert "3–5 major events" not in text
     assert not any("Ask me a few questions instead" in (m.get("meta") or {}).get("options", []) for m in msgs)
-    assert "What would you like to explore?" in msgs[-1]["content"]
+    assert all(not (m.get("meta") or {}).get("event_id") for m in msgs)
     assert client.get("/api/profile", headers=h).json()["calibration_state"] == "skipped"
     assert client.get("/api/calibration", headers=h).json()["events"] == []
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_own_events_run_the_milestone_search_and_skip_generated_questions(monkeypatch):
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)
@@ -172,6 +197,7 @@ def test_own_events_run_the_milestone_search_and_skip_generated_questions(monkey
     assert client.get("/api/profile", headers=h).json()["calibration_state"] == "skipped"
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_questions_instead_asks_one_specific_event_at_a_time():
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)
@@ -277,6 +303,7 @@ def test_calibrated_needs_two_specific_confirmations_and_an_unconfirmed_control(
     assert _outcome(["confirmed", "rejected", "rejected"], control="rejected") == "uncalibrated"
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_confirming_the_control_in_chat_blocks_calibration():
     h = register_and_profile()
     # a chart whose opening checks include a negative control (the default test chart's set depends on

@@ -339,23 +339,25 @@ def _new_user():
 def _calibrated_client():
     c, h = _new_user()
     c.get("/api/chat/history", headers=h)
-    for _ in range(3):
-        c.post("/api/chat/send", json={"text": "Yes, that happened"}, headers=h)
+    # Calibration no longer has a user-facing path; set the dormant state
+    # directly for tests of calculations that depend on a calibrated chart.
+    from app.db import SessionLocal, BirthProfile, Conversation
+    uid = c.get("/api/auth/me", headers=h).json()["id"]
+    db = SessionLocal()
+    prof = db.query(BirthProfile).filter(BirthProfile.user_id == uid).first()
+    conv = db.query(Conversation).filter(Conversation.user_id == uid).first()
+    prof.calibration_state = "calibrated"
+    prof.predictions_allowed = True
+    conv.state = "open"
+    conv.pending_event_id = ""
+    db.commit(); db.close()
     return c, h
 
 
 def test_panchang_chat_unauthenticated_gate_free():
-    """Panchang is factual — available before calibration passes."""
+    """Panchang is factual — available without any calibration ceremony."""
     c, h = _new_user()
     c.get("/api/chat/history", headers=h)
-    # answer every pending check until the profile leaves 'pending'
-    # (event count can vary), so the panchang ask lands in a steady state
-    for _ in range(8):
-        if c.get("/api/profile", headers=h).json()["calibration_state"] != "pending":
-            break
-        rr = c.post("/api/chat/send", json={"text": "No, that didn't happen"},
-                    headers=h)
-        assert rr.status_code == 200
     r = c.post("/api/chat/send", json={"text": "what's today's panchang?"},
                headers=h)
     assert r.status_code == 200
@@ -369,10 +371,11 @@ def test_panchang_chat_unauthenticated_gate_free():
 def test_timing_chat_before_and_after_checks():
     c, h = _new_user()
     c.get("/api/chat/history", headers=h)
-    # Asking for timing before the checks opens a qualified reading.
+    # Asking for timing no longer carries the retired birth-time-check notice.
     r = c.post("/api/chat/send",
                json={"text": "which day should I buy a car?"}, headers=h)
-    assert "less accurate" in r.json()[-1]["meta"]["notice"] and r.json()[-1]["kind"] == "timing"
+    assert "notice" not in r.json()[-1]["meta"] and r.json()[-1]["kind"] == "timing"
+    assert "less accurate" not in r.json()[-1]["content"]
 
     c, h = _calibrated_client()
     r = c.post("/api/chat/send",
@@ -410,7 +413,8 @@ def test_report_chat_with_unchecked_birth_time():
     # no period named: the report covers the coming twelve months
     body = " ".join(m["content"] for m in r.json()).lower()
     assert "what period" not in body and r.json()[-1]["kind"] == "report"
-    assert "less accurate" in r.json()[-1]["meta"]["notice"]
+    assert "notice" not in r.json()[-1]["meta"]
+    assert "less accurate" not in r.json()[-1]["content"]
     longer = c.post("/api/chat/send", json={"text": "give me my report for the next two years"}, headers=h)
     assert longer.json()[-1]["meta"]["pending_report"]
     assert "up to one year" in longer.json()[-1]["content"]
@@ -418,6 +422,7 @@ def test_report_chat_with_unchecked_birth_time():
     assert any(m.get("kind") == "report" for m in r.json())
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_panchang_during_calibration_keeps_event_pending():
     """A factual lookup preserves the pending check without repeating it."""
     c, h = _new_user()
@@ -445,12 +450,6 @@ def test_panchang_during_calibration_keeps_event_pending():
 def test_daily_reading_gate_free():
     c, h = _new_user()
     c.get("/api/chat/history", headers=h)
-    for _ in range(8):
-        if c.get("/api/profile",
-                 headers=h).json()["calibration_state"] != "pending":
-            break
-        c.post("/api/chat/send", json={"text": "No, that didn't happen"},
-               headers=h)
     r = c.post("/api/chat/send", json={"text": "how is today for me?"},
                headers=h)
     m = next((m for m in reversed(r.json()) if m.get("kind") == "panchang"),

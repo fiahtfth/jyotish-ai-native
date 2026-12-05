@@ -646,20 +646,19 @@ def _notice_meta(profile):
 
 
 def invite_reading(db, conv, profile):
+    """Return the conversation to ordinary open chat.
+
+    Pilot bypass: the birth-time reading notice and rectification invite are
+    disabled. The calibration machinery below remains intact so the flow can
+    be re-enabled later, but this entry point must not surface it.
+    """
     conv.state = "open"
     conv.pending_event_id = ""
-    if profile.calibration_state == "uncalibrated":
-        _enter_rectify(db, conv, profile)
-    else:
-        _add_msg(db, conv, "assistant", reading_note(profile) + " What would you like to explore?",
-                 meta=_notice_meta(profile))
 
 
 def needs_reading_notice(conv, profile):
-    if profile.calibration_state not in ("uncalibrated", "skipped", "insufficient_history"):
-        return False
-    return not any(json.loads(m.meta_json or "{}").get("birth_time_notice") == profile.calc_fingerprint
-                   for m in reversed(conv.messages) if m.role == "assistant")
+    # Pilot bypass: never inject or attach the unverified-birth-time notice.
+    return False
 
 
 def _mark_insufficient(db: Session, conv: Conversation, profile: BirthProfile):
@@ -706,7 +705,12 @@ def _ensure_events(db: Session, profile: BirthProfile, facts: dict) -> int:
 
 
 def refresh_initial_checks(db, conv, profile):
-    """Refresh an untouched opening questionnaire after the date policy changes."""
+    """Refresh an untouched opening questionnaire after the date policy changes.
+
+    Pilot bypass: never resurrect a dormant calibration question while loading
+    a conversation. The implementation remains below for re-enablement.
+    """
+    return
     if conv.state != "cal_ask" or conv.pending_event_id.startswith(calibration.OPENING_EVENT_PREFIX):
         return
     events = db.query(CalibrationEvent).filter(CalibrationEvent.profile_id == profile.id).all()
@@ -857,10 +861,15 @@ def start_conversation(db: Session, conv: Conversation, profile: BirthProfile) -
                  f"({facts['planets']['Moon']['nakshatra']['name']} nakshatra).")
     _add_msg(db, conv, "assistant", hello)
 
-    # The past-event questions are not part of the opening by default; a chart goes
-    # straight to the reading. "Check my birth time" still re-enters them.
-    if not settings.OPENING_CHECKS:
-        _settle_pending(profile)
+    # Pilot bypass: opening checks are permanently off, regardless of
+    # settings.OPENING_CHECKS. Settle the dormant calibration state and open
+    # clean; the bypassed questionnaire below is intentionally left in place
+    # so the pre-pilot flow can be restored later.
+    _settle_pending(profile)
+    conv.state = "open"
+    conv.pending_event_id = ""
+    db.commit()
+    return conv.messages
 
     if profile.calibration_state != "pending":
         conv.state = "open"
@@ -1025,23 +1034,14 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
     # Feedback on a reading is recorded above; the model still answers it,
     # with the correction in context (see _answer_reading).
 
-    # ---------- calibration phase ----------
-    # "Please check my birth time" from Home (or open chat) re-enters the
-    # optional checks after they were skipped.
-    if (conv.state == "open" and profile.calibration_state in ("skipped", "uncalibrated", "pending")
-            and re.search(r"check\s+(?:my\s+|the\s+|your\s+)?(?:birth\s+)?time|janm\s+samay|जन्म\s*समय", text, re.I)):
-        conv.state = "cal_intro"
-    if conv.state in ("cal_intro", "cal_events", "cal_ask", "cal_followup"):
-        _calibration_turn(db, conv, profile, facts, text, on_delta)
-        db.commit()
-        return conv.messages[start_len:]
-
-    # A user may return to the optional time check from an open conversation.
-    if conv.state in RECTIFY_STATES or (profile.calibration_state == "uncalibrated"
-                                        and _norm_reply(text) == _norm_reply(SHARE_EVENTS)):
-        _rectify_turn(db, conv, profile, facts, birth, text, on_delta)
-        db.commit()
-        return conv.messages[start_len:]
+    # ---------- calibration phase (pilot bypass) ----------
+    # The calibration and rectification turn handlers below are dormant. In
+    # particular, typing "check my birth time" must not re-enter them. If an
+    # older conversation carries one of their states, recover it into ordinary
+    # open chat instead of surfacing the retired flow.
+    if conv.state in ("cal_intro", "cal_events", "cal_ask", "cal_followup", *RECTIFY_STATES):
+        conv.state = "open"
+        conv.pending_event_id = ""
 
     # ---------- open chat ----------
     _open_turn(db, conv, profile, facts, birth, text, on_delta)
@@ -1853,8 +1853,7 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     context_note = (_context_prefix(profile)
                     + dkp_context.build(profile, today, facts, profile.milestones,
                                         stated_facts=_stated_facts(conv, profile)) + "\n"
-                    + f"Calibration state: {profile.calibration_state}. "
-                    "Use the supplied Vimshottari dates for period boundaries. Use the resolved event and "
+                    + "Use the supplied Vimshottari dates for period boundaries. Use the resolved event and "
                     "analysis window when supplied. Answer using the selected divisional chart when present. "
                     + note + " " + safety.context_note(_last_user_text(history), minor=is_minor(profile)))
     extra = _generate_extras(domain=domain, birth=birth, today=today)
@@ -1890,8 +1889,8 @@ def _period_outlook(db, conv, profile, facts, birth, window, *, domain=None, eve
     result = report.period_outlook(facts, window, born=date(birth.year, birth.month, birth.day), domain=domain)
     audit = result["audit"]
     reply = result["reading"]
-    if audit and not _calibrated(profile):
-        reply += "\n\nThe birth-time check is inconclusive, so treat the house themes as provisional."
+    # Pilot bypass: do not append the retired birth-time-check warning. The
+    # calibrated flag still informs the internal calculation audit above.
     if narrate and not for_report:
         today = _today_at(birth)
         label = language.window_label(window)

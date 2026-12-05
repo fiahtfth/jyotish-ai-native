@@ -258,6 +258,7 @@ def _has_notice(msgs):
     return any("less accurate" in m["content"] or "less accurate" in m["meta"].get("notice", "")
                for m in msgs)
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_full_calibration_flow_and_gate():
     h = register_and_profile()
     msgs = client.get("/api/chat/history", headers=h).json()
@@ -274,19 +275,20 @@ def test_full_calibration_flow_and_gate():
     text = " ".join(m["content"] for m in r)
     assert "calibrat" not in text.lower() or "2027" in text
 
-def test_question_during_first_check_is_answered_in_same_turn():
+def test_first_question_is_answered_without_birth_time_notice():
     h = register_and_profile()
     hist = client.get("/api/chat/history", headers=h).json()
-    assert "Continue with the reading" in hist[-1]["meta"]["options"]
+    assert all(not (m.get("meta") or {}).get("event_id") for m in hist)
     reply = send("Will I get a promotion next year?", h)
     assert reply[-1]["meta"]["analysis"]["precision"]["calibrated"] is False
-    # the notice rides on the answer as metadata, not as a reply of its own
-    assert len(reply) == 2 and "less accurate" in reply[-1]["meta"]["notice"]
+    assert "notice" not in reply[-1]["meta"] and "birth_time_notice" not in reply[-1]["meta"]
+    assert "less accurate" not in reply[-1]["content"]
     cal = client.get("/api/calibration", headers=h).json()
     assert cal["state"] == "skipped" and cal["predictions_allowed"]
-    assert all(not event["user_feedback"] for event in cal["events"])
+    assert cal["events"] == []
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_explicit_skip_survives_reset_and_keeps_the_partial_history():
     h = register_and_profile()
     start_checks(h)
@@ -303,9 +305,9 @@ def test_explicit_skip_survives_reset_and_keeps_the_partial_history():
     assert "Sagittarius" in turn[-1]["messages"][-1]["content"]
 
 
-def test_opening_a_previously_blocked_chat_offers_a_reading_once():
+def test_opening_a_previously_blocked_chat_adds_no_reading_notice():
     h = register_and_profile()
-    client.get("/api/chat/history", headers=h)
+    before = client.get("/api/chat/history", headers=h).json()
     db, conv, prof = _db_profile_and_conv(h)
     conv.state = "rectify"
     prof.calibration_state = "uncalibrated"
@@ -313,10 +315,12 @@ def test_opening_a_previously_blocked_chat_offers_a_reading_once():
     db.commit()
     db.close()
     history = client.get("/api/chat/history", headers=h).json()
-    assert "Continue with the reading" in history[-1]["meta"]["options"]
-    assert client.get("/api/chat/history", headers=h).json() == history
+    assert history == before
+    assert all("less accurate" not in m["content"] for m in history)
+    assert all(not (m.get("meta") or {}).get("birth_time_notice") for m in history)
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_failed_checks_allow_a_career_reading():
     h = register_and_profile()
     out = answer_checks(h, start_checks(h))
@@ -330,6 +334,7 @@ def test_failed_checks_allow_a_career_reading():
     assert any(m["kind"] == "chart" for m in send("show me my D9 chart", h))
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_profile_edit_retriggers_calibration():
     """Editing birth details after calibration must retire the old answers and
     re-open the calibration flow — never leave predictions dead-locked."""
@@ -379,9 +384,7 @@ def test_health_domain_and_disclaimer():
     assert r["convergence"].startswith("Traditional convergence: ") and "/4 pillars" in r["convergence"]
 
     h = register_and_profile()
-    client.get("/api/chat/history", headers=h)
-    for a in ["Yes, that happened", "Yes, that happened", "Yes, that happened"]:
-        send(a, h)
+    _open_calibrated(h)
     r = send("will my health improve this year", h)
     body = " ".join(m["content"] for m in r)
     assert body.count(HEALTH_DISCLAIMER) == 1
@@ -440,18 +443,22 @@ def _db_profile_and_conv(h):
     return db, conv, prof
 
 
-def test_existing_rectification_chat_continues_with_notice():
+def test_legacy_rectification_state_recovers_to_open_without_notice():
     h = register_and_profile()
-    client.get("/api/chat/history", headers=h)
+    before = client.get("/api/chat/history", headers=h).json()
     db, conv, prof = _db_profile_and_conv(h)
-    conv.state = "rectify_domain"
+    conv.state = "rectify"
     prof.calibration_state = "uncalibrated"
     prof.predictions_allowed = True
     db.commit()
     db.close()
+    assert client.get("/api/chat/history", headers=h).json() == before
     r = send("What does 2027 look like for my career?", h)
-    assert _has_notice(r)
+    assert not _has_notice(r)
     assert r[-1]["meta"]["analysis"]["domain"] == "career"
+    db, conv, prof = _db_profile_and_conv(h)
+    assert conv.state == "open" and conv.pending_event_id == ""
+    db.close()
 
 
 def test_offline_lead_varies_with_support_count():
@@ -541,6 +548,7 @@ def test_login_throttled_after_10_bad_attempts():
     assert codes[10] == 429
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_insufficient_history_state(monkeypatch):
     monkeypatch.setattr(C, "generate_statements", lambda *a, **k: [])
     h = register_and_profile()
@@ -924,7 +932,7 @@ def test_init_db_fresh_sqlite_reaches_head(tmp_path):
     assert {"users", "auth_tokens", "prediction_records", "alembic_version"} <= set(insp.get_table_names())
     assert "email_verified" in {c["name"] for c in insp.get_columns("users")}
     with eng.connect() as c:
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0016"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0017"
 
 
 def test_init_db_upgrades_pre_alembic_database(tmp_path):
@@ -961,7 +969,7 @@ def test_init_db_upgrades_pre_alembic_database(tmp_path):
     with eng.connect() as c:
         row = c.exec_driver_sql("select token_nonce, email_verified from users").one()
         assert row[0] and not row[1]          # nonce backfilled, unverified
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0016"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0017"
 
 
 # ---------- 8. Streaming chat ----------
@@ -998,6 +1006,7 @@ def test_stream_offline_yields_delta_then_done_matching_persisted():
     assert ev[-1]["messages"][-1]["role"] == "assistant"
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_stream_calibration_turn_emits_only_done():
     h = register_and_profile()
     start_checks(h)      # conversation starts in calibration
@@ -1343,15 +1352,12 @@ def test_followup_option_mapping(text, outcome):
         assert after["event_date"] == before["window_start"]
 
 
-def test_no_followup_while_calibrating_and_export_includes_predictions():
+def test_unrelated_turn_has_no_followup_and_export_includes_predictions():
     h = register_and_profile()
     assert client.put("/api/predictions/followups", json={"enabled": True}, headers=h).status_code == 200
     _open_calibrated(h)
     send("Will I get a promotion in my career next year?", h)
     _age_predictions(h)
-    db, conv, _ = _db_profile_and_conv(h)
-    conv.state = "cal_ask"
-    db.commit(); db.close()
     assert all(not m["meta"].get("followup") for m in send("hello", h))
     exp = client.get("/api/auth/me/export", headers=h).json()
     assert len(exp["predictions"]) == 1 and exp["predictions"][0]["domain"] == "career"
@@ -1383,6 +1389,7 @@ def _fail_calibration(h):
     return answer_checks(h, start_checks(h))
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_failed_calibration_offers_milestones_and_edit(monkeypatch):
     h = register_and_profile()
     out = _fail_calibration(h)
@@ -1415,6 +1422,7 @@ def test_parse_milestones():
     assert not looks_like_event("will I get promoted in 2027")
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_milestone_flow_no_improvement(monkeypatch):
     h = register_and_profile()
     _fail_calibration(h)
@@ -1436,6 +1444,7 @@ def test_milestone_flow_no_improvement(monkeypatch):
     assert r[-1]["meta"]["analysis"]["precision"]["calibrated"] is False
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_milestone_flow_adopted_then_fresh_checks(monkeypatch):
     h = register_and_profile()
     _fail_calibration(h)
@@ -1466,6 +1475,7 @@ def test_milestone_flow_adopted_then_fresh_checks(monkeypatch):
     assert r[-1]["meta"]["options"] == ["Continue with the reading", "Edit birth details"]
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_milestone_unknown_domain_asks(monkeypatch):
     h = register_and_profile()
     _fail_calibration(h)
@@ -1476,6 +1486,7 @@ def test_milestone_unknown_domain_asks(monkeypatch):
     assert "career, June 2014" in r[-1]["content"]
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_question_with_year_not_swallowed(monkeypatch):
     h = register_and_profile()
     _fail_calibration(h)
@@ -1485,6 +1496,7 @@ def test_question_with_year_not_swallowed(monkeypatch):
     db.close()
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_reset_does_not_reask_checks_when_uncalibrated(monkeypatch):
     h = register_and_profile()
     _fail_calibration(h)
@@ -1497,6 +1509,7 @@ def test_reset_does_not_reask_checks_when_uncalibrated(monkeypatch):
     assert prof["calibration_state"] == "uncalibrated" and prof["predictions_allowed"]
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_reset_keeps_answers_while_pending():
     h = register_and_profile()
     start_checks(h)
@@ -1510,8 +1523,12 @@ def test_reset_keeps_answers_while_pending():
 
 def test_profile_edit_clears_milestones(monkeypatch):
     h = register_and_profile()
-    _fail_calibration(h)
-    send("started my first job in July 2012", h)
+    client.get("/api/chat/history", headers=h)
+    from app.db import UserMilestone
+    db, conv, prof = _db_profile_and_conv(h)
+    db.add(UserMilestone(profile_id=prof.id, domain="career", year=2012, month=7,
+                         description="started my first job in July 2012"))
+    db.commit(); db.close()
     exp = client.get("/api/auth/me/export", headers=h).json()
     assert exp["milestones"] and exp["milestones"][0]["year"] == 2012
     p = client.get("/api/profile", headers=h).json()
@@ -1571,8 +1588,9 @@ def test_message_feedback_toggle_change_clear_and_isolation():
     assert client.post(url, json={"rating": 1}).status_code == 401
     other = register_and_profile()
     assert client.post(url, json={"rating": 1}, headers=other).status_code == 404
-    opt = _assistant_msg(h, "options")
-    assert client.post(f"/api/messages/{opt['id']}/feedback", json={"rating": 1},
+    send("when will I die?", h)
+    private = _assistant_msg(h, "private")
+    assert client.post(f"/api/messages/{private['id']}/feedback", json={"rating": 1},
                        headers=h).status_code == 400
 
 
@@ -1591,7 +1609,7 @@ def test_problem_report_context_and_validation():
     db.close()
     assert ctx["page"] == "/chat" and ctx["client_version"] == "web-1"
     assert 1 <= len(ctx["last_message_ids"]) <= 10
-    assert ctx["profile"]["calibration_state"] == "pending"
+    assert ctx["profile"]["calibration_state"] == "skipped"
 
 
 def test_admin_feedback_access_and_content(monkeypatch):
@@ -1685,7 +1703,7 @@ def test_migration_0006_preserves_data_and_allows_many_profiles(tmp_path):
         assert c.exec_driver_sql("select profile_id from calibration_events").scalar() == 7
         # a second profile for the same user is now legal
         c.exec_driver_sql("INSERT INTO birth_profiles (id, user_id, relation) VALUES (10, 1, 'mother')")
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0016"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0017"
         assert c.exec_driver_sql("select calc_preset from birth_profiles where id = 7").scalar() == "legacy_tropical"
     D.init_db(eng)       # idempotent
 
@@ -1702,26 +1720,24 @@ def test_profiles_create_list_activate_and_separate_conversations():
     ps = _profiles(h)
     assert [p["is_active"] for p in ps] == [False, True]
     assert client.get("/api/profile", headers=h).json()["id"] == mum["id"]     # legacy = active
-    # Mum's own calibration starts, worded about her
+    # Mum gets her own clean opening, with no birth-time-check prompt.
     hist = client.get("/api/chat/history", headers=h).json()
     assert hist[0]["content"] != first[0]["content"] and "Mum" in hist[0]["content"]
-    assert "Mum's birth time" in hist[-1]["content"]
-    ask = send("Ask me a few questions instead", h)[-1]["content"]
-    assert "Mum's chart" in ask and "ask your own question" in ask
-    assert "your career" not in ask and "your work path" not in ask
-    # answering Mum's questions doesn't touch the first person's chat
-    send("yes", h)
-    cal = client.get("/api/calibration", headers=h).json()
-    assert [e["user_feedback"] for e in cal["events"]].count("confirmed") == 1
+    opening_text = " ".join(m["content"] for m in hist).lower()
+    assert "birth time" not in opening_text and "birth-time" not in opening_text
+    assert all(not (m.get("meta") or {}).get("event_id") for m in hist)
+    # Ordinary chat in Mum's conversation doesn't touch the first person's chat.
+    send("tell me about my moon", h)
+    assert client.get("/api/calibration", headers=h).json()["events"] == []
     me_id = ps[0]["id"]
     assert client.post(f"/api/profiles/{me_id}/activate", headers=h).json()["is_active"]
     again = client.get("/api/chat/history", headers=h).json()
     assert [m["content"] for m in again] == [m["content"] for m in first]
-    assert [e["user_feedback"] for e in client.get("/api/calibration", headers=h).json()["events"]] == []
+    assert client.get("/api/calibration", headers=h).json()["events"] == []
     # per-profile rate limit stays per user; export has everything
     exp = client.get("/api/auth/me/export", headers=h).json()
     assert len(exp["birth_profiles"]) == 2 and {c["profile_id"] for c in exp["conversations"]} == {me_id, mum["id"]}
-    assert sum(e["profile_id"] == mum["id"] for e in exp["calibration_events"]) == 4
+    assert sum(e["profile_id"] == mum["id"] for e in exp["calibration_events"]) == 0
 
 
 def test_family_member_calibration_wording_uses_name_only_for_others():
@@ -1796,9 +1812,9 @@ def test_put_profile_by_id_edits_that_profile_and_keeps_relation_when_omitted():
     edited["display_name"] = "Amma"
     r = client.put(f"/api/profiles/{mum['id']}", json=edited, headers=h)
     assert r.status_code == 200 and r.json()["display_name"] == "Amma" and r.json()["relation"] == "mother"
-    # name-only edit re-words the pending questions without restarting calibration
+    # name-only edit does not create or surface dormant calibration questions
     ev = client.get("/api/calibration", headers=h).json()["events"]
-    assert all("Mum" not in e["predicted_event"] for e in ev)
+    assert ev == []
     # legacy PUT /api/profile edits the ACTIVE profile (Mum), not the first
     client.put("/api/profile", json=dict(edited, display_name="Mummy"), headers=h)
     names = {p["id"]: p["display_name"] for p in _profiles(h)}
@@ -1808,15 +1824,14 @@ def test_put_profile_by_id_edits_that_profile_and_keeps_relation_when_omitted():
 def test_stream_uses_profile_active_at_request_time():
     h = register_and_profile()
     mum = client.post("/api/profiles", json=MUM, headers=h).json()
-    start_checks(h)
-    ev = _parse_sse(client.post("/api/chat/stream", json={"text": "yes"}, headers=h))
+    ev = _parse_sse(client.post("/api/chat/stream", json={"text": "tell me about my moon"}, headers=h))
     assert ev[-1]["type"] == "done"
-    cal = client.get("/api/calibration", headers=h).json()
-    assert cal["events"][0]["user_feedback"] == "confirmed"
+    mum_history = client.get("/api/chat/history", headers=h).json()
+    assert any(m["role"] == "user" and m["content"] == "tell me about my moon" for m in mum_history)
     first = [p for p in _profiles(h) if p["id"] != mum["id"]][0]["id"]
     client.post(f"/api/profiles/{first}/activate", headers=h)
-    assert all(e["user_feedback"] == "" for e in
-               client.get("/api/calibration", headers=h).json()["events"])
+    first_history = client.get("/api/chat/history", headers=h).json()
+    assert all(m["content"] != "tell me about my moon" for m in first_history)
 
 
 def test_account_deletion_removes_all_profiles():
@@ -1879,6 +1894,7 @@ def test_why_domain_question_is_answered_instead_of_old_evidence(monkeypatch):
     assert seen == ['Why is my career difficult?', 'Explain my Moon placement']
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_calibration_date_followup_does_not_swallow_questions():
     h = register_and_profile()
     start_checks(h)
@@ -2267,6 +2283,7 @@ def test_initial_checks_score_the_displayed_window(monkeypatch):
         assert any(a == start and b.year == end_month.year and b.month == end_month.month for a, b in scored)
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_untouched_old_checks_refresh_on_history_load():
     h = register_and_profile()
     start_checks(h)
@@ -2322,6 +2339,7 @@ def test_opening_ranks_all_domains_and_accepts_two_indications(monkeypatch):
     assert "three" not in outcome["label"]
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_mismatched_indications_invite_past_events_directly():
     h = register_and_profile()
     replies = answer_checks(h, start_checks(h))
@@ -2350,6 +2368,7 @@ def test_frontend_assets_do_not_fall_back_to_html():
     assert "immutable" in response.headers["cache-control"]
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_reset_preserves_completed_birth_time_checks():
     h = register_and_profile()
     answer_checks(h, start_checks(h), real="Yes, that happened", control="No, that didn't happen")
@@ -2364,6 +2383,7 @@ def test_reset_preserves_completed_birth_time_checks():
     assert all(not m["meta"].get("event_id") for m in history)
 
 
+@pytest.mark.skip(reason="calibration UX disabled for pilot")
 def test_factual_chart_lookup_does_not_repeat_birth_time_question():
     h = register_and_profile()
     history = start_checks(h)
@@ -2382,7 +2402,7 @@ def test_forecast_without_period_reads_next_twelve_months_then_uses_conversation
     from datetime import date
     monkeypatch.setattr(O, "_today_at", lambda birth: date(2026, 11, 20))
     h = register_and_profile()
-    send("Continue with the reading", h)
+    client.get("/api/chat/history", headers=h)
     first = send("Will I get a promotion?", h)[-1]
     a = first["meta"]["analysis"]
     assert a["decision"]["event"]["event_type"] == "promotion"
