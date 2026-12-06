@@ -25,8 +25,8 @@ from .llm import providers
 from .config import settings
 from .policy import TERMS_VERSION
 from .db import (
-    AuthToken, BirthProfile, CalibrationEvent, Conversation, DailyQuestionUsage, Message, MessageFeedback,
-    PredictionRecord, ProblemReport, SessionLocal, UserMilestone,
+    AuthToken, BirthProfile, CalibrationEvent, Conversation, CreditBalance, CreditTransaction, Message,
+    MessageFeedback, PredictionRecord, ProblemReport, SessionLocal, UserMilestone,
     User, get_db, init_db, new_token_nonce,
 )
 from .astro.prediction import scorecard
@@ -63,7 +63,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.FRONTEND_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
-    expose_headers=["X-Questions-Remaining"],
+    expose_headers=["X-Credits-Remaining"],
 )
 
 
@@ -362,7 +362,9 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
             synchronize_session=False)
         db.query(ProblemReport).filter(ProblemReport.user_id == user.id).delete(
             synchronize_session=False)
-        db.query(DailyQuestionUsage).filter(DailyQuestionUsage.user_id == user.id).delete(
+        db.query(CreditTransaction).filter(CreditTransaction.user_id == user.id).delete(
+            synchronize_session=False)
+        db.query(CreditBalance).filter(CreditBalance.user_id == user.id).delete(
             synchronize_session=False)
         db.query(AuthToken).filter(AuthToken.user_id == user.id).delete(
             synchronize_session=False)
@@ -710,49 +712,86 @@ def _profile_conversation(db: Session, p: BirthProfile) -> Conversation:
     return conv
 
 
-# ------------------------------------------------------ daily question quota
+# ------------------------------------------------------ chat credits
 
 def _utc_day() -> date:
     return datetime.now(timezone.utc).date()
 
 
-def _question_usage(db: Session, user_id: int, day: date | None = None) -> DailyQuestionUsage | None:
-    return (db.query(DailyQuestionUsage)
-            .filter(DailyQuestionUsage.user_id == user_id,
-                    DailyQuestionUsage.day == (day or _utc_day()))
-            .first())
-
-
-def _question_count(db: Session, user_id: int) -> int:
-    row = _question_usage(db, user_id)
-    return int(row.count or 0) if row else 0
-
-
-def _questions_remaining(db: Session, user_id: int) -> int:
-    return max(0, settings.DAILY_QUESTION_LIMIT - _question_count(db, user_id))
-
-
-def _daily_limit_detail() -> str:
-    return (f"You've used today's {settings.DAILY_QUESTION_LIMIT} questions. "
-            "Come back tomorrow — a fresh set unlocks at midnight UTC.")
-
-
-def _check_daily_question_quota(db: Session, user_id: int):
-    if _question_count(db, user_id) >= settings.DAILY_QUESTION_LIMIT:
-        raise HTTPException(429, detail=_daily_limit_detail())
-
-
-def _increment_daily_question_count(db: Session, user_id: int) -> int:
-    """Increment only after the turn has committed successfully. Returns the
-    new count. The check/increment race is acceptable for the pilot."""
-    row = _question_usage(db, user_id)
-    if row is None:
-        row = DailyQuestionUsage(user_id=user_id, day=_utc_day(), count=0)
+def _credit_balance(db: Session, user_id: int, create: bool = False) -> CreditBalance | None:
+    row = db.get(CreditBalance, user_id)
+    if row is None and create:
+        row = CreditBalance(user_id=user_id, free_credits=0, paid_credits=0, last_grant_day=None)
         db.add(row)
         db.flush()
-    row.count = int(row.count or 0) + 1
+    return row
+
+
+def _record_credit_tx(db: Session, user_id: int, kind: str, amount: int, bucket: str,
+                      balance: CreditBalance, note: str | None = None):
+    db.add(CreditTransaction(
+        user_id=user_id, kind=kind, amount=amount, bucket=bucket,
+        balance_free_after=int(balance.free_credits or 0),
+        balance_paid_after=int(balance.paid_credits or 0), note=note))
+
+
+def _credits_total(row: CreditBalance | None) -> int:
+    return (int(row.free_credits or 0) + int(row.paid_credits or 0)) if row else 0
+
+
+def _ensure_daily_credits(db: Session, user_id: int) -> CreditBalance:
+    """Lazily grant today's free credits. Any previous free remainder expires;
+    paid credits are never touched by the daily cycle."""
+    row = _credit_balance(db, user_id, create=True)
+    today = _utc_day()
+    if row.last_grant_day == today or (row.last_grant_day and row.last_grant_day > today):
+        return row
+    if int(row.free_credits or 0) > 0:
+        expired = int(row.free_credits)
+        row.free_credits = 0
+        _record_credit_tx(db, user_id, "free_expire", -expired, "free", row,
+                          "unused daily credits expired")
+    grant = settings.DAILY_FREE_CREDITS
+    row.free_credits = grant
+    row.last_grant_day = today
+    _record_credit_tx(db, user_id, "daily_grant", grant, "free", row,
+                      "daily free credits")
     db.commit()
-    return int(row.count)
+    return row
+
+
+def _credits_remaining(db: Session, user_id: int) -> int:
+    return _credits_total(_credit_balance(db, user_id))
+
+
+def _credits_limit_detail() -> str:
+    return (f"You're out of credits for today — {settings.DAILY_FREE_CREDITS} fresh credits "
+            "arrive at midnight UTC.")
+
+
+def _check_question_credits(db: Session, user_id: int):
+    row = _ensure_daily_credits(db, user_id)
+    if _credits_total(row) < settings.QUESTION_COST_CREDITS:
+        raise HTTPException(429, detail=_credits_limit_detail())
+
+
+def _charge_question_credits(db: Session, user_id: int) -> int:
+    """Charge a successful answer, free bucket first. The check/charge race is
+    acceptable for the pilot, as it was for the daily-count prototype."""
+    row = _ensure_daily_credits(db, user_id)
+    cost = settings.QUESTION_COST_CREDITS
+    free_charge = min(int(row.free_credits or 0), cost)
+    if free_charge:
+        row.free_credits = int(row.free_credits or 0) - free_charge
+        _record_credit_tx(db, user_id, "question_charge", -free_charge, "free", row,
+                          "successful chat answer")
+    paid_charge = cost - free_charge
+    if paid_charge:
+        row.paid_credits = int(row.paid_credits or 0) - paid_charge
+        _record_credit_tx(db, user_id, "question_charge", -paid_charge, "paid", row,
+                          "successful chat answer")
+    db.commit()
+    return cost
 
 
 def _assistant_failure(messages: list[Message]) -> bool:
@@ -798,12 +837,14 @@ def chat_send(body: ChatIn, response: Response, user: User = Depends(current_use
         orchestrator.start_conversation(db, conv, p)
         db.refresh(conv)
     followup_answer = orchestrator.is_prediction_followup_reply(conv, body.text)
-    if not followup_answer:
-        _check_daily_question_quota(db, user.id)
+    if followup_answer:
+        _ensure_daily_credits(db, user.id)
+    else:
+        _check_question_credits(db, user.id)
     new_msgs = orchestrator.handle_message(db, conv, p, body.text)
     if not followup_answer and not _assistant_failure(new_msgs):
-        _increment_daily_question_count(db, user.id)
-    response.headers["X-Questions-Remaining"] = str(_questions_remaining(db, user.id))
+        _charge_question_credits(db, user.id)
+    response.headers["X-Credits-Remaining"] = str(_credits_remaining(db, user.id))
     return [_msg_out(m) for m in new_msgs]
 
 
@@ -844,8 +885,10 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
         orchestrator.start_conversation(request_db, conv, p)
         request_db.refresh(conv)
     followup_answer = orchestrator.is_prediction_followup_reply(conv, text)
-    if not followup_answer:
-        _check_daily_question_quota(request_db, user_id)
+    if followup_answer:
+        _ensure_daily_credits(request_db, user_id)
+    else:
+        _check_question_credits(request_db, user_id)
     events: queue.Queue = queue.Queue()
 
     def work():
@@ -865,9 +908,9 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
                 db, conv, prof, text,
                 on_delta=lambda t: events.put({"type": "delta", "text": t}))
             if not followup_answer and not _assistant_failure(new_msgs):
-                _increment_daily_question_count(db, user_id)
+                _charge_question_credits(db, user_id)
             events.put({"type": "done", "messages": [_msg_out(m) for m in new_msgs],
-                        "questions_remaining": _questions_remaining(db, user_id)})
+                        "credits_remaining": _credits_remaining(db, user_id)})
         except Exception:
             log.exception("chat stream failed")
             _save_user_message_after_failure(db, conv_id, text)

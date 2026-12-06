@@ -290,14 +290,27 @@ class SynthesisCache(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
-class DailyQuestionUsage(Base):
-    """Successfully answered chat questions per user and UTC day."""
-    __tablename__ = "daily_question_usage"
-    __table_args__ = (UniqueConstraint("user_id", "day", name="uq_daily_question_usage_user_day"),)
+class CreditBalance(Base):
+    """Current free/paid credit buckets. Free credits expire daily; paid credits persist."""
+    __tablename__ = "credit_balances"
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    free_credits = Column(Integer, nullable=False, default=0, server_default="0")
+    paid_credits = Column(Integer, nullable=False, default=0, server_default="0")
+    last_grant_day = Column(Date, nullable=True)
+
+
+class CreditTransaction(Base):
+    """Signed audit ledger for every credit movement."""
+    __tablename__ = "credit_transactions"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    day = Column(Date, nullable=False)
-    count = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    kind = Column(String, nullable=False)      # daily_grant|free_expire|question_charge|purchase|adjustment
+    amount = Column(Integer, nullable=False)   # signed credits in the affected bucket
+    bucket = Column(String, nullable=False)    # free|paid
+    balance_free_after = Column(Integer, nullable=False)
+    balance_paid_after = Column(Integer, nullable=False)
+    note = Column(Text, nullable=True)
 
 
 _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

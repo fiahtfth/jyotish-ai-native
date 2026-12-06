@@ -153,7 +153,7 @@ export type PredictionsResponse = {
   aggregate: { total: number; happened: number; partly: number; did_not: number; unsure: number; pending: number };
 };
 
-export type StreamResult = { messages: Msg[]; questionsRemaining: number | null };
+export type StreamResult = { messages: Msg[]; creditsRemaining: number | null };
 
 // POST /api/chat/stream — SSE over fetch. Calls onDelta for each text delta and
 // resolves with the authoritative messages from the final "done" event.
@@ -186,13 +186,13 @@ async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string)
       .map(l => l.slice(5).replace(/^ /, ""))
       .join("\n");
     if (!data) return;
-    let ev: { type?: string; text?: unknown; messages?: Msg[]; detail?: string; questions_remaining?: unknown };
+    let ev: { type?: string; text?: unknown; messages?: Msg[]; detail?: string; credits_remaining?: unknown };
     try { ev = JSON.parse(data); } catch { return; }
     if (ev.type === "delta" && typeof ev.text === "string") onDelta(ev.text);
     else if (ev.type === "done") {
       done = {
         messages: ev.messages || [],
-        questionsRemaining: typeof ev.questions_remaining === "number" ? ev.questions_remaining : null,
+        creditsRemaining: typeof ev.credits_remaining === "number" ? ev.credits_remaining : null,
       };
     } else if (ev.type === "error") throw new StreamServerError(ev.detail || "stream error");
   };

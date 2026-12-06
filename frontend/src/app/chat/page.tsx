@@ -41,7 +41,7 @@ export default function Chat() {
   const loadVersion = useRef(0);
   const [chatError, setChatError] = useState("");
   const [quotaNotice, setQuotaNotice] = useState("");
-  const [questionsRemaining, setQuestionsRemaining] = useState<number | null>(null);
+  const [creditsRemaining, setCreditsRemaining] = useState<number | null>(null);
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [termsBusy, setTermsBusy] = useState(false);
   const [termsError, setTermsError] = useState("");
@@ -107,7 +107,7 @@ export default function Chat() {
       setLive("");
       const result = await streamSend(text, d => setLive(l => (l ?? "") + d));
       const added = result.messages;
-      setQuestionsRemaining(result.questionsRemaining);
+      setCreditsRemaining(result.creditsRemaining);
       setMsgs(m => {
         const ids = new Set(added.map(x => x.id));
         return [...m.filter(x => x.id !== optimisticId && !ids.has(x.id)), ...added];
@@ -118,7 +118,7 @@ export default function Chat() {
         // the draft intact and remove only the optimistic bubble.
         setMsgs(m => m.filter(x => x.id !== optimisticId));
         setInput(text);
-        if (e.message.includes("Come back tomorrow")) setQuestionsRemaining(0);
+        if (e.message.includes("midnight UTC")) setCreditsRemaining(0);
         setQuotaNotice(e.message);
       } else {
         // A failed fetch may still have reached the server. Never automatically
@@ -411,9 +411,9 @@ export default function Chat() {
         </div>
       )}
       <div className="border-t border-bord p-3">
-        {questionsRemaining !== null && (
+        {creditsRemaining !== null && (
           <div className="mb-1.5 px-2 text-right text-xs text-muted">
-            {t("questionsLeftToday", { count: String(questionsRemaining) })}
+            {t(creditsRemaining < 10 ? "creditsLeftLow" : "creditsLeft", { count: String(creditsRemaining) })}
           </div>
         )}
         <div className="flex gap-2">

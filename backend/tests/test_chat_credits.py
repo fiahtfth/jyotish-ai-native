@@ -1,0 +1,193 @@
+"""Two-bucket chat credits: lazy daily grants, expiry, charging and audit rows."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.config import settings
+from app.db import CreditBalance, CreditTransaction, PredictionRecord, SessionLocal, User, _utcnow
+from tests.test_jyotish import client, register_and_profile, _parse_sse  # noqa: F401
+
+
+@pytest.fixture
+def credits(monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+
+
+def _today():
+    return datetime.now(timezone.utc).date()
+
+
+def _user_id(h):
+    return client.get("/api/auth/me", headers=h).json()["id"]
+
+
+def _balance(h):
+    db = SessionLocal()
+    try:
+        row = db.get(CreditBalance, _user_id(h))
+        return None if row is None else (row.free_credits, row.paid_credits, row.last_grant_day)
+    finally:
+        db.close()
+
+
+def _txs(h):
+    db = SessionLocal()
+    try:
+        return [(r.kind, r.amount, r.bucket, r.balance_free_after, r.balance_paid_after)
+                for r in db.query(CreditTransaction)
+                .filter(CreditTransaction.user_id == _user_id(h))
+                .order_by(CreditTransaction.id)]
+    finally:
+        db.close()
+
+
+def _post(text, h, stream=False):
+    return client.post(f"/api/chat/{'stream' if stream else 'send'}", json={"text": text}, headers=h)
+
+
+def test_daily_grant_is_lazy_once_per_day_and_successes_charge(credits):
+    h = register_and_profile()
+    assert _balance(h) is None
+
+    r = _post("What is my Moon sign?", h)
+    assert r.status_code == 200, r.text
+    assert r.headers["x-credits-remaining"] == "20"
+    assert _balance(h) == (20, 0, _today())
+
+    r = _post("What is my Moon sign?", h)
+    assert r.status_code == 200, r.text
+    assert r.headers["x-credits-remaining"] == "10"
+    rows = _txs(h)
+    assert [row[0] for row in rows] == ["daily_grant", "question_charge", "question_charge"]
+    assert rows[0][1:] == (30, "free", 30, 0)
+    assert rows[1][1:] == (-10, "free", 20, 0)
+    assert rows[2][1:] == (-10, "free", 10, 0)
+
+
+def test_stream_done_reports_credits_remaining(credits):
+    h = register_and_profile()
+    events = _parse_sse(_post("What is my Moon sign?", h, stream=True))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["credits_remaining"] == 20
+    assert "questions_remaining" not in done
+    assert _balance(h)[0] == 20
+
+
+def test_insufficient_credits_returns_429_without_processing_message(credits):
+    h = register_and_profile()
+    for _ in range(3):
+        assert _post("What is my Moon sign?", h).status_code == 200
+    assert _balance(h)[:2] == (0, 0)
+
+    r = _post("a completely new question without credits", h)
+    assert r.status_code == 429
+    assert r.json()["detail"] == "You're out of credits for today — 30 fresh credits arrive at midnight UTC."
+    history = client.get("/api/chat/history", headers=h).json()
+    assert all(m["content"] != "a completely new question without credits" for m in history)
+
+    stream_r = _post("another question without credits", h, stream=True)
+    assert stream_r.status_code == 429
+    assert stream_r.json()["detail"] == r.json()["detail"]
+    assert _balance(h)[:2] == (0, 0)
+    assert [row[0] for row in _txs(h)].count("question_charge") == 3
+
+
+def test_free_remainder_expires_on_new_utc_day_but_paid_never_expires(credits):
+    h = register_and_profile()
+    uid = _user_id(h)
+    yesterday = _today() - timedelta(days=1)
+    db = SessionLocal()
+    try:
+        db.add(CreditBalance(user_id=uid, free_credits=20, paid_credits=5, last_grant_day=yesterday))
+        db.commit()
+    finally:
+        db.close()
+
+    r = _post("What is my Moon sign?", h)
+    assert r.status_code == 200, r.text
+    assert _balance(h) == (20, 5, _today())
+    rows = _txs(h)
+    assert [row[0] for row in rows] == ["free_expire", "daily_grant", "question_charge"]
+    assert rows[0][1:] == (-20, "free", 0, 5)
+    assert rows[1][1:] == (30, "free", 30, 5)
+    assert rows[2][1:] == (-10, "free", 20, 5)
+
+
+def test_question_charges_free_bucket_before_paid_bucket(credits):
+    h = register_and_profile()
+    uid = _user_id(h)
+    db = SessionLocal()
+    try:
+        db.add(CreditBalance(user_id=uid, free_credits=5, paid_credits=20, last_grant_day=_today()))
+        db.commit()
+    finally:
+        db.close()
+
+    r = _post("What is my Moon sign?", h)
+    assert r.status_code == 200, r.text
+    assert r.headers["x-credits-remaining"] == "15"
+    assert _balance(h)[:2] == (0, 15)
+    rows = _txs(h)
+    assert [row[0] for row in rows] == ["question_charge", "question_charge"]
+    assert rows[0][1:] == (-5, "free", 0, 20)
+    assert rows[1][1:] == (-5, "paid", 0, 15)
+
+
+def test_failed_generation_does_not_charge_credits(credits, monkeypatch):
+    from app.llm import providers
+
+    def failing_generate(*args, **kwargs):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(providers, "generate", failing_generate)
+    h = register_and_profile()
+    events = _parse_sse(_post("how is my career going to be in 2027?", h, stream=True))
+    assert events[-1]["type"] == "error"
+    assert _balance(h)[:2] == (30, 0)
+    assert "question_charge" not in [row[0] for row in _txs(h)]
+
+
+def test_provider_failure_notice_does_not_charge_credits(credits, monkeypatch):
+    from app.llm import providers
+    monkeypatch.setattr(providers, "generate", lambda *a, **k: (providers.OFFLINE_MESSAGE, "offline"))
+    h = register_and_profile()
+    r = _post("how is my career going to be in 2027?", h)
+    assert r.status_code == 200, r.text
+    assert r.json()[-1]["content"] == providers.OFFLINE_MESSAGE
+    assert _balance(h)[:2] == (30, 0)
+    assert "question_charge" not in [row[0] for row in _txs(h)]
+
+
+def test_followup_option_answer_does_not_charge_credits(credits):
+    h = register_and_profile()
+    client.get("/api/chat/history", headers=h)
+    uid = _user_id(h)
+    db = SessionLocal()
+    try:
+        user = db.get(User, uid)
+        user.prediction_followups = True
+        prof = user.profiles[0]
+        conv = next(c for c in user.conversations if c.profile_id == prof.id)
+        yesterday = _today() - timedelta(days=1)
+        rec = PredictionRecord(
+            profile_id=prof.id, domain="career", question="Will the job change happen?",
+            window_start=yesterday - timedelta(days=10), window_end=yesterday,
+            convergence="test", forecast="event_indicated", followup_asked_at=_utcnow())
+        db.add(rec)
+        db.flush()
+        assistant = next(m for m in reversed(conv.messages) if m.role == "assistant")
+        meta = json.loads(assistant.meta_json or "{}")
+        meta["followup"] = {"id": rec.id, "options": ["It happened", "Partly", "It didn't happen",
+                                                       "Outside the window", "Not sure"]}
+        assistant.meta_json = json.dumps(meta)
+        db.commit()
+    finally:
+        db.close()
+
+    r = _post("It happened", h)
+    assert r.status_code == 200, r.text
+    assert _balance(h)[:2] == (30, 0)
+    assert "question_charge" not in [row[0] for row in _txs(h)]
