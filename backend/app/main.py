@@ -21,11 +21,12 @@ from .auth import (
     verify_password,
 )
 from .chat import memory, orchestrator
+from .llm import providers
 from .config import settings
 from .policy import TERMS_VERSION
 from .db import (
-    AuthToken, BirthProfile, CalibrationEvent, Conversation, Message, MessageFeedback, PredictionRecord,
-    ProblemReport, SessionLocal, UserMilestone,
+    AuthToken, BirthProfile, CalibrationEvent, Conversation, DailyQuestionUsage, Message, MessageFeedback,
+    PredictionRecord, ProblemReport, SessionLocal, UserMilestone,
     User, get_db, init_db, new_token_nonce,
 )
 from .astro.prediction import scorecard
@@ -62,6 +63,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.FRONTEND_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    expose_headers=["X-Questions-Remaining"],
 )
 
 
@@ -359,6 +361,8 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
         db.query(MessageFeedback).filter(MessageFeedback.user_id == user.id).delete(
             synchronize_session=False)
         db.query(ProblemReport).filter(ProblemReport.user_id == user.id).delete(
+            synchronize_session=False)
+        db.query(DailyQuestionUsage).filter(DailyQuestionUsage.user_id == user.id).delete(
             synchronize_session=False)
         db.query(AuthToken).filter(AuthToken.user_id == user.id).delete(
             synchronize_session=False)
@@ -706,6 +710,64 @@ def _profile_conversation(db: Session, p: BirthProfile) -> Conversation:
     return conv
 
 
+# ------------------------------------------------------ daily question quota
+
+def _utc_day() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def _question_usage(db: Session, user_id: int, day: date | None = None) -> DailyQuestionUsage | None:
+    return (db.query(DailyQuestionUsage)
+            .filter(DailyQuestionUsage.user_id == user_id,
+                    DailyQuestionUsage.day == (day or _utc_day()))
+            .first())
+
+
+def _question_count(db: Session, user_id: int) -> int:
+    row = _question_usage(db, user_id)
+    return int(row.count or 0) if row else 0
+
+
+def _questions_remaining(db: Session, user_id: int) -> int:
+    return max(0, settings.DAILY_QUESTION_LIMIT - _question_count(db, user_id))
+
+
+def _daily_limit_detail() -> str:
+    return (f"You've used today's {settings.DAILY_QUESTION_LIMIT} questions. "
+            "Come back tomorrow — a fresh set unlocks at midnight UTC.")
+
+
+def _check_daily_question_quota(db: Session, user_id: int):
+    if _question_count(db, user_id) >= settings.DAILY_QUESTION_LIMIT:
+        raise HTTPException(429, detail=_daily_limit_detail())
+
+
+def _increment_daily_question_count(db: Session, user_id: int) -> int:
+    """Increment only after the turn has committed successfully. Returns the
+    new count. The check/increment race is acceptable for the pilot."""
+    row = _question_usage(db, user_id)
+    if row is None:
+        row = DailyQuestionUsage(user_id=user_id, day=_utc_day(), count=0)
+        db.add(row)
+        db.flush()
+    row.count = int(row.count or 0) + 1
+    db.commit()
+    return int(row.count)
+
+
+def _assistant_failure(messages: list[Message]) -> bool:
+    """Provider failure notices are persisted as assistant text by the offline
+    fallback; they are not successful answers and must not consume quota."""
+    assistant = next((m for m in reversed(messages) if m.role == "assistant"), None)
+    if assistant is None:
+        return True
+    text = (assistant.content or "").strip()
+    return text in {
+        providers.OFFLINE_MESSAGE,
+        "AI chat is not configured or enabled on the server.",
+    } or text.startswith("Accept the updated service terms to use AI chat.")
+
+
 @app.get("/api/chat/history", response_model=list[MessageOut])
 def chat_history(user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = _require_profile(user)
@@ -726,7 +788,7 @@ def chat_history(user: User = Depends(current_user), db: Session = Depends(get_d
 
 @app.post("/api/chat/send", response_model=list[MessageOut])
 @app.post("/api/interpret", response_model=list[MessageOut])
-def chat_send(body: ChatIn, user: User = Depends(current_user),
+def chat_send(body: ChatIn, response: Response, user: User = Depends(current_user),
               db: Session = Depends(get_db)):
     _require_ai_terms(user)
     p = _require_profile(user)
@@ -735,7 +797,13 @@ def chat_send(body: ChatIn, user: User = Depends(current_user),
     if not conv.messages or conv.state == "cal_intro":
         orchestrator.start_conversation(db, conv, p)
         db.refresh(conv)
+    followup_answer = orchestrator.is_prediction_followup_reply(conv, body.text)
+    if not followup_answer:
+        _check_daily_question_quota(db, user.id)
     new_msgs = orchestrator.handle_message(db, conv, p, body.text)
+    if not followup_answer and not _assistant_failure(new_msgs):
+        _increment_daily_question_count(db, user.id)
+    response.headers["X-Questions-Remaining"] = str(_questions_remaining(db, user.id))
     return [_msg_out(m) for m in new_msgs]
 
 
@@ -768,6 +836,16 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
     p = _require_profile(user)
     _rate_limit(user.id)
     user_id, profile_id, text = user.id, p.id, body.text
+    # Check before accepting the stream. This request-scoped session only
+    # prepares/reads the conversation; the worker below uses its own session.
+    request_db = object_session(user)
+    conv = _profile_conversation(request_db, p)
+    if not conv.messages or conv.state == "cal_intro":
+        orchestrator.start_conversation(request_db, conv, p)
+        request_db.refresh(conv)
+    followup_answer = orchestrator.is_prediction_followup_reply(conv, text)
+    if not followup_answer:
+        _check_daily_question_quota(request_db, user_id)
     events: queue.Queue = queue.Queue()
 
     def work():
@@ -786,7 +864,10 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
             new_msgs = orchestrator.handle_message(
                 db, conv, prof, text,
                 on_delta=lambda t: events.put({"type": "delta", "text": t}))
-            events.put({"type": "done", "messages": [_msg_out(m) for m in new_msgs]})
+            if not followup_answer and not _assistant_failure(new_msgs):
+                _increment_daily_question_count(db, user_id)
+            events.put({"type": "done", "messages": [_msg_out(m) for m in new_msgs],
+                        "questions_remaining": _questions_remaining(db, user_id)})
         except Exception:
             log.exception("chat stream failed")
             _save_user_message_after_failure(db, conv_id, text)

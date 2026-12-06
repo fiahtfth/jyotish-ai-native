@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
 import AnswerCard, { type Card as AnswerCardData } from "@/components/AnswerCard";
-import { api, clearToken, errMsg, getHome, streamSend, token, type HomeOverview, type Me, type Msg } from "@/lib/api";
+import { api, ApiError, clearToken, errMsg, getHome, streamSend, token, type HomeOverview, type Me, type Msg } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
 import { dashaTheme, lagnaStyle, personalityLine } from "@/lib/personality";
@@ -40,6 +40,8 @@ export default function Chat() {
   const sending = useRef(false);
   const loadVersion = useRef(0);
   const [chatError, setChatError] = useState("");
+  const [quotaNotice, setQuotaNotice] = useState("");
+  const [questionsRemaining, setQuestionsRemaining] = useState<number | null>(null);
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [termsBusy, setTermsBusy] = useState(false);
   const [termsError, setTermsError] = useState("");
@@ -98,20 +100,31 @@ export default function Chat() {
     if (!text || sending.current || loading || chatError || me?.ai_terms_required) return;
     sending.current = true;
     ++loadVersion.current;
-    setInput(""); setBusy(true); setChatError("");
+    setInput(""); setBusy(true); setChatError(""); setQuotaNotice("");
     const optimisticId = tempId.current--;
     setMsgs(m => [...m, { id: optimisticId, role: "user", content: text, kind: "text", meta: {}, created_at: "" }]);
     try {
       setLive("");
-      const added = await streamSend(text, d => setLive(l => (l ?? "") + d));
+      const result = await streamSend(text, d => setLive(l => (l ?? "") + d));
+      const added = result.messages;
+      setQuestionsRemaining(result.questionsRemaining);
       setMsgs(m => {
         const ids = new Set(added.map(x => x.id));
         return [...m.filter(x => x.id !== optimisticId && !ids.has(x.id)), ...added];
       });
     } catch (e) {
-      // A failed fetch may still have reached the server. Never automatically
-      // POST the same turn again; let the user reload the saved conversation.
-      setChatError(errMsg(e) || t("somethingWrong"));
+      if (e instanceof ApiError && e.status === 429) {
+        // The daily quota refusal happens before the turn is processed. Keep
+        // the draft intact and remove only the optimistic bubble.
+        setMsgs(m => m.filter(x => x.id !== optimisticId));
+        setInput(text);
+        if (e.message.includes("Come back tomorrow")) setQuestionsRemaining(0);
+        setQuotaNotice(e.message);
+      } else {
+        // A failed fetch may still have reached the server. Never automatically
+        // POST the same turn again; let the user reload the saved conversation.
+        setChatError(errMsg(e) || t("somethingWrong"));
+      }
     } finally {
       setLive(null); setBusy(false); sending.current = false;
     }
@@ -368,6 +381,13 @@ export default function Chat() {
             <span className="animate-pulse">{t("thinking")}</span>
           </div></div>
         )}
+        {quotaNotice && (
+          <div className="flex justify-start">
+            <div role="status" className="max-w-[85%] rounded-2xl rounded-bl-sm border border-amber-500/30 bg-amber-500/15 px-4 py-2.5 text-sm leading-relaxed text-amber-800 dark:text-amber-200">
+              {quotaNotice}
+            </div>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
@@ -391,6 +411,11 @@ export default function Chat() {
         </div>
       )}
       <div className="border-t border-bord p-3">
+        {questionsRemaining !== null && (
+          <div className="mb-1.5 px-2 text-right text-xs text-muted">
+            {t("questionsLeftToday", { count: String(questionsRemaining) })}
+          </div>
+        )}
         <div className="flex gap-2">
           <input value={input} onChange={e => setInput(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); } }}

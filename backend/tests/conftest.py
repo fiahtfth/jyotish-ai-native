@@ -17,6 +17,9 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 os.environ.setdefault("JYOTISH_DATABASE_URL", f"sqlite:///{_TMP}/tests.db")
 os.environ.setdefault("JYOTISH_DEV_INSECURE_JWT", "true")
 os.environ.setdefault("JYOTISH_LLM_PROVIDER", "offline")
+# Long multi-turn regression conversations predate the product quota; quota
+# tests pin the setting back down explicitly.
+os.environ.setdefault("JYOTISH_DAILY_QUESTION_LIMIT", "1000")
 os.environ.setdefault("JYOTISH_OPENING_CHECKS", "true")   # proves the pilot bypass ignores even an enabled flag
 
 import pytest  # noqa: E402

@@ -2919,6 +2919,24 @@ _FOLLOWUP_OUTCOME = {"it happened": "happened", "partly": "partly",
                      "it didn't happen": "did_not", "outside the window": "outside_window", "not sure": "unsure"}
 
 
+def is_prediction_followup_reply(conv: Conversation, text: str) -> bool:
+    """True when text is one of the answer buttons/short replies to the app's
+    own prediction follow-up prompt. Chat quota uses this before the turn is
+    added, so only look at the last assistant message already in history."""
+    previous = next((m for m in reversed(conv.messages) if m.role == "assistant"), None)
+    if previous is None:
+        return False
+    meta = json.loads(previous.meta_json or "{}")
+    norm = _norm_reply(text)
+    followup = meta.get("followup")
+    if followup and norm in {_norm_reply(option) for option in followup.get("options", [])}:
+        return True
+    if followup and norm in _FOLLOWUP_SHORT:
+        return True
+    # The follow-up flow may ask one extra question for the exact event date.
+    return bool(meta.get("followup_date_for") and re.search(r"\b(?:19|20)\d{2}\b", text))
+
+
 def _norm_reply(text: str) -> str:
     return text.strip().lower().replace("\u2019", "'").strip(".! ")
 

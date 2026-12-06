@@ -78,6 +78,10 @@ export type Profile = {
 export type ProfileIn = Omit<Profile, "timezone_name" | "utc_offset_hours" | "offset_source" | "tz_warnings" | "tzdb_version" | "residence_timezone_name" | "is_minor">;
 export type TzReject = { code: "ambiguous_time" | "nonexistent_time"; message: string; offsets: number[] | [number, number]; timezone_name?: string };
 export class TzError extends Error { detail: TzReject; constructor(d: TzReject) { super(d.message); this.detail = d; } }
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
 
 export type TokenOut = { access_token: string; token_type: string; needs_birth_profile: boolean };
 
@@ -102,7 +106,7 @@ async function failIfBad(r: Response) {
     const detail = Array.isArray(e.detail)
       ? e.detail.map((d: { msg?: string }) => d.msg || JSON.stringify(d)).join("; ")
       : typeof e.detail === "object" && e.detail ? e.detail.message : e.detail;
-    throw new Error(detail || `error ${r.status}`);
+    throw new ApiError(detail || `error ${r.status}`, r.status);
   }
 }
 
@@ -149,9 +153,11 @@ export type PredictionsResponse = {
   aggregate: { total: number; happened: number; partly: number; did_not: number; unsure: number; pending: number };
 };
 
+export type StreamResult = { messages: Msg[]; questionsRemaining: number | null };
+
 // POST /api/chat/stream — SSE over fetch. Calls onDelta for each text delta and
 // resolves with the authoritative messages from the final "done" event.
-export async function streamSend(text: string, onDelta: (t: string) => void): Promise<Msg[]> {
+export async function streamSend(text: string, onDelta: (t: string) => void): Promise<StreamResult> {
   const r = await fetch(API + "/api/chat/stream", {
     method: "POST",
     cache: "no-store",
@@ -168,11 +174,11 @@ export async function streamSend(text: string, onDelta: (t: string) => void): Pr
   }
 }
 
-async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string) => void): Promise<Msg[]> {
+async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string) => void): Promise<StreamResult> {
   const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  let done: Msg[] | null = null;
+  let done: StreamResult | null = null;
 
   const handle = (block: string) => {
     const data = block.split(/\r?\n/)
@@ -180,11 +186,15 @@ async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string)
       .map(l => l.slice(5).replace(/^ /, ""))
       .join("\n");
     if (!data) return;
-    let ev: { type?: string; text?: unknown; messages?: Msg[]; detail?: string };
+    let ev: { type?: string; text?: unknown; messages?: Msg[]; detail?: string; questions_remaining?: unknown };
     try { ev = JSON.parse(data); } catch { return; }
     if (ev.type === "delta" && typeof ev.text === "string") onDelta(ev.text);
-    else if (ev.type === "done") done = ev.messages || [];
-    else if (ev.type === "error") throw new StreamServerError(ev.detail || "stream error");
+    else if (ev.type === "done") {
+      done = {
+        messages: ev.messages || [],
+        questionsRemaining: typeof ev.questions_remaining === "number" ? ev.questions_remaining : null,
+      };
+    } else if (ev.type === "error") throw new StreamServerError(ev.detail || "stream error");
   };
 
   try {

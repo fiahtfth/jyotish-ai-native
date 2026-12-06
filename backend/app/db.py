@@ -290,6 +290,16 @@ class SynthesisCache(Base):
     created_at = Column(DateTime, default=_utcnow)
 
 
+class DailyQuestionUsage(Base):
+    """Successfully answered chat questions per user and UTC day."""
+    __tablename__ = "daily_question_usage"
+    __table_args__ = (UniqueConstraint("user_id", "day", name="uq_daily_question_usage_user_day"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    day = Column(Date, nullable=False)
+    count = Column(Integer, nullable=False, default=0, server_default="0")
+
+
 _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BASELINE_REVISION = "0001"
 
