@@ -275,10 +275,20 @@ def test_full_calibration_flow_and_gate():
     text = " ".join(m["content"] for m in r)
     assert "calibrat" not in text.lower() or "2027" in text
 
+def test_conversation_history_is_empty_until_first_user_message():
+    h = register_and_profile()
+    assert client.get("/api/chat/history", headers=h).json() == []
+    reply = send("hello", h)
+    hist = client.get("/api/chat/history", headers=h).json()
+    assert hist == reply
+    assert hist[0]["role"] == "user" and hist[0]["content"] == "hello"
+    assert all("drawn up your kundli" not in m["content"] for m in hist)
+
+
 def test_first_question_is_answered_without_birth_time_notice():
     h = register_and_profile()
     hist = client.get("/api/chat/history", headers=h).json()
-    assert all(not (m.get("meta") or {}).get("event_id") for m in hist)
+    assert hist == []
     reply = send("Will I get a promotion next year?", h)
     assert reply[-1]["meta"]["analysis"]["precision"]["calibrated"] is False
     assert "notice" not in reply[-1]["meta"] and "birth_time_notice" not in reply[-1]["meta"]
@@ -747,6 +757,7 @@ def test_legacy_accounts_accept_terms_once_before_ai(monkeypatch):
 def test_data_export_contains_everything():
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)
+    send("hello", h)
     r = client.get("/api/auth/me/export", headers=h)
     assert r.status_code == 200
     d = r.json()
@@ -932,7 +943,7 @@ def test_init_db_fresh_sqlite_reaches_head(tmp_path):
     assert {"users", "auth_tokens", "prediction_records", "alembic_version"} <= set(insp.get_table_names())
     assert "email_verified" in {c["name"] for c in insp.get_columns("users")}
     with eng.connect() as c:
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0019"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0020"
 
 
 def test_init_db_upgrades_pre_alembic_database(tmp_path):
@@ -969,7 +980,7 @@ def test_init_db_upgrades_pre_alembic_database(tmp_path):
     with eng.connect() as c:
         row = c.exec_driver_sql("select token_nonce, email_verified from users").one()
         assert row[0] and not row[1]          # nonce backfilled, unverified
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0019"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0020"
 
 
 # ---------- 8. Streaming chat ----------
@@ -1563,7 +1574,13 @@ def test_stream_error_event_keeps_user_message(monkeypatch):
 
 def _assistant_msg(h, kind="text"):
     hist = client.get("/api/chat/history", headers=h).json()
-    return next(m for m in hist if m["role"] == "assistant" and m["kind"] == kind)
+    found = next((m for m in hist if m["role"] == "assistant" and m["kind"] == kind), None)
+    if found is None and kind == "text":
+        send("tell me about my moon", h)
+        hist = client.get("/api/chat/history", headers=h).json()
+        found = next((m for m in reversed(hist) if m["role"] == "assistant" and m["kind"] == kind), None)
+    assert found is not None
+    return found
 
 
 def test_message_feedback_toggle_change_clear_and_isolation():
@@ -1597,6 +1614,7 @@ def test_message_feedback_toggle_change_clear_and_isolation():
 def test_problem_report_context_and_validation():
     h = register_and_profile()
     client.get("/api/chat/history", headers=h)
+    send("hello", h)
     assert client.post("/api/feedback/report", json={"text": ""}, headers=h).status_code == 422
     assert client.post("/api/feedback/report", json={"text": "x" * 2001}, headers=h).status_code == 422
     r = client.post("/api/feedback/report", headers=h,
@@ -1624,7 +1642,8 @@ def test_admin_feedback_access_and_content(monkeypatch):
     hist = client.get("/api/chat/history", headers=h).json()
     ans = hist[-1]
     client.post(f"/api/messages/{ans['id']}/feedback", json={"rating": -1, "comment": "meh"}, headers=h)
-    up = _assistant_msg(h)
+    send("What is my Moon sign?", h)
+    up = client.get("/api/chat/history", headers=h).json()[-1]
     client.post(f"/api/messages/{up['id']}/feedback", json={"rating": 1}, headers=h)
     client.post("/api/feedback/report", json={"text": "broken thing"}, headers=h)
     email = client.get("/api/auth/me", headers=h).json()["email"]
@@ -1703,9 +1722,37 @@ def test_migration_0006_preserves_data_and_allows_many_profiles(tmp_path):
         assert c.exec_driver_sql("select profile_id from calibration_events").scalar() == 7
         # a second profile for the same user is now legal
         c.exec_driver_sql("INSERT INTO birth_profiles (id, user_id, relation) VALUES (10, 1, 'mother')")
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0019"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0020"
         assert c.exec_driver_sql("select calc_preset from birth_profiles where id = 7").scalar() == "legacy_tropical"
     D.init_db(eng)       # idempotent
+
+
+def test_migration_0020_deletes_only_fossil_kundli_hellos(tmp_path):
+    from sqlalchemy import create_engine
+    from alembic import command
+    from app import db as D
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'hello.db'}")
+    with eng.begin() as conn:
+        command.upgrade(D._alembic_config(conn), "0019")
+    with eng.begin() as c:
+        c.exec_driver_sql("INSERT INTO users (id, token_nonce, email, password_hash) VALUES (1, 'n', 'a@x.y', 'h')")
+        c.exec_driver_sql("INSERT INTO conversations (id, user_id, title, state) VALUES (1, 1, 'c', 'open')")
+        c.exec_driver_sql(
+            "INSERT INTO messages (id, conversation_id, role, content, kind) VALUES "
+            "(1, 1, 'assistant', 'Namaste, Ann. I''ve drawn up your kundli — Leo lagna rising.', 'text'),"
+            "(2, 1, 'assistant', 'Namaste. I''ve drawn up your kundli as a Moon chart, because the birth time is unknown.', 'text'),"
+            "(3, 1, 'assistant', 'Your Moon is in Sagittarius.', 'text'),"
+            "(4, 1, 'user', 'You said drawn up your kundli earlier.', 'text'),"
+            "(5, 1, 'assistant', 'Namaste. This is Mum''s kundli (mother) — Leo lagna rising, Moon in Sagittarius.', 'text'),"
+            "(6, 1, 'assistant', 'Namaste. I''ve drawn up Mum''s kundli (mother) as a Moon chart, because the birth time is unknown.', 'text')")
+        c.exec_driver_sql("INSERT INTO message_feedback (message_id, user_id, rating) VALUES (1, 1, 1), (3, 1, -1)")
+    with eng.begin() as conn:
+        command.upgrade(D._alembic_config(conn), "0020")
+    with eng.connect() as c:
+        assert c.exec_driver_sql("select id from messages order by id").scalars().all() == [3, 4]
+        assert c.exec_driver_sql("select message_id from message_feedback").scalars().all() == [3]
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0020"
 
 
 def test_profiles_create_list_activate_and_separate_conversations():
@@ -1720,12 +1767,9 @@ def test_profiles_create_list_activate_and_separate_conversations():
     ps = _profiles(h)
     assert [p["is_active"] for p in ps] == [False, True]
     assert client.get("/api/profile", headers=h).json()["id"] == mum["id"]     # legacy = active
-    # Mum gets her own clean opening, with no birth-time-check prompt.
+    # Mum gets her own clean, empty opening with no birth-time-check prompt.
     hist = client.get("/api/chat/history", headers=h).json()
-    assert hist[0]["content"] != first[0]["content"] and "Mum" in hist[0]["content"]
-    opening_text = " ".join(m["content"] for m in hist).lower()
-    assert "birth time" not in opening_text and "birth-time" not in opening_text
-    assert all(not (m.get("meta") or {}).get("event_id") for m in hist)
+    assert hist == []
     # Ordinary chat in Mum's conversation doesn't touch the first person's chat.
     send("tell me about my moon", h)
     assert client.get("/api/calibration", headers=h).json()["events"] == []
@@ -1775,8 +1819,10 @@ def test_profile_delete_rules_and_cascade():
     first = _profiles(h)[0]["id"]
     assert client.delete(f"/api/profiles/{first}", headers=h).status_code == 400   # last one
     mum = client.post("/api/profiles", json=MUM, headers=h).json()
+    send("tell me about my moon", h)
     hist = client.get("/api/chat/history", headers=h).json()
-    client.post(f"/api/messages/{hist[0]['id']}/feedback", json={"rating": 1}, headers=h)
+    target = next(m for m in reversed(hist) if m["role"] == "assistant")
+    client.post(f"/api/messages/{target['id']}/feedback", json={"rating": 1}, headers=h)
     send("yes", h)
     r = client.delete(f"/api/profiles/{mum['id']}", headers=h)           # deleting the active one
     assert r.status_code == 200 and r.json()["active_profile_id"] == first
@@ -1786,8 +1832,8 @@ def test_profile_delete_rules_and_cascade():
     try:
         assert db.query(Conversation).filter(Conversation.profile_id == mum["id"]).count() == 0
         assert db.query(CalibrationEvent).filter(CalibrationEvent.profile_id == mum["id"]).count() == 0
-        assert db.query(Message).filter(Message.id == hist[0]["id"]).count() == 0
-        assert db.query(MessageFeedback).filter(MessageFeedback.message_id == hist[0]["id"]).count() == 0
+        assert db.query(Message).filter(Message.id == target["id"]).count() == 0
+        assert db.query(MessageFeedback).filter(MessageFeedback.message_id == target["id"]).count() == 0
     finally:
         db.close()
     assert client.get("/api/chat/history", headers=h).status_code == 200

@@ -142,7 +142,7 @@ def _fake_eval(support=3, conflict=0, table=None):
 def test_opening_has_no_birth_time_check_or_calibration_options():
     h = register_and_profile()
     msgs = client.get("/api/chat/history", headers=h).json()
-    assert msgs and msgs[0]["role"] == "assistant"
+    assert msgs == []
     text = " ".join(m["content"] for m in msgs).lower()
     for retired in ("birth-time", "birth time", "less accurate", "3–5 major events",
                     "ask me a few questions instead", "check my time"):
@@ -163,7 +163,8 @@ def test_reset_reopens_clean_without_reading_notice():
     client.get("/api/chat/history", headers=h)
     assert client.post("/api/chat/reset", headers=h).status_code == 200
     msgs = client.get("/api/chat/history", headers=h).json()
-    assert msgs and all("less accurate" not in m["content"] for m in msgs)
+    assert msgs == []
+    assert all("less accurate" not in m["content"] for m in msgs)
     assert all("birth time" not in m["content"].lower() and "birth-time" not in m["content"].lower()
                for m in msgs)
     assert all(not (m.get("meta") or {}).get("birth_time_notice") for m in msgs)

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.config import settings
-from app.db import CreditBalance, CreditTransaction, PredictionRecord, SessionLocal, User, _utcnow
+from app.db import CreditBalance, CreditTransaction, Message, PredictionRecord, SessionLocal, User, _utcnow
 from tests.test_jyotish import client, register_and_profile, _parse_sse  # noqa: F401
 
 
@@ -178,7 +178,9 @@ def test_followup_option_answer_does_not_charge_credits(credits):
             convergence="test", forecast="event_indicated", followup_asked_at=_utcnow())
         db.add(rec)
         db.flush()
-        assistant = next(m for m in reversed(conv.messages) if m.role == "assistant")
+        assistant = Message(conversation_id=conv.id, role="assistant", content="Career reading.", kind="text", meta_json="{}")
+        db.add(assistant)
+        db.flush()
         meta = json.loads(assistant.meta_json or "{}")
         meta["followup"] = {"id": rec.id, "options": ["It happened", "Partly", "It didn't happen",
                                                        "Outside the window", "Not sure"]}

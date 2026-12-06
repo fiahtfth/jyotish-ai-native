@@ -219,7 +219,7 @@ export default function Chat() {
   const canSynthesize = !!me && !me.ai_terms_required && me.ai_processing_enabled !== false && !!me.llm_consent;
 
   useEffect(() => {
-    if (!canSynthesize || loading || msgs.length !== 0 || !synthesisInput || synthesisRequested.current === synthesisKey) return;
+    if (!canSynthesize || loading || !synthesisInput || synthesisRequested.current === synthesisKey) return;
     synthesisRequested.current = synthesisKey;
     api.synthesizePersonality(synthesisInput, lang)
       .then(res => {
@@ -227,7 +227,7 @@ export default function Chat() {
         if (res.synthesis) setSynthesis({ key: synthesisKey, text: res.synthesis });
       })
       .catch(() => {});          // the deterministic template is already visible
-  }, [canSynthesize, loading, msgs.length, synthesisInput, synthesisKey, lang]);
+  }, [canSynthesize, loading, synthesisInput, synthesisKey, lang]);
 
   return (
     <div className="h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
@@ -277,7 +277,7 @@ export default function Chat() {
 
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
-        {!loading && msgs.length === 0 && (
+        {!loading && brief && (
           <div className="flex justify-start">
             <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
               {greeting}

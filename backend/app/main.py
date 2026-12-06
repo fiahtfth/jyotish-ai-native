@@ -811,7 +811,7 @@ def _assistant_failure(messages: list[Message]) -> bool:
 def chat_history(user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = _require_profile(user)
     conv = _profile_conversation(db, p)
-    if not conv.messages or conv.state == "cal_intro":
+    if conv.state == "cal_intro":
         orchestrator.start_conversation(db, conv, p)
         db.refresh(conv)
     elif conv.state in ("open", "rectify") and orchestrator.needs_reading_notice(conv, p):
@@ -833,7 +833,7 @@ def chat_send(body: ChatIn, response: Response, user: User = Depends(current_use
     p = _require_profile(user)
     _rate_limit(user.id)
     conv = _profile_conversation(db, p)
-    if not conv.messages or conv.state == "cal_intro":
+    if conv.state == "cal_intro":
         orchestrator.start_conversation(db, conv, p)
         db.refresh(conv)
     followup_answer = orchestrator.is_prediction_followup_reply(conv, body.text)
@@ -881,7 +881,7 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
     # prepares/reads the conversation; the worker below uses its own session.
     request_db = object_session(user)
     conv = _profile_conversation(request_db, p)
-    if not conv.messages or conv.state == "cal_intro":
+    if conv.state == "cal_intro":
         orchestrator.start_conversation(request_db, conv, p)
         request_db.refresh(conv)
     followup_answer = orchestrator.is_prediction_followup_reply(conv, text)
@@ -901,7 +901,7 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
             prof = db.get(BirthProfile, profile_id)
             conv = _profile_conversation(db, prof)
             conv_id = conv.id
-            if not conv.messages or conv.state == "cal_intro":
+            if conv.state == "cal_intro":
                 orchestrator.start_conversation(db, conv, prof)
                 db.refresh(conv)
             new_msgs = orchestrator.handle_message(

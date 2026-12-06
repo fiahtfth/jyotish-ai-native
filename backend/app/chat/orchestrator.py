@@ -839,59 +839,19 @@ def _own_events_turn(db, conv, profile, facts, text, on_delta):
 
 
 def start_conversation(db: Session, conv: Conversation, profile: BirthProfile) -> list[Message]:
-    """Called once when the chat opens for a fresh profile."""
-    facts = reading_facts(profile)
-    lagna = facts["lagna"]
-    if moonmode.is_unknown(profile):
-        who = f"{_words(profile)['poss']} kundli ({profile.relation})" if _is_other(profile) else "your kundli"
-        hello = (f"Namaste{'' if _is_other(profile) or not profile.display_name else ', ' + profile.display_name}. "
-                 f"I've drawn up {who} as a Moon chart, because the birth time is unknown: Moon in "
-                 f"{facts['planets']['Moon']['sign_name']} "
-                 f"({facts['planets']['Moon']['nakshatra']['name']} nakshatra), read as Chandra Lagna. "
-                 "Lagna-based details need a birth time.")
-    elif _is_other(profile):
-        hello = (f"Namaste. This is {_words(profile)['poss']} kundli ({profile.relation}) — "
-                 f"{lagna['sign_name']} lagna rising, Moon in "
-                 f"{facts['planets']['Moon']['sign_name']} "
-                 f"({facts['planets']['Moon']['nakshatra']['name']} nakshatra).")
-    else:
-        hello = (f"Namaste{', ' + profile.display_name if profile.display_name else ''}. "
-                 f"I've drawn up your kundli — {lagna['sign_name']} lagna rising, Moon in "
-                 f"{facts['planets']['Moon']['sign_name']} "
-                 f"({facts['planets']['Moon']['nakshatra']['name']} nakshatra).")
-    _add_msg(db, conv, "assistant", hello)
+    """Called once when the chat opens for a fresh profile.
 
+    The opening personality reading is composed by the client from live chart
+    brief data, not persisted as a chat message. Keeping server history empty
+    here lets the first stored message be the user's own first turn.
+    """
     # Pilot bypass: opening checks are permanently off, regardless of
     # settings.OPENING_CHECKS. Settle the dormant calibration state and open
-    # clean; the bypassed questionnaire below is intentionally left in place
-    # so the pre-pilot flow can be restored later.
+    # clean; the bypassed questionnaire machinery remains elsewhere in this
+    # module so the pre-pilot flow can be restored later.
     _settle_pending(profile)
     conv.state = "open"
     conv.pending_event_id = ""
-    db.commit()
-    return conv.messages
-
-    if profile.calibration_state != "pending":
-        conv.state = "open"
-        conv.pending_event_id = ""
-        if needs_reading_notice(conv, profile):
-            invite_reading(db, conv, profile)
-        db.commit()
-        return conv.messages
-
-    if _offer_own_events(db, profile):
-        _ask_own_events(db, conv, profile)
-        db.commit()
-        return conv.messages
-
-    n = _ensure_events(db, profile, facts)
-    ev = _next_pending_event(db, conv, profile)
-    if n < 2:
-        _mark_insufficient(db, conv, profile)
-    elif ev is None:
-        conv.state = "open"
-    else:
-        _ask_event(db, conv, ev, first=True)
     db.commit()
     return conv.messages
 
