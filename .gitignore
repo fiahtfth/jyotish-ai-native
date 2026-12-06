@@ -12,3 +12,9 @@ dist/
 .venv/
 .venv-palm/
 backend/app/astro/palm/weights/
+
+# Android shell secrets and local machine state
+android-shell/node_modules/
+android-shell/keystore/upload.keystore
+android-shell/keystore/key.properties
+android-shell/android/local.properties
