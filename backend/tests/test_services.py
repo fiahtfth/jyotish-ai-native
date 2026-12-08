@@ -266,3 +266,15 @@ def test_report_views_and_pdf():
     r = client.get("/api/report.pdf", headers=h)
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
     assert r.content.startswith(b"%PDF")
+
+
+def test_email_delivery_is_reported_so_clients_can_hide_dead_email_flows(monkeypatch):
+    from app.config import settings
+    from tests.test_jyotish import client, register_and_profile
+    h = register_and_profile()
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    assert client.get("/api/health").json()["features"]["email"] is False
+    assert client.get("/api/auth/me", headers=h).json()["email_delivery"] is False
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.com")
+    assert client.get("/api/health").json()["features"]["email"] is True
+    assert client.get("/api/auth/me", headers=h).json()["email_delivery"] is True

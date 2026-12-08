@@ -18,7 +18,11 @@ export default function Login() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Password reset needs outgoing email; the link is hidden while the server has none.
+  const [canReset, setCanReset] = useState(true);
+
   useEffect(() => { if (token()) router.replace("/chat"); }, [router]);
+  useEffect(() => { api.health().then(h => setCanReset(h.features?.email !== false)).catch(() => {}); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,7 +78,7 @@ export default function Login() {
             className="w-full bg-accent text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {busy ? "…" : mode === "login" ? t("signIn") : t("createAccount")}
           </button>
-          {mode === "login" && (
+          {mode === "login" && canReset && (
             <div className="text-center text-xs"><Link href="/forgot" className="underline text-muted">{t("forgotLink")}</Link></div>
           )}
         </form>

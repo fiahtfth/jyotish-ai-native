@@ -239,6 +239,7 @@ def me(user: User = Depends(current_user)):
             "ai_terms_required": user.terms_version != TERMS_VERSION,
             "terms_version": user.terms_version,
             "email_verified": bool(user.email_verified),
+            "email_delivery": bool(settings.SMTP_HOST),
             "age_confirmed": bool(user.age_confirmed_at),
             "ai_processing_enabled": user.ai_withdrawn_at is None}
 
@@ -1230,6 +1231,7 @@ def admin_feedback(limit: int = Query(default=100, ge=1, le=500),
 def health():
     status = {"ok": True, "llm_provider": settings.LLM_PROVIDER,
               "features": {"kp": settings.KP_ENABLED,
+                           "email": bool(settings.SMTP_HOST),
                            "palmistry": False
                            and bool(settings.GEMINI_API_KEY) and settings.LLM_EXTERNAL_CONSENT}}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):

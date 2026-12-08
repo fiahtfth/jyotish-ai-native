@@ -52,7 +52,7 @@ export type Msg = {
 export type Me = {
   id: number; email: string; display_name: string; has_profile: boolean;
   llm_consent: boolean; email_verified: boolean; ai_terms_required: boolean; terms_version: string | null;
-  age_confirmed?: boolean; ai_processing_enabled?: boolean;
+  age_confirmed?: boolean; ai_processing_enabled?: boolean; email_delivery?: boolean;
 };
 export type Place = {
   name: string; state: string; country: string; latitude: number; longitude: number;
@@ -262,6 +262,7 @@ export const api = {
   verify: (token: string) =>
     req("/api/auth/verify", { method: "POST", body: JSON.stringify({ token }) }),
   resendVerify: () => req("/api/auth/verify/resend", { method: "POST" }),
+  health: () => req<{ features?: { email?: boolean } }>("/api/health"),
   predictionOutcome: (id: number, outcome: string, event_date?: string) => req(`/api/predictions/${id}/outcome`, {
     method: "POST", body: JSON.stringify({ outcome, event_date }) }),
   duePredictions: () => req<{ due: OutcomePrediction[]; count: number }>("/api/predictions/due"),

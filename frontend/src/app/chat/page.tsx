@@ -263,7 +263,7 @@ export default function Chat() {
         </div>
       </header>
 
-      {me && me.email_verified === false && !bannerOff && (
+      {me && me.email_verified === false && me.email_delivery !== false && !bannerOff && (
         <div className="flex items-center justify-between gap-2 px-4 py-1.5 text-xs bg-accentsoft text-accent" role="status">
           <span>{resendMsg || t("verifyBanner")}</span>
           <span className="flex items-center gap-2">
