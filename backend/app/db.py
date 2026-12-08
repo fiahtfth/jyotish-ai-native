@@ -21,8 +21,10 @@ if _url.startswith("postgres://"):
     _url = "postgresql+psycopg2://" + _url.split("://", 1)[1]
 elif _url.startswith("postgresql://") and "+psycopg2" not in _url:
     _url = "postgresql+psycopg2://" + _url.split("://", 1)[1]
-_connect_args = {"check_same_thread": False} if _url.startswith("sqlite") else {}
-engine_db = create_engine(_url, connect_args=_connect_args, pool_pre_ping=True)
+_is_sqlite = _url.startswith("sqlite")
+_connect_args = {"check_same_thread": False} if _is_sqlite else {}
+_pool_kwargs = {} if _is_sqlite else {"pool_recycle": 240}
+engine_db = create_engine(_url, connect_args=_connect_args, pool_pre_ping=True, **_pool_kwargs)
 SessionLocal = sessionmaker(bind=engine_db, autoflush=False)
 Base = declarative_base()
 
