@@ -28,6 +28,10 @@ IMPORTANT distinctions for the form:
 - This is user-entered birth information, NOT the device's precise location —
   do NOT tick "precise location". If there's a "user-entered personal info"
   or approximate/self-reported category, use it.
+- Device location: the Android app declares no location permission and never
+  reads device location, so "Location: not collected" is the correct answer
+  for the store build. (The website's Prashna page has an optional "Use my
+  current location" button; it is hidden inside the Android app.)
 - Birth data of FAMILY MEMBERS can optionally be added (multiple profiles) —
   if the form asks "data about others", that's the honest yes.
 
