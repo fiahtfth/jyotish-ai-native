@@ -1,3 +1,5 @@
+import { saveFile } from "@/lib/native";
+
 // The exported app and API are served together, including local previews.
 // Only the Next development server needs a separate backend address.
 const API = process.env.NODE_ENV === "development"
@@ -389,10 +391,7 @@ export const apiExtra = {
   downloadPdf: async () => {
     const r = await fetch(API + "/api/report.pdf", { cache: "no-store", headers: authHeaders() });
     await failIfBad(r);
-    const href = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = href; a.download = "kundli.pdf"; a.click();
-    setTimeout(() => URL.revokeObjectURL(href), 1000);
+    await saveFile(await r.blob(), "kundli.pdf");
   },
 };
 

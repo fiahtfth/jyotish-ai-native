@@ -193,3 +193,15 @@ def test_followup_option_answer_does_not_charge_credits(credits):
     assert r.status_code == 200, r.text
     assert _balance(h)[:2] == (30, 0)
     assert "question_charge" not in [row[0] for row in _txs(h)]
+
+
+def test_data_export_includes_credit_records(credits):
+    h = register_and_profile()
+    exported = client.get("/api/auth/me/export", headers=h).json()["credits"]
+    assert exported == {"free": 0, "paid": 0, "last_grant_day": None, "transactions": []}
+
+    assert _post("What is my Moon sign?", h).status_code == 200
+    exported = client.get("/api/auth/me/export", headers=h).json()["credits"]
+    assert (exported["free"], exported["paid"], exported["last_grant_day"]) == (20, 0, _today().isoformat())
+    assert [(t["kind"], t["amount"], t["bucket"]) for t in exported["transactions"]] == [
+        ("daily_grant", 30, "free"), ("question_charge", -10, "free")]

@@ -308,6 +308,7 @@ def export_me(user: User = Depends(current_user), db: Session = Depends(get_db))
                 .order_by(MessageFeedback.id).all())
     reports = (db.query(ProblemReport).filter(ProblemReport.user_id == user.id)
                .order_by(ProblemReport.id).all())
+    credits = db.get(CreditBalance, user.id)
     return {
         "exported_at": _iso(_now()),
         "account": {"email": user.email, "display_name": user.display_name,
@@ -347,6 +348,17 @@ def export_me(user: User = Depends(current_user), db: Session = Depends(get_db))
                              for f in my_votes],
         "problem_reports": [{"text": r.text, "context": json.loads(r.context_json or "{}"),
                              "created_at": _iso(r.created_at)} for r in reports],
+        "credits": {
+            "free": credits.free_credits if credits else 0,
+            "paid": credits.paid_credits if credits else 0,
+            "last_grant_day": _iso(credits.last_grant_day) if credits else None,
+            "transactions": [{"created_at": _iso(t.created_at), "kind": t.kind, "amount": t.amount,
+                              "bucket": t.bucket, "balance_free_after": t.balance_free_after,
+                              "balance_paid_after": t.balance_paid_after, "note": t.note}
+                             for t in db.query(CreditTransaction)
+                             .filter(CreditTransaction.user_id == user.id)
+                             .order_by(CreditTransaction.id).all()],
+        },
     }
 
 

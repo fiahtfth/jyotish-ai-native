@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { apiExtra, errMsg, type Place, type PrashnaResult } from "@/lib/api";
 import ServiceNav, { button, input, panel } from "@/components/ServiceNav";
 import PlacePicker from "@/components/PlacePicker";
+import { isNativeShell } from "@/lib/native";
 
 const TYPES: [string, string][] = [["general", "General"], ["marriage", "Marriage / relationship"], ["career", "Career / job"], ["money", "Money"],
   ["education", "Education"], ["health", "Health"], ["children", "Children"], ["property", "Property"], ["travel", "Travel"], ["legal", "Legal"]];
@@ -14,6 +15,7 @@ export default function Prashna() {
   const [res, setRes] = useState<PrashnaResult>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const native = useSyncExternalStore(() => () => {}, isNativeShell, () => false);
 
   function locate() {
     navigator.geolocation?.getCurrentPosition(p => { setGeo({ latitude: p.coords.latitude, longitude: p.coords.longitude }); setPlace(null); },
@@ -37,9 +39,9 @@ export default function Prashna() {
         <p className="text-sm">Hold your question in mind and ask it now; the chart is cast for this moment and place.</p>
         <label className="grid max-w-xs gap-2 text-sm">Question type
           <select className={input} value={type} onChange={e => setType(e.target.value)}>{TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-        <PlacePicker label="Where are you now? (default: residence, else birthplace)" value={place} onPick={p => { setPlace(p); setGeo(null); }} />
-        <div className="flex flex-wrap items-center gap-3"><button type="button" className="rounded-lg border border-bord px-3 py-2 text-sm" onClick={locate}>Use my current location</button>
-          {geo && <span className="text-sm">Using device location ({geo.latitude.toFixed(2)}, {geo.longitude.toFixed(2)})</span>}</div>
+        <PlacePicker label="Where are you now? (leave blank to use the place saved on your profile)" value={place} onPick={p => { setPlace(p); setGeo(null); }} />
+        {!native && <div className="flex flex-wrap items-center gap-3"><button type="button" className="rounded-lg border border-bord px-3 py-2 text-sm" onClick={locate}>Use my current location</button>
+          {geo && <span className="text-sm">Using device location ({geo.latitude.toFixed(2)}, {geo.longitude.toFixed(2)})</span>}</div>}
         <button className={button} disabled={busy}>Cast Prashna chart</button>
       </form>
       {error && <p role="alert" className="rounded-lg border border-bord p-3">{error}</p>}

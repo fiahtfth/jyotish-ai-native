@@ -7,6 +7,7 @@ import { api, ApiError, clearToken, errMsg, getHome, streamSend, token, type Hom
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
 import { dashaTheme, lagnaStyle, personalityLine } from "@/lib/personality";
+import { saveFile } from "@/lib/native";
 import NorthChart from "@/components/Chart";
 import AppNav from "@/components/AppNav";
 import ServiceAgreement from "@/components/ServiceAgreement";
@@ -148,10 +149,7 @@ export default function Chat() {
     setMenu(false);
     try {
       const data = await api.exportMe();
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-      const a = document.createElement("a");
-      a.href = url; a.download = "jyotish-ai-my-data.json"; a.click();
-      URL.revokeObjectURL(url);
+      await saveFile(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "jyotish-ai-my-data.json");
     } catch {}
   }
 

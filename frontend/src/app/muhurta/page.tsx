@@ -40,7 +40,7 @@ export default function Muhurta() {
           {event === "travel" && <label className="grid gap-2 text-sm">Direction<select className={input} value={direction} onChange={e => setDirection(e.target.value)}>
             <option value="">Not specified</option>{["east", "west", "north", "south"].map(d => <option key={d}>{d}</option>)}</select></label>}
         </div>
-        <PlacePicker label="Location (default: your current residence, else birthplace)" value={place} onPick={setPlace} />
+        <PlacePicker label="Location (leave blank to use the place saved on your profile)" value={place} onPick={setPlace} />
         <button className={button} disabled={busy}>{busy ? "Scanning…" : "Find muhurta windows"}</button>
       </form>
       {error && <p role="alert" className="rounded-lg border border-bord p-3">{error}</p>}

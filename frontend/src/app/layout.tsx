@@ -4,7 +4,7 @@ import Providers from "@/components/Providers";
 
 export const metadata: Metadata = {
   title: "Jyotish AI — Vedic Astrologer",
-  description: "A human-like Vedic astrologer that verifies its method against your past before reading your future.",
+  description: "Your personal Vedic astrologer. Answers are computed from your own birth chart, in English and Hindi.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

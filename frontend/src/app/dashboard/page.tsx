@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, apiExtra, errMsg, type ChartDashboard, type ChartTransits, type DegreeTable, type KpChart, type ProfileItem, type ReportViews, type Tree } from "@/lib/api";
 import AppNav from "@/components/AppNav";
+import { saveFile } from "@/lib/native";
 import NorthChart from "@/components/Chart";
 
 const tabs = ["Chart", "Timeline", "Dasha tree", "Panchang", "Strength", "Sensitivity", "Ashtakavarga", "Transits", "KP", "Paste degrees"] as const;
@@ -37,12 +38,7 @@ function markdown(data: ChartDashboard) {
     ...Object.entries(data.planets).map(([name, p]) => `- ${name} in ${p.sign_name} ${p.degree}°, house ${p.house}, ${p.nakshatra.name} pada ${p.nakshatra.pada}`),
     "", "## Traditional yogas", "",
     ...data.yogas.map(y => `- ${y.name} (${y.level}). ${y.source}. ${y.conditions_fired.join(", ")}`)];
-  const href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = "jyotish-chart.md";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(href), 1000);
+  void saveFile(new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" }), "jyotish-chart.md");
 }
 
 function DashaNode({ node, label, depth }: { node: Tree; label: string; depth: number }) {

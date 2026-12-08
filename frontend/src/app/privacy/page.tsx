@@ -48,20 +48,22 @@ export default function Privacy() {
       <article className="w-full max-w-2xl space-y-4 text-[15px] leading-relaxed">
         <h1 className="font-serif-astro text-3xl">{t("privTitle")}</h1>
         <p className="text-sm text-muted">{t("privNote")}</p>
-        <p className="text-sm text-muted">Draft policy. Operator: {LEGAL_NAME}. Grievance officer / contact: {GRIEVANCE}.</p>
+        <p className="text-sm text-muted">{LEGAL_NAME === TBD ? "Draft policy. " : ""}Operator: {LEGAL_NAME}. Grievance officer / contact: {GRIEVANCE}.</p>
 
         <h2 className="text-xl font-semibold">{t("privCollect")}</h2>
         <ul className="list-disc pl-6 space-y-1">
           <li>Account details: email address, display name, and a one-way hash of your password.</li>
           <li>Birth details: date, time, place and coordinates of birth, used to calculate your chart.</li>
-          <li>Your conversations, answers to birth-time checks and key details the chat remembers from what you share. Those details are stored with the conversation for the selected birth profile.</li>
-          <li>Optional gender and current city of residence, if you add them (residence is used for today&apos;s panchang and timing context; gender only for compatibility matching).</li>
+          <li>Your conversations, your feedback on readings and any outcomes you report, and key details the chat remembers from what you share. Those details are stored with the conversation for the selected birth profile.</li>
+          <li>Optional gender, if you add it (used only for compatibility matching).</li>
+          <li>Places you choose for muhurta and prashna calculations. On the website you can instead share your device&apos;s location for a prashna chart; it is used for that calculation and is not saved to your account. The Android app does not request device location.</li>
+          <li>Credit records: the free credits granted to your account and the credits used when a question is answered.</li>
           <li>Birth profiles of family members and friends are stored under your account on your assurance that you have their permission. If they are under 18, you confirm you are their parent or guardian. Accounts are for people aged 18 or older.</li>
           <li>Shared birth profiles require your confirmation that you have permission to use those details. The optional forecast follow-up setting controls whether the chat asks you to report outcomes.</li>
         </ul>
 
         <h2 className="text-xl font-semibold">{t("privWhy")}</h2>
-        <p>Only to provide the service: calculating your chart, checking it against your past, and answering your questions. We do not sell your data or use it for advertising.</p>
+        <p>Only to provide the service: calculating your chart and answering your questions. We do not sell your data or use it for advertising.</p>
 
         <h2 className="text-xl font-semibold">{t("privAI")}</h2>
         <p>{t("aiDisclosure")} External AI replies are included in the service terms accepted at signup.</p>
@@ -70,7 +72,7 @@ export default function Privacy() {
         <AiConsent />
 
         <h2 className="text-xl font-semibold">{t("privStorage")}</h2>
-        <p>Data is stored in our database (hosting region: {HOSTING}) for as long as your account exists. Deleting your account removes your account, birth details, calibration answers and conversations right away. Backups and logs are kept for a limited period after deletion: {BACKUPS}. Data held by AI providers is governed by their own terms.</p>
+        <p>Data is stored in our database (hosting region: {HOSTING}) for as long as your account exists. Deleting your account removes your account, birth details, conversations and credit records right away. Backups and logs are kept for a limited period after deletion: {BACKUPS}. Data held by AI providers is governed by their own terms.</p>
         <h2 className="text-xl font-semibold">Security incidents</h2>
         <p>If a breach of personal data affects you, we will tell you and the Data Protection Board of India without undue delay, as the law requires, saying what happened and what you can do.</p>
 
