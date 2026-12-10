@@ -15,7 +15,20 @@
 ## Deploy
 - Pushing `pyjhora-runtime-removal` to the `native` remote auto-deploys to Render
   (service `srv-dc9728ec6qcc7382jmsg`). `/api/health` reports the deployed `revision`.
-- The free Postgres is reachable only from inside Render.
+- Production database is Neon Postgres (Frankfurt); the connection string is in the
+  Render service env (`JYOTISH_DATABASE_URL`) and in this machine's shell history —
+  it is intentionally NOT in `backend/.env`.
+- Render API key is in `~/.render/cli.yaml`. WARNING: `PUT /v1/services/{id}/env-vars`
+  REPLACES the entire env-var set (it is not a merge/upsert). Always GET the current
+  list first and include every existing variable, or you will wipe the JWT secret,
+  database URL and API keys, and the next deploy will crash-loop with
+  `JYOTISH_JWT_SECRET is not set`. Backup copies of all secrets are in `backend/.env`.
+- Changing env vars restarts instances but does not rebuild; `NEXT_PUBLIC_*` values
+  are baked into the frontend at build time, so after changing them trigger a manual
+  deploy (`POST /v1/services/{id}/deploys` with `{}`).
+- Render runtime logs: `GET /v1/logs?ownerId=tea-dc96ljem5s73a3upsg&resource=<service-id>&startTime=<RFC3339>`
+  (ownerId is required).
+- The old free Render Postgres is no longer used by the app.
 
 ## Android release
 - `export ANDROID_HOME=$HOME/Library/Android/sdk`
