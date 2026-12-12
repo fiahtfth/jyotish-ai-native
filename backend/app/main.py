@@ -1,4 +1,5 @@
 """Jyotish AI — FastAPI application."""
+import hashlib
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from . import geo, mailer, moonmode
@@ -25,14 +27,14 @@ from .llm import providers
 from .config import settings
 from .policy import TERMS_VERSION
 from .db import (
-    AuthToken, BirthProfile, CalibrationEvent, Conversation, CreditBalance, CreditTransaction, Message,
+    AuthToken, BirthProfile, CalibrationEvent, Conversation, CreditBalance, CreditCoupon, CreditTransaction, Message,
     MessageFeedback, PredictionRecord, ProblemReport, SessionLocal, UserMilestone,
     User, get_db, init_db, new_token_nonce,
 )
 from .astro.prediction import scorecard
 from .astro.engine import BirthInput, engine, birth_fingerprint
 from .schemas import (
-    MAX_PROFILES, BirthProfileIn, BirthProfileOut, ChatIn, DegreeTableIn, TermsIn,
+    MAX_PROFILES, BirthProfileIn, BirthProfileOut, ChatIn, CouponIn, CreditGiftIn, GiftPreviewIn, DegreeTableIn, TermsIn,
     FeedbackIn, ForgotIn, LoginIn, MessageOut, PlaceSearchOut, ProfileListItem,
     RegisterIn, ReportIn, ResetIn, TokenIn, TokenOut, PredictionOutcomeIn, PredictionFollowupsIn, ProfilePermissionIn,
 )
@@ -237,6 +239,7 @@ def me(user: User = Depends(current_user)):
             else settings.DAILY_FREE_CREDITS)
     return {"profiles": [_profile_item(profile, p.id if p else None) for profile in user.profiles],
             "credits_remaining": free + (balance.paid_credits if balance else 0),
+            "carryover_credits": balance.paid_credits if balance else 0,
             "question_cost": settings.QUESTION_COST_CREDITS,
             "id": user.id, "email": user.email, "display_name": user.display_name,
             "has_profile": p is not None,
@@ -748,11 +751,11 @@ def _credit_balance(db: Session, user_id: int, create: bool = False) -> CreditBa
 
 
 def _record_credit_tx(db: Session, user_id: int, kind: str, amount: int, bucket: str,
-                      balance: CreditBalance, note: str | None = None):
+                      balance: CreditBalance, note: str | None = None, *, gift_reference: str | None = None):
     db.add(CreditTransaction(
         user_id=user_id, kind=kind, amount=amount, bucket=bucket,
         balance_free_after=int(balance.free_credits or 0),
-        balance_paid_after=int(balance.paid_credits or 0), note=note))
+        balance_paid_after=int(balance.paid_credits or 0), note=note, gift_reference=gift_reference))
 
 
 def _credits_total(row: CreditBalance | None) -> int:
@@ -1255,6 +1258,96 @@ def require_admin(user: User = Depends(current_user)) -> User:
     if not _is_admin(user):
         raise HTTPException(403, "not authorised")
     return user
+
+
+@app.post("/api/credits/redeem")
+def redeem_coupon(body: CouponIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _rate_limit(user.id, "redeem", limit=10, detail="Too many attempts. Try again in a minute.")
+    code = "".join(body.code.upper().replace("-", "").split())
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    reference = "coupon:" + digest
+    # A conditional write claims the coupon and locks it until the credit is committed.
+    claimed = (db.query(CreditCoupon).filter_by(digest=digest, redeemed_at=None)
+               .update({"redeemed_at": _now()}, synchronize_session=False))
+    if not claimed:
+        previous = db.query(CreditTransaction).filter_by(user_id=user.id, gift_reference=reference).first()
+        if not previous:
+            raise HTTPException(400, "Invalid or already redeemed code.")
+        amount = previous.amount
+    else:
+        amount = db.get(CreditCoupon, digest).amount
+        db.query(User.id).filter_by(id=user.id).with_for_update().one()
+        balance = db.get(CreditBalance, user.id, with_for_update=True)
+        if balance is None:
+            balance = _credit_balance(db, user.id, create=True)
+        if amount <= 0 or balance.paid_credits > 2_147_483_647 - amount:
+            raise HTTPException(409, "Cannot apply this coupon to the current balance.")
+        balance.paid_credits += amount
+        _record_credit_tx(db, user.id, "gift", amount, "paid", balance,
+                          "Gift coupon", gift_reference=reference)
+        db.commit()
+    account = me(user)
+    return {"amount": amount, "already_redeemed": not claimed,
+            "credits_remaining": account["credits_remaining"], "carryover_credits": account["carryover_credits"]}
+
+
+def _gift_recipient(db, admin, email, *, lock=False):
+    query = db.query(User).filter(User.email == email.lower())
+    if lock:
+        query = query.with_for_update()
+    recipient = query.first()
+    if recipient is None:
+        raise HTTPException(404, "No account found. Check the registered email address.")
+    if recipient.id == admin.id:
+        raise HTTPException(400, "Choose another account to receive this gift.")
+    return recipient
+
+
+@app.post("/api/admin/credits/preview")
+def preview_gift(body: GiftPreviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    _rate_limit(admin.id, "gift_preview", limit=30)
+    recipient = _gift_recipient(db, admin, body.email)
+    return {"recipient_id": recipient.id, "email": recipient.email,
+            "display_name": recipient.display_name, "amount": body.amount}
+
+
+@app.post("/api/admin/credits/gift")
+def gift_credits(body: CreditGiftIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    _rate_limit(admin.id, "gift", limit=20)
+    recipient = _gift_recipient(db, admin, body.email, lock=True)
+    if recipient.id != body.recipient_id:
+        raise HTTPException(409, "The recipient changed. Review the account again.")
+    reference = f"{admin.id}:{body.request_id}"
+
+    def receipt(tx):
+        if tx.user_id != body.recipient_id or tx.amount != body.amount:
+            raise HTTPException(409, "This gift reference was already used. Review the gift again.")
+        return {"receipt": tx.id, "amount": tx.amount, "email": body.email.lower()}
+
+    def existing():
+        return db.query(CreditTransaction).filter_by(gift_reference=reference).first()
+
+    if previous := existing():
+        return receipt(previous)
+    # Gift credits share the non-expiring bucket. Leave the daily grant cycle untouched.
+    try:
+        balance = db.get(CreditBalance, recipient.id, with_for_update=True)
+        if balance is None:
+            balance = _credit_balance(db, recipient.id, create=True)
+        if balance.paid_credits > 2_147_483_647 - body.amount:
+            raise HTTPException(409, "The account cannot hold this many credits.")
+        balance.paid_credits += body.amount
+        _record_credit_tx(db, recipient.id, "gift", body.amount, "paid", balance,
+                          "Gift credits", gift_reference=reference)
+        db.flush()
+        result = receipt(existing())
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        if previous := existing():
+            return receipt(previous)
+        raise
 
 
 @app.get("/api/admin/feedback")

@@ -1,6 +1,6 @@
 import datetime
 
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, UUID4, model_validator
 from typing import Literal, Optional
 
 from .astro.settings import PRESETS
@@ -151,6 +151,20 @@ class ReportIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     page: str = Field(default="", max_length=200)
     app_version: str = Field(default="", max_length=50)
+
+
+class CouponIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class GiftPreviewIn(BaseModel):
+    email: EmailStr
+    amount: int = Field(strict=True, ge=1, le=10000)
+
+
+class CreditGiftIn(GiftPreviewIn):
+    recipient_id: int = Field(strict=True, gt=0)
+    request_id: UUID4
 
 
 class ChatIn(BaseModel):

@@ -225,3 +225,56 @@ test("birth setup checks dates and supports an unknown time before saving", asyn
   await expect(page.getByPlaceholder(/ask anything/i)).toBeVisible();
   expect(saved).toMatchObject({ birth_time_precision: "unknown", day: 12, month: 2, place_name: "Pune" });
 });
+
+test("admin reviews a credit gift and can retry a lost receipt without a second grant", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.route("**/api/chat/history", route => route.fulfill({ json: [] }));
+  await page.goto("/chat");
+  const settings = page.getByRole("button", { name: "Account settings" });
+  await settings.click();
+  await expect(page.getByText("Gift credits", { exact: true })).toHaveCount(0);
+  await page.route("**/api/auth/me", route => route.fulfill({ json: {
+    id: 1, email: "test@example.com", display_name: "Tester", has_profile: true,
+    email_verified: true, is_admin: true, credits_remaining: 30, question_cost: 10,
+  } }));
+  const recipient = { email: "recipient@example.com", recipient_id: 2, display_name: "Asha", amount: 50 };
+  await page.route("**/api/admin/credits/preview", route => route.fulfill({ json: recipient }));
+  const sends: string[] = [];
+  await page.route("**/api/admin/credits/gift", route => {
+    sends.push(route.request().postDataJSON().request_id);
+    if (sends.length === 1) return route.abort("failed");
+    return route.fulfill({ json: { ...recipient, receipt: 42 } });
+  });
+  await page.reload();
+  await settings.click();
+  await page.getByText("Gift credits", { exact: true }).click();
+  await page.getByLabel(/registered email/).fill(recipient.email);
+  await page.getByLabel(/Credits to gift/).fill("50");
+  await page.getByRole("button", { name: "Review gift" }).click();
+  await expect(page.getByText("Asha")).toBeVisible();
+  await expect(page.getByText(recipient.email, { exact: true })).toBeVisible();
+  expect(sends).toHaveLength(0);
+  await page.getByRole("button", { name: "Confirm gift" }).click();
+  await page.getByRole("button", { name: "Retry same gift" }).click();
+  await expect(page.getByText("Receipt #42")).toBeVisible();
+  expect(sends[0]).toBeTruthy();
+  expect(sends[1]).toEqual(sends[0]);
+  await expect(page.getByText("30 credits left today")).toBeVisible();
+});
+
+test("a non-admin can apply a gift coupon from settings", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 700 });
+  await page.route("**/api/chat/history", route => route.fulfill({ json: [] }));
+  await page.route("**/api/credits/redeem", route => {
+    expect(route.request().postDataJSON()).toEqual({ code: "TEST-ONLY" });
+    return route.fulfill({ json: { amount: 100, credits_remaining: 130, carryover_credits: 100, already_redeemed: false } });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByText("Redeem coupon", { exact: true }).click();
+  await page.getByLabel("Coupon code").fill("TEST-ONLY");
+  await page.getByRole("button", { name: "Redeem credits" }).click();
+  await expect(page.getByText("100 credits added to your account.")).toBeVisible();
+  await expect(page.getByText("130 credits left today")).toBeVisible();
+  await expect(page.getByLabel("Coupon code")).toHaveValue("");
+});

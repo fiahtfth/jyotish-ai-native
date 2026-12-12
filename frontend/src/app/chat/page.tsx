@@ -7,6 +7,8 @@ import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
 import { saveFile } from "@/lib/native";
 import NorthChart from "@/components/Chart";
+import RedeemCoupon from "@/components/RedeemCoupon";
+import GiftCredits from "@/components/GiftCredits";
 import BirthConversation from "@/components/BirthConversation";
 import ServiceAgreement from "@/components/ServiceAgreement";
 
@@ -262,9 +264,18 @@ export default function Chat() {
           </div>
           {creditsRemaining !== null && <div className="rounded-xl bg-bgsoft p-3 mb-2">
             <p className="font-medium">{t("creditsLeft", { count: String(creditsRemaining) })}</p>
+            {!!me?.carryover_credits && creditsRemaining > 0 && <p className="text-muted">
+              {Math.min(me.carryover_credits, creditsRemaining)} {lang === "hi" ? "क्रेडिट की अवधि समाप्त नहीं होगी।" : "of these credits never expire."}
+            </p>}
             <p className="text-muted">{balanceNote}</p>
             {me?.question_cost && <p className="text-muted">{t("creditPrice", { count: String(me.question_cost) })}</p>}
           </div>}
+          {me && <RedeemCoupon key={me.id} disabled={busy} onBalance={(total, carryover) => {
+            setCreditsRemaining(total);
+            setMe(current => current && { ...current, carryover_credits: carryover });
+            setQuotaNotice("");
+          }} />}
+          {me?.is_admin && <GiftCredits key={me.id} price={price} />}
           {me?.has_profile && !adding && <>
           <details>
             <summary className="p-3 cursor-pointer">{t("family")}</summary>

@@ -52,7 +52,11 @@ export type Msg = {
   meta: MsgMeta;
   created_at: string;
 };
+export type GiftPreview = { recipient_id: number; email: string; display_name: string; amount: number };
+export type GiftReceipt = { receipt: number; email: string; amount: number };
 export type Me = {
+  is_admin?: boolean;
+  carryover_credits?: number;
   active_profile_id?: number;
   profiles?: ProfileItem[];
   credits_remaining?: number;
@@ -239,6 +243,16 @@ export const api = {
   exportMe: () => req("/api/auth/me/export"),
   login: (email: string, password: string) =>
     req<TokenOut>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  redeemCoupon: (code: string) => req<{
+    amount: number; credits_remaining: number; carryover_credits: number; already_redeemed: boolean;
+  }>("/api/credits/redeem", { method: "POST", body: JSON.stringify({ code }) }),
+  previewGift: (email: string, amount: number) => req<GiftPreview>("/api/admin/credits/preview", {
+    method: "POST", body: JSON.stringify({ email, amount }),
+  }),
+  giftCredits: ({ email, amount, recipient_id }: GiftPreview, request_id: string) =>
+    req<GiftReceipt>("/api/admin/credits/gift", {
+      method: "POST", body: JSON.stringify({ email, amount, recipient_id, request_id }),
+    }),
   me: () => req<Me>("/api/auth/me"),
   deleteMe: () => req("/api/auth/me", { method: "DELETE" }),
   geoSearch: (q: string) => req<Place[]>(`/api/geo/search?q=${encodeURIComponent(q)}`),

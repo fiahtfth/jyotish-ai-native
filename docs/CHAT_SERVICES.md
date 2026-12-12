@@ -33,3 +33,17 @@ The composer accepts text only. No microphone permission is needed.
 - The PDF endpoint checks the expected profile ID when provided. Unknown birth times produce a limited report with Moon possibilities.
 
 Regression checks live in [backend tests](../backend/tests/test_chat_services.py) and the [mobile browser flow](../frontend/e2e/app.spec.ts).
+
+## Admin gifts
+
+In Account settings, choose **Gift credits**. Enter the recipient’s registered email and 1–10,000 whole credits. Review the returned account name, email and amount, then confirm. The receipt number identifies the gift in the credit ledger. If the connection drops, use **Retry same gift** in the same screen. Starting a new gift creates a new grant.
+
+Only accounts approved by the existing `JYOTISH_ADMIN_EMAILS` configuration can access this feature. When email delivery is configured, the admin must have verified their email. The recipient must be a different registered account. A family profile shares its owner’s balance.
+
+Gift credits use the non-expiring balance. Daily credits are spent first. The sender’s balance stays unchanged. Migration `0021` adds a unique gift reference to prevent duplicate credits on retry.
+
+## Single-use coupons
+
+A signed-in user can open **Account settings → Redeem coupon**, enter a gift code, and select **Redeem credits**. The first successful redemption adds the server-defined amount to that account’s non-expiring balance. Retrying on the same account confirms the receipt without adding credits again. Deleting the account does not release a spent code.
+
+Migration `0022` provisions one 100-credit coupon by its digest. Keep the original code private until sharing it with the intended recipient. The code is a bearer secret and does not require the recipient to be an admin. The app has no public coupon creation endpoint.

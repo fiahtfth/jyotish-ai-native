@@ -301,18 +301,27 @@ class CreditBalance(Base):
     last_grant_day = Column(Date, nullable=True)
 
 
+class CreditCoupon(Base):
+    __tablename__ = "credit_coupons"
+    digest = Column(String(64), primary_key=True)
+    amount = Column(Integer, nullable=False)
+    # Keep spent codes unusable even after account deletion.
+    redeemed_at = Column(DateTime, nullable=True)
+
+
 class CreditTransaction(Base):
     """Signed audit ledger for every credit movement."""
     __tablename__ = "credit_transactions"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow)
-    kind = Column(String, nullable=False)      # daily_grant|free_expire|question_charge|purchase|adjustment
+    kind = Column(String, nullable=False)      # daily_grant|free_expire|question_charge|purchase|adjustment|gift
     amount = Column(Integer, nullable=False)   # signed credits in the affected bucket
     bucket = Column(String, nullable=False)    # free|paid
     balance_free_after = Column(Integer, nullable=False)
     balance_paid_after = Column(Integer, nullable=False)
     note = Column(Text, nullable=True)
+    gift_reference = Column(String(96), unique=True, index=True)
 
 
 _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
