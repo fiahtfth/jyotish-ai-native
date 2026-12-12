@@ -154,6 +154,8 @@ class ReportIn(BaseModel):
 
 
 class ChatIn(BaseModel):
+    turn_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16,80}$")
+    profile_id: int | None = Field(default=None, gt=0)
     text: str = Field(min_length=1, max_length=4000)
 
 

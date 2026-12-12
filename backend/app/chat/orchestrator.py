@@ -25,7 +25,7 @@ from ..db import (
     _utcnow,
 )
 from ..llm import decider, providers
-from . import career, language, memory, retrospective, safety
+from . import career, language, memory, retrospective, safety, services
 from . import context as dkp_context
 
 log = logging.getLogger(__name__)
@@ -407,7 +407,7 @@ def detect_varga(text: str) -> str | None:
         return f"D{int(explicit.group(1))}"
     for v, keys in {"D9": ["navamsa", "navamsha"],
                     "D10": ["dasamsa", "dashamsha"],
-                    "D1": ["rasi", "birth chart", "kundli", "natal chart"],
+                    "D1": ["rasi", "birth chart", "kundli", "kundali", "natal chart"],
                     "D6": ["shashthamsa", "shashthamsha"], "D7": ["saptamsa"], "D2": ["hora"],
                     "D24": ["chaturvimshamsa"], "D60": ["shashtiamsa"]}.items():
         if any(re.search(r"\b" + re.escape(k) + r"\b", t) for k in keys):
@@ -425,6 +425,9 @@ def _conversation_history(conv: Conversation) -> list[dict]:
     out = []
     for m in conv.messages[max(0, end - 16):end]:
         if m.role not in ("user", "assistant"):
+            continue
+        meta = json.loads(m.meta_json or "{}")
+        if meta.get("service") == "match" and not meta.get("matching"):
             continue
         if m.kind == "private":
             # Safety replies stay in context so "yes, I'm safe now" makes sense;
@@ -841,8 +844,7 @@ def _own_events_turn(db, conv, profile, facts, text, on_delta):
 def start_conversation(db: Session, conv: Conversation, profile: BirthProfile) -> list[Message]:
     """Called once when the chat opens for a fresh profile.
 
-    The opening personality reading is composed by the client from live chart
-    brief data, not persisted as a chat message. Keeping server history empty
+    The client shows a short greeting only when the conversation is empty. Keeping server history empty
     here lets the first stored message be the user's own first turn.
     """
     # Pilot bypass: opening checks are permanently off, regardless of
@@ -940,13 +942,18 @@ def _vimshottari_lookup(db, conv, profile, facts, birth, text):
 
 def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
                    text: str, on_delta=None) -> list[Message]:
-    """`on_delta(str)` receives LLM text chunks as they stream (optional)."""
+    """Stage one turn. The endpoint commits its messages and credit debit together."""
     start_len = len(conv.messages)
     msg = _add_msg(db, conv, "user", text)
     if private := safety.private_reply(text, minor=is_minor(profile)):
         msg.kind = "private"
         _add_msg(db, conv, "assistant", private, kind="private")
-        db.commit()
+        db.flush()
+        return conv.messages[start_len:]
+    with db.no_autoflush:
+        handled = services.Turn(db, conv, profile, msg, text).run()
+    if handled:
+        db.flush()
         return conv.messages[start_len:]
     facts = reading_facts(profile)
     birth = birth_input(profile)
@@ -966,13 +973,13 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
                 lines.append(f"- {entry['quote']}")
         reply = (f"Here's what you've shared in {label}.\n\n" + "\n".join(lines)
                  if lines else f"I haven't picked up any key personal details in {label} yet.")
-        _add_msg(db, conv, "assistant", reply)
-        db.commit()
+        _add_msg(db, conv, "assistant", reply, meta={"conversation_only": True})
+        db.flush()
         return conv.messages[start_len:]
 
     # ---------- reply to a pending "did it happen?" follow-up ----------
     if conv.state == "open" and _record_followup_reply(db, conv, profile, text):
-        db.commit()
+        db.flush()
         return conv.messages[start_len:]
 
     entries = memory.capture(text, relation=profile.relation or "self", allow_external=_external_ok(profile))
@@ -989,7 +996,7 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
                 db.flush()
                 calibration.update_personal_fit(db, profile, facts, birth)
     if _vimshottari_lookup(db, conv, profile, facts, birth, text):
-        db.commit()
+        db.flush()
         return conv.messages[start_len:]
     # Feedback on a reading is recorded above; the model still answers it,
     # with the correction in context (see _answer_reading).
@@ -1007,7 +1014,7 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
     _open_turn(db, conv, profile, facts, birth, text, on_delta)
     if conv.state == "open":
         _maybe_ask_followup(db, conv, profile, conv.messages[start_len:])
-    db.commit()
+    db.flush()
     return conv.messages[start_len:]
 
 
@@ -1994,10 +2001,45 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
     return False
 
 
+_MARRIED_LIFE = re.compile(
+    r"\b(?:married life|marital (?:life|relationship)|shaadi ke baad ki life)\b"
+    r"|वैवाहिक जीवन|शादीशुदा (?:ज़िंदगी|जिंदगी|जीवन)", re.I)
+
+
+def _relationship_turn(db, conv, profile, facts, birth, today, text):
+    history = _conversation_history(conv)
+    recent = [m["content"] for m in history if m["role"] == "user"]
+    remembered = memory.relevant(memory.saved(conv.messages, profile.calc_fingerprint),
+                                 "relationship", text, recent)
+    subject = re.sub(r"^(?:my|meri|mera|मेरा|मेरी)\s+", "", text.strip(), flags=re.I)
+    bare = _MARRIED_LIFE.fullmatch(subject.rstrip("?.!। "))
+    if re.search(r"[\u0900-\u097f]", text):
+        question = "अपने वैवाहिक जीवन के बारे में आप क्या समझना चाहेंगे?"
+    elif re.search(r"\b(?:meri|mera|shaadi)\b", text, re.I):
+        question = "Aap apni married life ke baare mein kya samajhna chahte hain?"
+    else:
+        question = "What’s on your mind about your married life?"
+    if bare and not remembered and not any(detect_domain(m) == "relationship" for m in recent[:-1]):
+        reply, provider = question, "clarification"
+    else:
+        reply, provider = _generate_reply(
+            conv, profile, facts, birth, today, history, domain="relationship", remembered=remembered,
+            note="Focus on life within marriage. Do not predict a wedding or assume marital status. "
+                 "Answer the specific concern in context. If unclear, ask one question before reading.")
+        if provider == "offline" and bare:
+            reply = question
+    _add_msg(db, conv, "assistant", reply, meta={"provider": provider, "reading_domain": "relationship",
+             "domain": "relationship", "fingerprint": profile.calc_fingerprint, "clarifying": provider == "clarification" or reply == question})
+    return conv.messages[-2:]
+
+
 def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> list[Message]:
     t = text.lower()
     today = _today_at(birth)
     prior = _previous_reading(conv, profile)
+
+    if _MARRIED_LIFE.search(text) and not (REPORT_PAT.search(t) or is_minor(profile)):
+        return _relationship_turn(db, conv, profile, facts, birth, today, text)
 
     # Sade Sati is a transit lookup. A pending "which dates?" applies only to a
     # bare date reply or a message without another topic.
@@ -2017,7 +2059,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
         if period and language.is_long_window(period):
             _add_msg(db, conv, "assistant",
                      "For Sade Sati, I can check up to one year at a time. Which year should I check first?",
-                     meta={"pending_sade_sati": True})
+                     meta={"pending_sade_sati": True, "clarifying": True})
             return conv.messages[-2:]
         if period:
             start, end = period
@@ -2108,6 +2150,9 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
                 lines.append("- " + "\n- ".join(n.capitalize() for n in notes))
             lines.append("Prashna is a snapshot of the moment of asking, not a guarantee; "
                          "for a timed forecast, name a period.")
+            if not _WANTS_DETAIL.search(text):
+                lines = [f"The Prashna reading for this question {verdict}. "
+                         "I’d take that as a possibility, not a certainty."]
             _add_msg(db, conv, "assistant", "\n\n".join(lines),
                      meta={"prashna": {"domain": domain, "score": score,
                                        "lagna": pf["lagna"]["sign_name"]}})
@@ -2288,7 +2333,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
                            route=route, routing_seconds=routing_seconds)
 
 
-def _show_chart(db, conv, profile, facts, varga):
+def _show_chart(db, conv, profile, facts, varga, lang="en"):
     data = facts["vargas"].get(varga)
     if not data:
         if moonmode.is_unknown(profile):
@@ -2299,8 +2344,17 @@ def _show_chart(db, conv, profile, facts, varga):
         return conv.messages[-2:]
     if moonmode.is_unknown(profile):
         text = f"Here's {_words(profile)['poss']} Moon chart (Chandra Lagna {facts['lagna']['sign_name']}); the birth time is unknown."
+        moon = facts.get("moon_mode", {})
+        if moon.get("sign_changes"):
+            signs = " or ".join(x["sign_name"] for x in moon["possibilities"])
+            text = f"The Moon could be in {signs} on this birth date. This chart shows one possibility because the time is unknown."
     else:
-        text = f"Here's {_words(profile)['poss']} {varga} chart — {facts['lagna']['sign_name']} lagna in D1."
+        sign = SIGN_NAMES[data["Lagna"]["sign"]]
+        text = f"Here's {_words(profile)['poss']} {varga} chart with {sign} rising."
+        if lang == "hi":
+            text = f"यह रही {varga} कुंडली। इसमें {sign} लग्न है।"
+        elif lang == "hinglish":
+            text = f"Ye rahi {varga} kundli. Isme {sign} lagna hai."
     _add_msg(db, conv, "assistant", text,
              kind="chart", meta={"varga": varga, "chart": moonmode.merge_markers(facts, data, varga),
                                  **({"chandra_lagna": True} if moonmode.is_unknown(profile) else {})})
@@ -2693,6 +2747,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         _save_prediction(db, profile, text, analysis, reply)
     _add_msg(db, conv, "assistant", reply,
              meta={"provider": provider, "fingerprint": profile.calc_fingerprint,
+                   **({"conversation_only": True} if not (analysis or retro or referenced or selected)
+                      and (social or statement_only or feedback or (route and (route.is_statement or route.is_feedback))) else {}),
                    **({"vimshottari_lookup": {"lord": lord, "accident": False}} if referenced else {}),
                    **({"reading_domain": domain} if domain else {}),
                    **({"retrospective": retro["data"]} if retro else {}),
@@ -2746,33 +2802,49 @@ def _card_consistent(reply: str, card) -> bool:
         return False
     if card.verdict == "likely" and re.search(r"not indicated|unlikely|no strong", low):
         return False
-    years = set(int(y) for y in re.findall(r"\b((?:19|20)\d{2})\b", reply))
-    if years:
-        allowed = set()
-        for key in ("start", "end"):
-            if card.range and card.range.get(key):
-                allowed.update(int(card.range[key][:4]) + d for d in (-1, 0, 1))
-        for c in card.candidates:
-            for key in ("start", "end"):
-                if c.get(key):
-                    allowed.update(int(c[key][:4]) + d for d in (-1, 0, 1))
-        if allowed and any(y not in allowed for y in years):
+    # Only the window shown to the writer supports a date. Its end is exclusive.
+    years = {int(y) for y in _YEAR_RE.findall(reply)}
+    months = {_MONTHS[m[:3].lower()] for m in _MONTH_RE.findall(reply) if m != "may"}
+    if years or months:
+        if not card.window:
             return False
-    # a month the model named must sit inside the card's range/candidates —
-    # same-year drift still contradicts the card shown beside the reply
-    months = {m[:3].lower() for m in _MONTH_RE.findall(reply)}
-    if months:
-        def _span_ok(mn: int) -> bool:
-            spans = ([(card.range["start"], card.range["end"])] if card.range else []
-                     ) + [(c["start"], c["end"]) for c in card.candidates
-                          if c.get("start") and c.get("end")]
-            for s, e in spans:
-                if int(s[5:7]) <= mn <= int(e[5:7]):
-                    return True
+        start = date.fromisoformat(card.window["start"])
+        end = date.fromisoformat(card.window["end"]) - timedelta(days=1)
+        if any(y < start.year or y > end.year for y in years):
             return False
-        if any(not _span_ok(_MONTHS[m]) for m in months if m in _MONTHS):
+        if any(not any((start.year, start.month) <= (y, m) <= (end.year, end.month)
+                       for y in range(start.year, end.year + 1)) for m in months):
             return False
     return True
+
+
+def _card_summary(card, text):
+    """A short local reply when the writer is unavailable or contradicts the calculation."""
+    hindi = bool(re.search(r"[\u0900-\u097f]", text))
+    hinglish = bool(re.search(r"\b(?:meri|mera|mujhe|kab|kaise|kya|shaadi|naukri|hogi|hoga)\b", text, re.I))
+    if not card.window or card.verdict == "not_indicated":
+        if hindi:
+            return "कुंडली से इसका समय साफ़ नहीं दिखता। इसका मतलब ये नहीं कि ऐसा हो ही नहीं सकता।"
+        if hinglish:
+            return "Kundli se iska waqt saaf nahi dikh raha. Iska matlab ye nahi ki aisa ho hi nahi sakta."
+        return "I can’t see clear timing for that in your chart. That still leaves the possibility open."
+
+    first = date.fromisoformat(card.window["start"]).strftime("%B %Y")
+    last = (date.fromisoformat(card.window["end"]) - timedelta(days=1)).strftime("%B %Y")
+    likely = card.verdict == "likely"
+    if hindi:
+        span = first if first == last else f"{first} से {last}"
+        indication = "कुछ अनुकूल संकेत हैं" if likely else "मिले-जुले संकेत हैं"
+        return f"कुंडली में {span} के लिए {indication}। इसे एक संभावना मानिए, पक्का नतीजा नहीं।"
+    if hinglish:
+        span = first if first == last else f"{first} se {last}"
+        indication = "kuch favourable" if likely else "mixed"
+        return f"{span} ke liye {indication} signs dikh rahe hain. Ise ek possibility samajhiye, guarantee nahi."
+    span = first if first == last else f"{first} to {last}"
+    if likely:
+        return f"Your chart suggests a possibility around {span}. {card.action}"
+    return f"The signs around {span} are mixed. {card.action}"
+
 
 
 def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
@@ -2791,33 +2863,32 @@ def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
                            today=today, personal_fit=_profile_fit(profile))
     except (core.TopicError, ValueError):
         return None
-    fallback = core.card_text(card)
-    note = ("The analysis produced the answer card below. Phrase it in plain, warm words "
-            "for the user: keep the verdict and the dates exactly as given, at most 100 words, "
-            "no planet names, house numbers, jargon or new timings.\n\n" + fallback)
-    reply = None
-    try:
-        reply, provider = providers.generate(history, facts=facts, analysis=None,
-                                             context_note=note, on_delta=on_delta,
-                                             allow_external=_external_ok(profile),
-                                             routing_seconds=routing_seconds)
-    except Exception:
-        provider = "offline"
-    if reply == providers.OFFLINE_MESSAGE:
-        reply = None
-    if not reply or not _card_consistent(reply, card):
+    note = ("Use this computed reading as evidence only. Preserve its uncertainty and dates. "
+            "Answer the actual question in 2–5 short sentences. No labels, scores or generic advice. "
+            "A missing window means timing is unclear, never that the event is impossible or the "
+            "relationship is weak. Skip unrelated advice. Do not add new dates.\n" + core.card_text(card))
+    recent = [m["content"] for m in providers._prompt_history(history) if m["role"] == "user"]
+    remembered = memory.relevant(memory.saved(conv.messages, profile.calc_fingerprint), domain, focus, recent)
+    for _ in range(2):
         try:
-            retry, provider2 = providers.regenerate_with_issues(
-                history, facts, None, reply or "",
-                ["Keep the card's verdict and dates exactly; do not add new timings or jargon."],
-                context_note=note, allow_external=_external_ok(profile),
-                routing_seconds=routing_seconds)
-            if retry and retry != providers.OFFLINE_MESSAGE and _card_consistent(retry, card):
-                reply, provider = retry, provider2
+            reply, provider = _generate_reply(conv, profile, facts, birth, today, history, note=note,
+                                              remembered=remembered, domain=domain, routing_seconds=routing_seconds)
         except Exception:
-            pass
-    if not reply or not _card_consistent(reply, card):
-        reply, provider = fallback, "core"
+            log.exception("Unable to phrase computed reading")
+            reply, provider = _card_summary(card, focus), "core"
+            break
+        if provider == "offline":
+            reply, provider = _card_summary(card, focus), "core"
+            break
+        if reply and _card_consistent(reply, card):
+            break
+        note += "\nTry again. Keep the computed verdict and stay within the supplied dates."
+    else:
+        reply, provider = _card_summary(card, focus), "core"
+    reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
+    if on_delta:
+        for chunk in _reply_chunks(reply):
+            on_delta(chunk)
     notes = card.details.get("notes") if isinstance(card.details, dict) else None
     meta = {"provider": provider, "fingerprint": profile.calc_fingerprint,
             "card": {"topic": card.label, "verdict": card.verdict, "window": card.window,

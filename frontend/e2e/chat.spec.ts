@@ -83,7 +83,8 @@ test("existing accounts accept service terms once, without an AI toggle", async 
   await expect(panel).toHaveCount(0);
   expect(accepted).toBe(true);
   await expect(page.getByPlaceholder(/ask anything/i)).toBeEnabled();
-  await page.locator("header button.rounded-full").click();
+  await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByText("Privacy and data", { exact: true }).click();
   await expect(page.getByRole("button", { name: /external AI/i })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "terms and conditions", exact: true })).toBeVisible();
 });
@@ -98,39 +99,17 @@ test("signup includes AI processing in one required terms agreement", async ({ p
   await expect(page.locator("form").getByRole("button", { name: "Create account", exact: true }).last()).toBeDisabled();
 });
 
-test("scorecard separates abstentions and records an event outside the window as a miss", async ({ page }) => {
-  await page.route("**/api/chat/history", route => route.fulfill({ json: [message(1, "assistant", "Welcome")] }));
-  let reported = false;
-  const record = { id: 21, domain: "career", question: "Will I get a promotion?", forecast: "event_indicated",
-    success_criteria: "A formal promotion takes effect within 2020-02-01 to 2020-02-28.",
-    window_start: "2020-02-01", window_end: "2020-02-28", convergence: "3/4 Strong rule agreement",
-    created_at: "2020-01-01", outcome_at: null };
-  await page.route("**/api/predictions", route => route.fulfill({ json: {
-    predictions: [{ ...record, outcome: reported ? "outside_window" : null }],
-    aggregate: { total: 1, happened: 0, partly: 0, did_not: 0, unsure: 0, pending: reported ? 0 : 1 },
-    scorecard: { total_analyses: 2, issued_forecasts: 1, abstentions: 1, prospective_forecasts: 1,
-      matured: 1, scored: reported ? 1 : 0, hits: 0, misses: reported ? 1 : 0, partial: 0, unresolved: reported ? 0 : 1 },
-  } }));
-  await page.route("**/api/predictions/21/outcome", route => {
-    expect(route.request().postDataJSON()).toEqual({ outcome: "happened", event_date: "2020-03-01" });
-    reported = true;
-    return route.fulfill({ json: { id: 21, outcome: "outside_window" } });
-  });
+test("chat keeps forecast cards and action buttons out of the consultation", async ({ page }) => {
+  await page.route("**/api/chat/history", route => route.fulfill({ json: [{
+    ...message(1, "assistant", "We can talk about work."),
+    meta: { card: { topic: "Career", verdict: "mixed", confidence: "low", why: [] },
+      followup: { options: ["It happened"] } },
+  }] }));
   await page.goto("/chat");
-  await expect(page.getByText("Welcome", { exact: true })).toBeVisible();
-  await page.locator("header button.rounded-full").click();
-  await page.getByRole("button", { name: /my predictions/i }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("region", { name: "Prediction scorecard" })).toBeVisible();
-  await expect(dialog.getByText(record.success_criteria)).toBeVisible();
-  await dialog.getByLabel("Report the outcome").selectOption("happened");
-  await expect(dialog.getByRole("button", { name: "Save outcome" })).toBeDisabled();
-  await dialog.getByLabel("Date the event occurred").fill("2020-03-01");
-  await dialog.getByRole("button", { name: "Save outcome" }).click();
-  await expect(dialog.locator("span").filter({ hasText: /^Outside the window$/ })).toBeVisible();
-  expect(reported).toBe(true);
+  await expect(page.getByText("We can talk about work.")).toBeVisible();
+  await expect(page.getByText(/Reading details|Second opinion|It happened|Low confidence/)).toHaveCount(0);
+  await expect(page.getByText(/Namaste/)).toHaveCount(0);
 });
-
 
 test("chat hides rule-agreement footers while preserving the reading", async ({ page }) => {
   await page.route("**/api/chat/history", route => route.fulfill({ json: [{
@@ -186,11 +165,12 @@ test("forecast evidence tables fit a mobile chat bubble", async ({ page }) => {
 });
 
 
-test("career matching keeps the recommendation in the chat and sources in expandable evidence", async ({ page }) => {
+test("career evidence is available only for an explicit detail request", async ({ page }) => {
   await page.route("**/api/chat/history", route => route.fulfill({
     json: [{
       ...message(1, "assistant", "BI analyst is the strongest fit from your shortlist."),
       meta: {
+        expanded: true,
         career_result: {
           leader: "BI analyst",
           roles: [{ title: "BI analyst", code: "15-2051.01", matched: ["SQL"], preferred: [],
@@ -206,4 +186,42 @@ test("career matching keeps the recommendation in the chat and sources in expand
   await page.getByText("Career comparison evidence").click();
   await expect(page.getByText("Experience mentioned · SQL")).toBeVisible();
   await expect(page.getByRole("link", { name: "Occupation profile" })).toHaveAttribute("href", /15-2051\.01$/);
+});
+
+test("birth setup checks dates and supports an unknown time before saving", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 670 });
+  let saved: Record<string, unknown> | undefined;
+  await page.route("**/api/auth/me", route => route.fulfill({ json: {
+    id: 1, email: "test@example.com", display_name: "Tester", has_profile: !!saved, email_verified: true,
+  } }));
+  await page.route("**/api/geo/search?*", route => route.fulfill({ json: [
+    { name: "Pune", state: "Maharashtra", country: "India", latitude: 18.52, longitude: 73.85 },
+  ] }));
+  await page.route("**/api/profiles", route => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { ...saved, offset_source: "tzdb" } });
+  });
+  await page.route("**/api/chat/history", route => route.fulfill({ json: [] }));
+  await page.goto("/chat");
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  await page.getByPlaceholder(/day/i).fill("31");
+  await page.locator("select").selectOption("2");
+  await page.getByPlaceholder(/year/i).fill("1990");
+  await next.click();
+  await expect(page.getByRole("alert").filter({ hasText: /check the birth date/i })).toBeVisible();
+  await page.getByPlaceholder(/day/i).fill("12");
+  await next.click();
+  await page.locator("select").selectOption("unknown");
+  await expect(page.getByLabel(/hour/i)).toHaveCount(0);
+  await next.click();
+  await page.getByPlaceholder(/birth place/i).fill("Pune");
+  await page.getByRole("button", { name: /^Pune/ }).click();
+  await page.getByRole("button", { name: "Edit Time is unknown" }).click();
+  await next.click();
+  await next.click();
+  expect(saved).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.getByPlaceholder(/ask anything/i)).toBeVisible();
+  expect(saved).toMatchObject({ birth_time_precision: "unknown", day: 12, month: 2, place_name: "Pune" });
 });

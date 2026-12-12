@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
 
@@ -20,7 +20,7 @@ from .auth import (
     consume_auth_token, create_token, current_user, hash_password, issue_auth_token,
     verify_password,
 )
-from .chat import memory, orchestrator
+from .chat import memory, orchestrator, safety, services
 from .llm import providers
 from .config import settings
 from .policy import TERMS_VERSION
@@ -231,7 +231,14 @@ def _now() -> datetime:
 @app.get("/api/auth/me")
 def me(user: User = Depends(current_user)):
     p = _active_profile(user)
-    return {"id": user.id, "email": user.email, "display_name": user.display_name,
+    # Preview today's balance without creating a grant on a read-only request.
+    balance = _credit_balance(object_session(user), user.id)
+    free = (balance.free_credits if balance and balance.last_grant_day and balance.last_grant_day >= _utc_day()
+            else settings.DAILY_FREE_CREDITS)
+    return {"profiles": [_profile_item(profile, p.id if p else None) for profile in user.profiles],
+            "credits_remaining": free + (balance.paid_credits if balance else 0),
+            "question_cost": settings.QUESTION_COST_CREDITS,
+            "id": user.id, "email": user.email, "display_name": user.display_name,
             "has_profile": p is not None,
             "active_profile_id": p.id if p else None,
             "is_admin": _is_admin(user),
@@ -456,7 +463,7 @@ def _require_profile(user: User) -> BirthProfile:
     if p is None:
         raise HTTPException(428, "birth profile required")
     if (p.relation or "self") != "self" and not p.permission_confirmed_at:
-        raise HTTPException(409, "Confirm permission for this birth profile in the chart dashboard.")
+        raise HTTPException(409, "Confirm permission for this birth profile in account settings.")
     return p
 
 
@@ -755,8 +762,14 @@ def _credits_total(row: CreditBalance | None) -> int:
 def _ensure_daily_credits(db: Session, user_id: int) -> CreditBalance:
     """Lazily grant today's free credits. Any previous free remainder expires;
     paid credits are never touched by the daily cycle."""
-    row = _credit_balance(db, user_id, create=True)
     today = _utc_day()
+    row = _credit_balance(db, user_id)
+    if not row or not row.last_grant_day or row.last_grant_day < today:
+        # Serialize first grants even before the account has a balance row.
+        db.query(User.id).filter_by(id=user_id).with_for_update().one()
+        row = db.get(CreditBalance, user_id, populate_existing=True, with_for_update=True)
+        if row is None:
+            row = _credit_balance(db, user_id, create=True)
     if row.last_grant_day == today or (row.last_grant_day and row.last_grant_day > today):
         return row
     if int(row.free_credits or 0) > 0:
@@ -789,9 +802,10 @@ def _check_question_credits(db: Session, user_id: int):
 
 
 def _charge_question_credits(db: Session, user_id: int) -> int:
-    """Charge a successful answer, free bucket first. The check/charge race is
-    acceptable for the pilot, as it was for the daily-count prototype."""
-    row = _ensure_daily_credits(db, user_id)
+    """Debit the locked balance, free bucket first, in the message transaction."""
+    row = db.get(CreditBalance, user_id)
+    if _credits_total(row) < settings.QUESTION_COST_CREDITS:
+        raise HTTPException(429, detail=_credits_limit_detail())
     cost = settings.QUESTION_COST_CREDITS
     free_charge = min(int(row.free_credits or 0), cost)
     if free_charge:
@@ -803,15 +817,16 @@ def _charge_question_credits(db: Session, user_id: int) -> int:
         row.paid_credits = int(row.paid_credits or 0) - paid_charge
         _record_credit_tx(db, user_id, "question_charge", -paid_charge, "paid", row,
                           "successful chat answer")
-    db.commit()
     return cost
 
 
-def _assistant_failure(messages: list[Message]) -> bool:
-    """Provider failure notices are persisted as assistant text by the offline
-    fallback; they are not successful answers and must not consume quota."""
+def _nonbillable_reply(messages: list[Message]) -> bool:
+    """Setup, navigation, and provider failures do not consume a reading."""
     assistant = next((m for m in reversed(messages) if m.role == "assistant"), None)
-    if assistant is None:
+    if assistant is None or assistant.kind == "private":
+        return True
+    meta = json.loads(assistant.meta_json or "{}")
+    if meta.get("service_free") or meta.get("clarifying") or meta.get("conversation_only"):
         return True
     text = (assistant.content or "").strip()
     return text in {
@@ -820,9 +835,18 @@ def _assistant_failure(messages: list[Message]) -> bool:
     } or text.startswith("Accept the updated service terms to use AI chat.")
 
 
-@app.get("/api/chat/history", response_model=list[MessageOut])
-def chat_history(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def _chat_profile(user: User, expected_id: int | None) -> BirthProfile:
+    """Reject a stale tab before reading, charging or clearing another person's chat."""
     p = _require_profile(user)
+    if expected_id is not None and p.id != expected_id:
+        raise HTTPException(409, "The active profile changed. Reload the conversation before continuing.")
+    return p
+
+
+@app.get("/api/chat/history", response_model=list[MessageOut])
+def chat_history(user: User = Depends(current_user), db: Session = Depends(get_db),
+               profile_id: int | None = None):
+    p = _chat_profile(user, profile_id)
     conv = _profile_conversation(db, p)
     if conv.state == "cal_intro":
         orchestrator.start_conversation(db, conv, p)
@@ -838,25 +862,65 @@ def chat_history(user: User = Depends(current_user), db: Session = Depends(get_d
     return [_msg_out(m, ratings.get(m.id, 0)) for m in conv.messages]
 
 
+def _replay(conv, turn_id):
+    if not turn_id:
+        return []
+    return [m for m in conv.messages if turn_id in (m.meta_json or "")
+            and json.loads(m.meta_json).get("turn_id") == turn_id]
+
+
+def _prepare_turn(db, conv, profile, body):
+    free = (orchestrator.is_prediction_followup_reply(conv, body.text)
+            or services.free_command(body.text) or memory.is_recall(body.text)
+            or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
+            or _replay(conv, body.turn_id))
+    if free:
+        _ensure_daily_credits(db, profile.user_id)
+    else:
+        _check_question_credits(db, profile.user_id)
+
+
+def _complete_turn(db, conv, profile, body, on_delta=None):
+    if previous := _replay(conv, body.turn_id):
+        return previous
+    followup = orchestrator.is_prediction_followup_reply(conv, body.text)
+    messages = orchestrator.handle_message(db, conv, profile, body.text, on_delta=on_delta)
+    # The calculation is complete before taking the account lock. PostgreSQL
+    # serializes debits here. On SQLite the message flush already holds a write lock.
+    balance = (db.query(CreditBalance).filter_by(user_id=profile.user_id)
+               .populate_existing().with_for_update().one())
+    if body.turn_id:
+        # Check only for a concurrent copy committed since preparation.
+        duplicate = (db.query(Message.id).filter(
+            Message.conversation_id == conv.id,
+            Message.meta_json.contains(body.turn_id, autoescape=True)
+        ).first())
+        if duplicate:
+            db.expire(conv, ["messages"])
+        if duplicate and (previous := _replay(conv, body.turn_id)):
+            db.rollback()
+            return previous
+        for m in messages:
+            m.meta_json = json.dumps({**json.loads(m.meta_json or "{}"), "turn_id": body.turn_id})
+    if not followup and not _nonbillable_reply(messages):
+        _charge_question_credits(db, balance.user_id)
+    db.commit()
+    return messages
+
+
 @app.post("/api/chat/send", response_model=list[MessageOut])
 @app.post("/api/interpret", response_model=list[MessageOut])
 def chat_send(body: ChatIn, response: Response, user: User = Depends(current_user),
               db: Session = Depends(get_db)):
     _require_ai_terms(user)
-    p = _require_profile(user)
+    p = _chat_profile(user, body.profile_id)
     _rate_limit(user.id)
     conv = _profile_conversation(db, p)
     if conv.state == "cal_intro":
         orchestrator.start_conversation(db, conv, p)
         db.refresh(conv)
-    followup_answer = orchestrator.is_prediction_followup_reply(conv, body.text)
-    if followup_answer:
-        _ensure_daily_credits(db, user.id)
-    else:
-        _check_question_credits(db, user.id)
-    new_msgs = orchestrator.handle_message(db, conv, p, body.text)
-    if not followup_answer and not _assistant_failure(new_msgs):
-        _charge_question_credits(db, user.id)
+    _prepare_turn(db, conv, p, body)
+    new_msgs = _complete_turn(db, conv, p, body)
     response.headers["X-Credits-Remaining"] = str(_credits_remaining(db, user.id))
     return [_msg_out(m) for m in new_msgs]
 
@@ -869,7 +933,7 @@ def _save_user_message_after_failure(db: Session, conv_id: int | None, text: str
     try:
         db.rollback()
         conv = db.get(Conversation, conv_id)
-        if conv is not None:
+        if conv is not None and not orchestrator.services.match_turn(conv, text):
             orchestrator._add_msg(db, conv, "user", text)
             db.commit()
     except Exception:
@@ -887,7 +951,7 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
     {"type":"delta"}, then one {"type":"done","messages":[...]} (authoritative;
     may differ from the streamed text) or {"type":"error"}."""
     _require_ai_terms(user)
-    p = _require_profile(user)
+    p = _chat_profile(user, body.profile_id)
     _rate_limit(user.id)
     user_id, profile_id, text = user.id, p.id, body.text
     # Check before accepting the stream. This request-scoped session only
@@ -897,11 +961,7 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
     if conv.state == "cal_intro":
         orchestrator.start_conversation(request_db, conv, p)
         request_db.refresh(conv)
-    followup_answer = orchestrator.is_prediction_followup_reply(conv, text)
-    if followup_answer:
-        _ensure_daily_credits(request_db, user_id)
-    else:
-        _check_question_credits(request_db, user_id)
+    _prepare_turn(request_db, conv, p, body)
     events: queue.Queue = queue.Queue()
 
     def work():
@@ -917,13 +977,13 @@ def chat_stream(body: ChatIn, user: User = Depends(current_user)):
             if conv.state == "cal_intro":
                 orchestrator.start_conversation(db, conv, prof)
                 db.refresh(conv)
-            new_msgs = orchestrator.handle_message(
-                db, conv, prof, text,
-                on_delta=lambda t: events.put({"type": "delta", "text": t}))
-            if not followup_answer and not _assistant_failure(new_msgs):
-                _charge_question_credits(db, user_id)
+            new_msgs = _complete_turn(db, conv, prof, body,
+                                      on_delta=lambda t: events.put({"type": "delta", "text": t}))
             events.put({"type": "done", "messages": [_msg_out(m) for m in new_msgs],
                         "credits_remaining": _credits_remaining(db, user_id)})
+        except HTTPException as exc:
+            db.rollback()
+            events.put({"type": "error", "status": exc.status_code, "detail": exc.detail})
         except Exception:
             log.exception("chat stream failed")
             _save_user_message_after_failure(db, conv_id, text)
@@ -1016,12 +1076,13 @@ def _prediction_rows(db: Session, profile_ids: list[int]) -> list[dict]:
 
 
 @app.post("/api/chat/reset")
-def chat_reset(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def chat_reset(user: User = Depends(current_user), db: Session = Depends(get_db),
+               profile_id: int | None = None):
     """Clear the conversation. Calibration answers are NOT wiped for a chart
     that is pending or failed — otherwise restarting would re-ask the same
     checks and a user could simply answer differently. Only a material birth
     detail edit (or an adopted rectified time) starts calibration over."""
-    p = _require_profile(user)
+    p = _chat_profile(user, profile_id)
     conv = _profile_conversation(db, p)
     for m in list(conv.messages):
         db.delete(m)
@@ -1257,6 +1318,11 @@ if os.path.isdir(_FRONTEND_DIR):
     def spa(full_path: str):
         if full_path.startswith("api/"):
             return Response(status_code=404)
+        # Old bookmarks and cached links should resume the consultation.
+        if full_path.rstrip("/").removesuffix(".html") in {
+            "dashboard", "coverage", "matching", "muhurta", "prashna", "varshaphala", "predictions",
+        }:
+            return RedirectResponse("/chat")
         root = os.path.abspath(_FRONTEND_DIR)
         cand = os.path.abspath(os.path.join(root, full_path or "index.html"))
         if os.path.commonpath([root, cand]) != root:       # path traversal guard

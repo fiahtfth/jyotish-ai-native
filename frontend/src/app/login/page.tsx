@@ -32,7 +32,7 @@ export default function Login() {
         ? await api.login(email, password)
         : await api.register(email, password, name, agreed, adult);
       setToken(r.access_token);
-      router.replace(mode === "login" ? "/chat" : "/birth");
+      router.replace("/chat");
     } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   }
 

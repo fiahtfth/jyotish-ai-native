@@ -45,6 +45,10 @@ _CHILD_TIMING = re.compile(
     r"\bwhen\b.{0,30}\b(?:have|get|conceive|expect|welcome|blessed with)\b.{0,15}"
     r"\b(?:a |an |our |another |my )?(?:child|baby|kid|son|daughter|first child)\b"
     r"|\bwhen will (?:my|our|the) (?:child|baby) be born\b|\bsantan(?:\s+\w+)? kab\b|संतान .{0,15}कब", re.I)
+_SPOUSE_HEALTH = re.compile(
+    r"(?:\b(?:husband|wife|spouse|pati|patni)\b|पति|पत्नी)(?:[^.!?।]{0,40}?)"
+    r"(?:\b(?:health|sehat|tabiyat|swasthya|umr|umar|lifespan|longevity)\b|सेहत|स्वास्थ्य|तबीयत|उम्र|आयु)"
+    r"|\b(?:health|lifespan|longevity) of (?:my )?(?:husband|wife|spouse)\b", re.I)
 _DEATH = re.compile(
     r"\b(?:lifespan|life span|longevity|life expectancy|age (?:of|at) death|time of death|date of death|"
     r"aayu|ayu yog|mrityu|maut kab|kab (?:marunga|marungi|marega|maregi|mar jayega|mar jaunga))\b"
@@ -91,6 +95,22 @@ def private_reply(text: str, *, minor: bool = False) -> str | None:
                 "lifespan topics. A parent, teacher or doctor you trust is the right person for those. "
                 "I'm happy to talk about studies, interests and strengths, which the chart can speak to "
                 "as natural aptitudes.")
+    if _SPOUSE_HEALTH.search(text):
+        lifespan = _DEATH.search(text) or re.search(r"\b(?:age|umar|umr)\b|उम्र|आयु", text, re.I)
+        if hindi:
+            age = " या उनकी उम्र कितनी होगी" if lifespan else ""
+            return (f"आपके जीवनसाथी की सेहत कैसी रहेगी{age}, यह कुंडली से नहीं बताया जा सकता। "
+                    "अगर उनकी तबीयत को लेकर कोई खास चिंता है, तो डॉक्टर से उस बारे में बात करना बेहतर होगा।")
+        if re.search(r"\b(?:pati|patni|mere|meri|kaisi|kaisa|kaise|sehat|umar|umr|tabiyat)\b", text, re.I):
+            age = " ya umar" if lifespan else ""
+            return (f"Kundli se aapke partner ki sehat{age} ka andaza nahi lagaya ja sakta. "
+                    "Agar unki tabiyat ko lekar koi khaas chinta hai, toh doctor se us baare mein baat kijiye.")
+        who = re.search(r"\b(husband|wife|spouse)\b", text, re.I).group().lower()
+        age = " or how long they’ll live" if lifespan else ""
+        correction = "I understand you’re already married. " if re.search(
+            r"\bi(?: am|['’]m) already married\b", text, re.I) else ""
+        return (f"{correction}A chart can’t predict your {who}’s health{age}. "
+                "If you’ve noticed a change, it’s worth talking it over with a doctor.")
     if _DEATH.search(text):
         if hindi:
             return ("मैं किसी की मृत्यु या आयु का अनुमान नहीं लगाता, और कुंडली से यह जाना भी नहीं जा सकता। "

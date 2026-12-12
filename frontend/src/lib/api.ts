@@ -22,6 +22,9 @@ export type ClassicalAudit = {
   tables: { title: string; columns: string[]; rows: string[][] }[];
 };
 export type MsgMeta = {
+  pdf_profile_id?: number;
+  profile_choices?: number[];
+  add_profile?: boolean;
   options?: string[];
   notice?: string;                 // short non-conversational note shown above a reply
   followup_id?: number | string;   // prediction follow-up options
@@ -50,6 +53,10 @@ export type Msg = {
   created_at: string;
 };
 export type Me = {
+  active_profile_id?: number;
+  profiles?: ProfileItem[];
+  credits_remaining?: number;
+  question_cost?: number;
   id: number; email: string; display_name: string; has_profile: boolean;
   llm_consent: boolean; email_verified: boolean; ai_terms_required: boolean; terms_version: string | null;
   age_confirmed?: boolean; ai_processing_enabled?: boolean; email_delivery?: boolean;
@@ -159,12 +166,12 @@ export type StreamResult = { messages: Msg[]; creditsRemaining: number | null };
 
 // POST /api/chat/stream — SSE over fetch. Calls onDelta for each text delta and
 // resolves with the authoritative messages from the final "done" event.
-export async function streamSend(text: string, onDelta: (t: string) => void): Promise<StreamResult> {
+export async function streamSend(text: string, onDelta: (t: string) => void, profileId?: number): Promise<StreamResult> {
   const r = await fetch(API + "/api/chat/stream", {
     method: "POST",
     cache: "no-store",
     headers: { "content-type": "application/json", accept: "text/event-stream", ...authHeaders() },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, profile_id: profileId, turn_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
   });
   await failIfBad(r);
   if (!r.body) throw new StreamBroken("No response stream. Reload the conversation to check your message.");
@@ -172,7 +179,7 @@ export async function streamSend(text: string, onDelta: (t: string) => void): Pr
   try {
     return await readStream(r.body, onDelta);
   } catch (e) {
-    throw e instanceof StreamBroken || e instanceof StreamServerError ? e : new StreamBroken(e instanceof Error ? e.message : "stream broken");
+    throw e instanceof ApiError || e instanceof StreamBroken || e instanceof StreamServerError ? e : new StreamBroken(e instanceof Error ? e.message : "stream broken");
   }
 }
 
@@ -188,7 +195,7 @@ async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string)
       .map(l => l.slice(5).replace(/^ /, ""))
       .join("\n");
     if (!data) return;
-    let ev: { type?: string; text?: unknown; messages?: Msg[]; detail?: string; credits_remaining?: unknown };
+    let ev: { status?: number; type?: string; text?: unknown; messages?: Msg[]; detail?: string; credits_remaining?: unknown };
     try { ev = JSON.parse(data); } catch { return; }
     if (ev.type === "delta" && typeof ev.text === "string") onDelta(ev.text);
     else if (ev.type === "done") {
@@ -196,7 +203,8 @@ async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string)
         messages: ev.messages || [],
         creditsRemaining: typeof ev.credits_remaining === "number" ? ev.credits_remaining : null,
       };
-    } else if (ev.type === "error") throw new StreamServerError(ev.detail || "stream error");
+    } else if (ev.type === "error" && ev.status === 429) throw new ApiError(ev.detail || "Limit reached", 429);
+    else if (ev.type === "error") throw new StreamServerError(ev.detail || "stream error");
   };
 
   try {
@@ -241,11 +249,11 @@ export const api = {
   activateProfile: (id: number) => req<ProfileItem>(`/api/profiles/${id}/activate`, { method: "POST" }),
   profilePermission: (id: number, permission_confirmed: boolean) => req<ProfileItem>(`/api/profiles/${id}/permission`, {
     method: "PUT", body: JSON.stringify({ permission_confirmed }) }),
-  history: () => req<Msg[] | { messages: Msg[] }>("/api/chat/history"),
+  history: (id?: number) => req<Msg[] | { messages: Msg[] }>(`/api/chat/history${id ? "?profile_id=" + id : ""}`),
   send: (text: string) => req<Msg[]>("/api/chat/send", { method: "POST", body: JSON.stringify({ text }) }),
   synthesizePersonality: (text: string, lang: "en" | "hi") => req<{ synthesis: string | null }>(
     "/api/personality/synthesize", { method: "POST", body: JSON.stringify({ text, lang }) }),
-  resetChat: () => req("/api/chat/reset", { method: "POST" }),
+  resetChat: (id: number) => req(`/api/chat/reset?profile_id=${id}`, { method: "POST" }),
   chart: (v: string) => req(`/api/chart/${v}`),
   chartDashboard: (date = "") => req<ChartDashboard>(`/api/chart-dashboard${date ? `?as_of=${encodeURIComponent(date)}` : ""}`),
   chartTransits: (start: string, end: string, planet: string) => req<ChartTransits>(
@@ -389,8 +397,9 @@ export const apiExtra = {
   prashna: (b: { question_type: string; latitude?: number; longitude?: number; place_name?: string }) =>
     req<PrashnaResult>("/api/prashna", { method: "POST", body: JSON.stringify(b) }),
   reportViews: () => req<ReportViews>("/api/report-views"),
-  downloadPdf: async () => {
-    const r = await fetch(API + "/api/report.pdf", { cache: "no-store", headers: authHeaders() });
+  downloadPdf: async (profileId?: number) => {
+    const url = API + "/api/report.pdf" + (profileId ? "?profile_id=" + profileId : "");
+    const r = await fetch(url, { cache: "no-store", headers: authHeaders() });
     await failIfBad(r);
     await saveFile(await r.blob(), "kundli.pdf");
   },

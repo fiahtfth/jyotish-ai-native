@@ -106,9 +106,9 @@ export default function Dashboard() {
     setKp(undefined);
     setViews(undefined);
     setVarga("D1");
-    apiExtra.reportViews().then(setViews).catch(() => {});
     await load(async () => {
       await api.activateProfile(id);
+      setViews(await apiExtra.reportViews());
       setProfiles(await api.listProfiles());
       const result = await api.chartDashboard();
       setData(result);
@@ -126,7 +126,7 @@ export default function Dashboard() {
           <h1 className="mt-2 font-serif-astro text-3xl sm:text-4xl">Chart dashboard</h1>
           {data && <p className="mt-1 text-sm text-muted">{data.settings.birth_datetime_local} · {data.settings.place}</p>}
         </div>
-        <div className="flex gap-4 text-sm">
+        <div className="flex flex-wrap gap-4 text-sm">
           <Link href="/matching" className="text-accent hover:underline">Matching</Link>
           <Link href="/muhurta" className="text-accent hover:underline">Muhurta</Link>
           <Link href="/varshaphala" className="text-accent hover:underline">Varshaphala</Link>

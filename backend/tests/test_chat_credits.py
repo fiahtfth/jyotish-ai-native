@@ -6,7 +6,7 @@ import pytest
 
 from app.config import settings
 from app.db import CreditBalance, CreditTransaction, Message, PredictionRecord, SessionLocal, User, _utcnow
-from tests.test_jyotish import client, register_and_profile, _parse_sse  # noqa: F401
+from tests.test_jyotish import client, register_and_profile, _parse_sse, _reset_auth_throttle  # noqa: F401
 
 
 @pytest.fixture
@@ -205,3 +205,76 @@ def test_data_export_includes_credit_records(credits):
     assert (exported["free"], exported["paid"], exported["last_grant_day"]) == (20, 0, _today().isoformat())
     assert [(t["kind"], t["amount"], t["bucket"]) for t in exported["transactions"]] == [
         ("daily_grant", 30, "free"), ("question_charge", -10, "free")]
+
+
+def test_chat_profile_and_credit_preview_protect_stale_tabs(credits):
+    from tests.test_jyotish import ARJUN
+    h = register_and_profile()
+    account = client.get("/api/auth/me", headers=h).json()
+    first = account["active_profile_id"]
+    assert account["credits_remaining"] == 30 and account["question_cost"] == 10
+    assert _balance(h) is None
+    partner = client.post("/api/profiles", headers=h, json={
+        **ARJUN, "display_name": "Partner", "relation": "spouse", "permission_confirmed": True,
+    }).json()
+    assert partner["id"] != first
+    assert _post("What is my Moon sign?", h).status_code == 200
+    account = client.get("/api/auth/me", headers=h).json()
+    assert account["credits_remaining"] == 20
+    assert [p["display_name"] for p in account["profiles"] if p["is_active"]] == ["Partner"]
+    for route in ("send", "stream"):
+        assert client.post(f"/api/chat/{route}", json={"text": "Hello", "profile_id": first},
+                           headers=h).status_code == 409
+    assert client.get(f"/api/chat/history?profile_id={first}", headers=h).status_code == 409
+    assert client.post(f"/api/chat/reset?profile_id={first}", headers=h).status_code == 409
+    assert len(client.get("/api/chat/history", headers=h).json()) == 2
+    assert _balance(h)[0] == 20
+
+
+def test_clarification_and_private_boundary_are_free(credits):
+    h = register_and_profile()
+    assert _post("My married life", h).json()[-1]["meta"]["clarifying"]
+    assert _balance(h)[0] == 30
+    text = "I am already married in 2017. How will be my husband health and age as per the kundli"
+    assert _parse_sse(_post(text, h, stream=True))[-1]["credits_remaining"] == 30
+    assert _post("When will I get a job?", h).headers["x-credits-remaining"] == "20"
+    for _ in range(2):
+        assert _post("What is my Moon sign?", h).status_code == 200
+    assert _balance(h)[0] == 0
+    assert _post(text, h).json()[-1]["kind"] == "private"
+    assert _parse_sse(_post(text, h, stream=True))[-1]["credits_remaining"] == 0
+
+
+def test_turn_replay_across_endpoints_after_last_credit(credits):
+    h = register_and_profile()
+    for _ in range(2):
+        _post("What is my Moon sign?", h)
+    body = {"text": "What is my Moon sign?", "turn_id": "unique-client-turn-12345"}
+    first = client.post("/api/chat/send", json=body, headers=h)
+    assert first.headers["x-credits-remaining"] == "0"
+    replay = _parse_sse(client.post("/api/chat/stream", json=body, headers=h))[-1]
+    assert [m["id"] for m in first.json()] == [m["id"] for m in replay["messages"]]
+    assert len(client.get("/api/chat/history", headers=h).json()) == 6
+    assert [r[0] for r in _txs(h)].count("question_charge") == 3
+
+
+def test_failure_between_calculation_and_debit_rolls_back_reading(credits, monkeypatch):
+    from app import main
+    h = register_and_profile()
+
+    def fail(*args):
+        raise RuntimeError("debit interrupted")
+
+    monkeypatch.setattr(main, "_charge_question_credits", fail)
+    result = _parse_sse(_post("What is my Moon sign?", h, stream=True))
+    assert result[-1]["type"] == "error"
+    history = client.get("/api/chat/history", headers=h).json()
+    assert [m["role"] for m in history] == ["user"]
+    assert _balance(h)[0] == 30
+
+
+def test_social_and_recall_do_not_charge_but_year_outlook_does(credits):
+    h = register_and_profile()
+    for message in ("hello", "thanks", "What do you remember about me?"):
+        assert _post(message, h).headers["x-credits-remaining"] == "30"
+    assert _post("How will 2027 be for me?", h).headers["x-credits-remaining"] == "20"

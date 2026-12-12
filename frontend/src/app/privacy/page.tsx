@@ -56,8 +56,9 @@ export default function Privacy() {
           <li>Birth details: date, time, place and coordinates of birth, used to calculate your chart.</li>
           <li>Your conversations, your feedback on readings and any outcomes you report, and key details the chat remembers from what you share. Those details are stored with the conversation for the selected birth profile.</li>
           <li>Optional gender, if you add it (used only for compatibility matching).</li>
-          <li>Places you choose for muhurta and prashna calculations. On the website you can instead share your device&apos;s location for a prashna chart; it is used for that calculation and is not saved to your account. The Android app does not request device location.</li>
-          <li>Credit records: the free credits granted to your account and the credits used when a question is answered.</li>
+          <li>Places you type for Panchang, muhurta and Prashna are saved in that conversation.</li>
+          <li>For a one-time match, wait for the matching prompts before entering the other person’s birth details. Dates and times entered at those prompts are held temporarily in server memory. The chat saves the result and hides those birth details. A saved family profile stays on your account.</li>
+          <li>Credit records: the free credits granted to your account and the credits used for readings. Setup, clarifications and private safety replies are free.</li>
           <li>Birth profiles of family members and friends are stored under your account on your assurance that you have their permission. If they are under 18, you confirm you are their parent or guardian. Accounts are for people aged 18 or older.</li>
           <li>Shared birth profiles require your confirmation that you have permission to use those details. The optional forecast follow-up setting controls whether the chat asks you to report outcomes.</li>
         </ul>
@@ -78,10 +79,10 @@ export default function Privacy() {
 
         <h2 className="text-xl font-semibold">{t("privRights")}</h2>
         <ul className="list-disc pl-6 space-y-1">
-          <li>Download everything we hold about you: chat menu → “Download my data”.</li>
-          <li>Ask “What do you remember about me?” to see key details saved from your current conversation. Restarting the conversation clears those notes with the messages.</li>
-          <li>Withdraw consent for AI processing without deleting your account: the button above, or chat menu → “Withdraw AI consent”.</li>
-          <li>Delete your account: chat menu → “Delete account”.</li>
+          <li>Download everything we hold about you: Account settings → Privacy and data → “Download my data”.</li>
+          <li>Ask “What do you remember about me?” to see key details saved from your current conversation. Deleting a conversation clears those notes with the messages. Birth details and saved milestones remain.</li>
+          <li>Withdraw consent for AI processing without deleting your account: the button above, or Account settings → Privacy and data → “Withdraw AI consent”.</li>
+          <li>Delete your account: Account settings → Privacy and data → “Delete account”.</li>
           <li>For complaints or anything else, contact the grievance officer: {GRIEVANCE}.</li>
         </ul>
 

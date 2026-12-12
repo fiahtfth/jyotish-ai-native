@@ -6,6 +6,7 @@ const password = "E2e-pass-12345";
 test.describe.configure({ mode: "serial" });
 
 test("register, birth details, chat, sign out/in, privacy, delete", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
   const browserErrors: string[] = [];
   page.on("pageerror", error => browserErrors.push(error.message));
   // Register
@@ -18,96 +19,114 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   await page.getByRole("checkbox", { name: /18 years/i }).check();
   await page.locator("form").getByRole("button", { name: /create account/i }).last().click();
 
-  // Birth details; pick Chennai
-  await page.waitForURL(/\/birth/);
+  // Birth details are reviewed inside chat before anything is saved.
+  await page.waitForURL(/\/chat/);
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  await expect(page.getByText(/your date of birth/)).toBeVisible();
+  await expect(page.getByPlaceholder(/ask anything/i)).toHaveCount(0);
   await page.getByPlaceholder(/day/i).fill("15");
   await page.locator("select").first().selectOption("May");
   await page.getByPlaceholder(/year/i).fill("1990");
+  await next.click();
   await page.getByLabel(/hour/i).fill("6");
   await page.getByLabel(/minute/i).fill("15");
   await page.getByRole("radio", { name: "AM" }).check();
+  await next.click();
   await page.getByPlaceholder(/birth place/i).fill("Chennai");
   await page.getByRole("button", { name: /^Chennai/ }).first().click();
-  await page.locator("form").getByRole("button", { name: /continue/i }).click();
+  await page.getByRole("button", { name: "Save and continue" }).click();
 
-  // A clean tzdb resolution skips the offset confirmation and lands on home;
-  // the conversation lives under chat.
-  await page.waitForURL(/\/home/);
-  await page.getByRole("link", { name: /chat/i }).first().click();
+  const settings = page.getByRole("button", { name: "Account settings" });
+  const privacy = page.getByText("Privacy and data", { exact: true });
+  const profiles = page.getByText("Family profiles", { exact: true });
   await page.waitForURL(/\/chat/);
-  // The chat opens straight to the reading: no past-event questions.
-  const continueReading = page.getByRole("button", { name: "Continue with the reading" });
-  await expect(page.getByText(/predictions may be less accurate/)).toBeVisible();
-  await expect(continueReading).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Ask me a few questions instead" })).toHaveCount(0);
-  // A typed question must work immediately, without pressing Continue or editing the time.
+  await expect(page.getByText(/Namaste, E2E Tester/)).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
   const box = page.getByPlaceholder(/ask anything/i);
-  const sendBtn = page.getByRole("button", { name: "Send", exact: true });
-  await box.fill("Will I change jobs next year?");
+  await expect(page.getByText(/10 credits per reading/).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /voice|microphone|dictate/i })).toHaveCount(0);
+  await box.fill("My married life");
   await box.press("Enter");
-  await expect(page.locator(".chat-message").last()).toContainText(/job change/i);
-  await expect(continueReading).toHaveCount(0);
+  const answer = page.getByText(/on your mind about your married life/);
+  await expect(answer).toBeVisible();
+  await expect(page.getByText(/credits left/)).not.toBeVisible();
+  await box.fill("Download my kundli PDF");
+  await box.press("Enter");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PDF" }).click();
+  expect((await download).suggestedFilename()).toBe("kundli.pdf");
+  expect(await (await download).failure()).toBeNull();
+  await settings.click();
+  await expect(page.getByText("30 credits left today")).toBeVisible();
+  await profiles.click();
+  await page.getByRole("button", { name: "Add a profile" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(answer).toBeVisible();
+  await box.fill("Add a family member");
+  await box.press("Enter");
+  await page.getByRole("button", { name: "Add a profile" }).click();
+  await page.locator("select").first().selectOption("spouse");
+  await page.getByRole("checkbox").first().check();
+  await next.click();
+  await page.getByPlaceholder(/what name should i use/i).fill("Asha");
+  await next.click();
+  await page.getByPlaceholder(/day/i).fill("15");
+  await page.locator("select").first().selectOption("May");
+  await page.getByPlaceholder(/year/i).fill("1985");
+  await next.click();
+  await page.getByLabel(/hour/i).fill("6");
+  await page.getByLabel(/minute/i).fill("15");
+  await page.getByRole("radio", { name: "AM" }).check();
+  await next.click();
+  await page.getByPlaceholder(/birth place/i).fill("Chennai");
+  await page.getByRole("button", { name: /^Chennai/ }).first().click();
+  await page.getByRole("button", { name: "Save and continue" }).click();
 
-  // The send button is disabled while the previous reply streams or the box is
-  // empty: fill first, then wait for it to enable, then send.
-  await box.fill("What about July 2027?");
-  await expect(sendBtn).toBeEnabled();
-  await sendBtn.click();
-  await expect(page.locator(".chat-message").last()).toContainText(/2027/i);
-  await box.fill("Actually, I meant a promotion at my current company.");
-  await expect(sendBtn).toBeEnabled();
-  await sendBtn.click();
-  await expect(page.locator(".chat-message").last()).toContainText(/promotion/i);
-  await box.fill("I work as a school principal.");
-  await expect(sendBtn).toBeEnabled();
-  await sendBtn.click();
-  await expect(page.getByText("I work as a school principal.", { exact: true })).toBeVisible();
-  await expect(box).toBeEnabled();
 
-  // Sign out / in
-  await page.getByRole("button", { name: /sign out/i }).or(
-    page.locator("header button.rounded-full")).first().click();
-  if (await page.getByRole("button", { name: /sign out/i }).isVisible()) {
-    await page.getByRole("button", { name: /sign out/i }).click();
-  }
+  await expect(page.getByText("for Asha · spouse")).toBeVisible();
+  await expect(page.getByText(/know about Asha/)).toBeVisible();
+  await expect(answer).toHaveCount(0);
+  await box.fill("Switch back to my profile");
+  await box.press("Enter");
+  await page.getByRole("button", { name: /Self/ }).click();
+  await expect(answer).toBeVisible();
+  await box.fill("Show my annual chart for 2027");
+  await box.press("Enter");
+  await expect(page.getByRole("group", { name: /^Varsha / })).toBeVisible();
+  await box.fill("Match my kundli with Asha");
+  await box.press("Enter");
+  await expect(page.getByText(/bride or groom/)).toBeVisible();
+  await box.fill("groom");
+  await box.press("Enter");
+  await expect(page.getByText(/traditional Ashtakoota score/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await settings.click();
+  await privacy.click();
+  page.once("dialog", d => d.dismiss());
+  await page.getByRole("button", { name: "Delete conversation" }).click();
+  await page.keyboard.press("Escape");
+  await expect(answer).toBeVisible();
+
+  await settings.click();
+  await page.getByRole("button", { name: "Sign out" }).click();
   await page.waitForURL(/\/login/);
   await page.getByPlaceholder(/email/i).fill(email);
   await page.getByPlaceholder(/password/i).fill(password);
   await page.locator("form").getByRole("button", { name: /sign in/i }).last().click();
-  await page.waitForURL(/\/home/);
-  await page.getByRole("link", { name: /chat/i }).first().click();
-  await page.waitForURL(/\/chat/);
-  await box.fill("What do you remember about me?");
-  await box.press("Enter");
-  await expect(page.locator(".chat-message").last()).toContainText("I work as a school principal.");
-
-  await page.locator("header button.rounded-full").click();
-  await page.getByRole("link", { name: "Chart dashboard" }).click();
-  await expect(page.getByRole("heading", { name: "Chart dashboard" })).toBeVisible();
-  await page.getByLabel("Divisional chart").selectOption("D9");
-  await expect(page.getByText(/Parashari Navamsha/)).toBeVisible();
-  await page.getByRole("button", { name: "Timeline" }).click();
-  await expect(page.getByRole("heading", { name: "Yogini" })).toBeVisible();
-  await page.getByRole("button", { name: "Sensitivity" }).click();
-  await expect(page.getByText("Moon pada", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Ashtakavarga" }).click();
-  await expect(page.getByText("SAV", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Transits" }).click();
-  await page.getByLabel("From (UTC)").fill("2027-01-01");
-  await page.getByLabel("Until (UTC)").fill("2027-04-01");
-  await page.getByRole("button", { name: "Find transitions" }).click();
-  await expect(page.getByRole("heading", { name: "Sade Sati phases" })).toBeVisible();
-  await page.getByRole("button", { name: "KP", exact: true }).click();
-  await page.getByRole("button", { name: "Calculate KP chart" }).click();
-  await expect(page.getByText(/LAHIRI.*Placidus/)).toBeVisible();
-  await page.getByRole("button", { name: "Paste degrees" }).click();
-  await page.getByLabel("Ayanamsa").selectOption("LAHIRI");
-  await page.getByLabel("Original degree table").fill("Moon 3°20′00″ Ari");
-  await page.getByRole("button", { name: "Check pasted degrees" }).click();
-  await expect(page.getByText("Aries or Taurus", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Coverage", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Calculation coverage" })).toBeVisible();
-  await expect(page.getByText(/\d+ intents/)).toBeVisible();
+  await expect(answer).toBeVisible();
+  for (const path of ["dashboard", "matching", "muhurta", "coverage", "prashna", "varshaphala", "predictions"]) {
+    await page.goto("/" + path);
+    await expect(page).toHaveURL(/\/chat$/);
+    await expect(answer).toBeVisible();
+  }
+  await settings.click();
+  await privacy.click();
+  page.once("dialog", d => d.accept());
+  await page.getByRole("button", { name: "Delete conversation" }).click();
+  await expect(page.getByText(/Namaste, E2E Tester/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Namaste, E2E Tester/)).toBeVisible();
+  await expect(answer).toHaveCount(0);
 
   // Privacy page reachable
   const res = await page.goto("/privacy");
@@ -117,7 +136,8 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   // Delete account via menu (confirm dialog)
   await page.goto("/chat");
   page.once("dialog", d => d.accept());
-  await page.locator("header button.rounded-full").click();
+  await settings.click();
+  await privacy.click();
   await page.getByRole("button", { name: /delete account/i }).click();
   await page.waitForURL(/\/login/);
   expect(browserErrors).toEqual([]);

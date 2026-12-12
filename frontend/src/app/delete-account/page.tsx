@@ -64,7 +64,7 @@ export default function DeleteAccount() {
                 <p>To delete your account, sign in first — deletion is self-service and immediate:</p>
                 <ol className="list-decimal pl-6 space-y-1">
                   <li><a href="/login" className="underline">Sign in</a> with the email you registered with.</li>
-                  <li>Return to this page, or in the app open the chat menu (top right) → <em>Delete account</em>.</li>
+                  <li>Return to this page, or in the app open the account settings (top right) → Privacy and data → <em>Delete account</em>.</li>
                 </ol>
               </div>
             )}

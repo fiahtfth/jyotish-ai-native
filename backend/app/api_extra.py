@@ -589,11 +589,14 @@ def report_views(user: User = Depends(current_user)):
 
 
 @router.get("/api/report.pdf")
-def report_pdf_endpoint(user: User = Depends(current_user)):
+def report_pdf_endpoint(user: User = Depends(current_user), profile_id: int | None = None):
     from . import report_pdf
-    p = _main()._require_profile(user)
-    views = build_report_views(p)
-    facts = orchestrator.chart_facts(p)
+    p = _main()._chat_profile(user, profile_id)
+    facts = orchestrator.reading_facts(p)
+    if p.birth_time_precision == "unknown":
+        views = {"time_known": False, "settings_line": settings_line(facts)}
+    else:
+        views = build_report_views(p)
     data = report_pdf.build_pdf(p.display_name or "Chart", facts, views)
     return Response(content=data, media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="kundli.pdf"'})

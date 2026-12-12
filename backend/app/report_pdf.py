@@ -1,5 +1,6 @@
 """PDF kundli (reportlab). English only; charts are rendered as house tables."""
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -38,9 +39,24 @@ def build_pdf(name: str, facts: dict, views: dict) -> bytes:
                             topMargin=15 * mm, bottomMargin=15 * mm, title=f"Kundli - {name}")
     ss = getSampleStyleSheet()
     h1, h2, small = ss["Title"], ss["Heading3"], ss["BodyText"]
-    story = [Paragraph(f"Kundli: {name}", h1),
-             Paragraph(f"{facts['meta']['birth_datetime_local']} &middot; {facts['meta']['place']}", small),
+    known = views.get("time_known", True)
+    birth = facts["meta"]["birth_datetime_local"]
+    if not known:
+        birth = birth[:10] + " (birth time unknown)"
+    story = [Paragraph(f"Kundli: {escape(name)}", h1),
+             Paragraph(f"{birth} &middot; {escape(facts['meta']['place'] or '')}", small),
              Paragraph(f"Calculation settings: {views['settings_line']}", small), Spacer(1, 6)]
+
+    if not known:
+        story.append(Paragraph("A recorded birth time is needed for the detailed chart and timing tables. "
+                               "You can explore the Moon chart in chat.", small))
+        possibilities = facts.get("moon_mode", {}).get("possibilities", [])
+        if possibilities:
+            story.append(Paragraph("Moon placements on the birth date", h2))
+            story.append(_table([["Local time", "Moon sign", "Nakshatra"]] +
+                                [[x["label"], x["sign_name"], x["nakshatra"]] for x in possibilities]))
+        doc.build(story)
+        return buf.getvalue()
 
     story.append(Paragraph("Planetary positions", h2))
     rows = [["Planet", "Sign", "Longitude", "House", "Nakshatra", "Lord", "Dignity", "Flags"]]
@@ -49,12 +65,8 @@ def build_pdf(name: str, facts: dict, views: dict) -> bytes:
                      r["nakshatra_lord"], ", ".join(r["dignity"]) or "-", ", ".join(r["flags"]) or "-"])
     story.append(_table(rows))
 
-    known = views.get("time_known", True)
-    if known:
-        story += [Paragraph("Rasi chart (D1) by house", h2), _house_table(facts, "D1")]
-    else:
-        story.append(Paragraph("Birth time unknown: Lagna-based charts are omitted; positions are shown by sign only.", small))
-    if known and "D9" in facts["vargas"]:
+    story += [Paragraph("Rasi chart (D1) by house", h2), _house_table(facts, "D1")]
+    if "D9" in facts["vargas"]:
         story += [Paragraph("Navamsa (D9) by house", h2), _house_table(facts, "D9")]
     ch = views.get("chalit")
     if ch:

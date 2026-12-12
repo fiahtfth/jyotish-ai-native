@@ -2,14 +2,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
-import AnswerCard, { type Card as AnswerCardData } from "@/components/AnswerCard";
-import { api, ApiError, clearToken, errMsg, getHome, streamSend, token, type HomeOverview, type Me, type Msg } from "@/lib/api";
+import { api, apiExtra, ApiError, clearToken, errMsg, streamSend, token, type Me, type Msg, type ProfileItem } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
-import { dashaTheme, lagnaStyle, personalityLine } from "@/lib/personality";
 import { saveFile } from "@/lib/native";
 import NorthChart from "@/components/Chart";
-import AppNav from "@/components/AppNav";
+import BirthConversation from "@/components/BirthConversation";
 import ServiceAgreement from "@/components/ServiceAgreement";
 
 // chart messages carry either the chart map directly or {varga, chart: map}
@@ -26,13 +24,15 @@ export default function Chat() {
   const router = useRouter();
   const { t, lang, setLang } = useI18n();
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const dark = useSyncExternalStore(subscribeDark, getDark, getDarkServer);
-  const [menu, setMenu] = useState(false);
+  const settings = useRef<HTMLDialogElement>(null);
+  const loadedProfile = useRef<number | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
-  const [home, setHome] = useState<HomeOverview | null>(null);
   const [live, setLive] = useState<string | null>(null);
   const [bannerOff, setBannerOff] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
@@ -46,9 +46,6 @@ export default function Chat() {
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [termsBusy, setTermsBusy] = useState(false);
   const [termsError, setTermsError] = useState("");
-  const [synthesis, setSynthesis] = useState<{ key: string; text: string } | null>(null);
-  const synthesisRequested = useRef("");
-
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
 
   useEffect(() => {
@@ -58,18 +55,25 @@ export default function Chat() {
       if (sending.current) return;
       const version = ++loadVersion.current;
       try {
-        const [account, history, overview] = await Promise.all([
-          api.me(), api.history(), getHome().catch(() => null),
-        ]);
+        const account = await api.me();
         if (disposed || version !== loadVersion.current || sending.current) return;
+        const profileId = account.active_profile_id;
+        if (loadedProfile.current !== profileId) {
+          setAdding(false); setLoading(true); setInput(""); setMsgs([]); setQuotaNotice("");
+          settings.current?.close();
+          loadedProfile.current = profileId;
+        }
         setMe(account);
-        setHome(overview);
+        setCreditsRemaining(account.credits_remaining ?? null);
+        if (!account.has_profile) { setChatError(""); return; }
+        const history = await api.history(profileId);
+        if (disposed || version !== loadVersion.current || sending.current) return;
         setMsgs(Array.isArray(history) ? history : history.messages || []);
         setChatError("");
       } catch (e) {
         if (!disposed && version === loadVersion.current) setChatError(errMsg(e));
       } finally {
-        if (!disposed) setLoading(false);
+        if (!disposed && version === loadVersion.current) setLoading(false);
       }
     };
     void load();
@@ -78,18 +82,7 @@ export default function Chat() {
     return () => { disposed = true; window.removeEventListener("focus", onFocus); };
   }, [router]);
 
-  // /chat?q=...: ask that question once, after history has loaded
-  const preAsked = useRef(false);
-  useEffect(() => {
-    if (preAsked.current || loading || chatError || !me || me.ai_terms_required) return;
-    preAsked.current = true;
-    const q = new URLSearchParams(window.location.search).get("q");
-    if (!q) return;
-    window.history.replaceState(null, "", "/chat");
-    void send(q);
-  });
-
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live, adding]);
 
   function toggleDark() {
     localStorage.setItem("jyotish_dark", dark ? "0" : "1");
@@ -98,7 +91,7 @@ export default function Chat() {
 
   async function send(text: string) {
     text = text.trim();
-    if (!text || sending.current || loading || chatError || me?.ai_terms_required) return;
+    if (!text || !me?.has_profile || sending.current || loading || chatError || me.ai_terms_required) return;
     sending.current = true;
     ++loadVersion.current;
     setInput(""); setBusy(true); setChatError(""); setQuotaNotice("");
@@ -106,7 +99,7 @@ export default function Chat() {
     setMsgs(m => [...m, { id: optimisticId, role: "user", content: text, kind: "text", meta: {}, created_at: "" }]);
     try {
       setLive("");
-      const result = await streamSend(text, d => setLive(l => (l ?? "") + d));
+      const result = await streamSend(text, d => setLive(l => (l ?? "") + d), me?.active_profile_id);
       const added = result.messages;
       setCreditsRemaining(result.creditsRemaining);
       setMsgs(m => {
@@ -146,25 +139,25 @@ export default function Chat() {
   }
 
   async function downloadData() {
-    setMenu(false);
+    settings.current?.close();
     try {
       const data = await api.exportMe();
       await saveFile(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "jyotish-ai-my-data.json");
-    } catch {}
+    } catch (e) { alert(errMsg(e)); }
   }
 
   async function toggleAi() {
-    setMenu(false);
+    settings.current?.close();
     const off = me?.ai_processing_enabled === false;
     if (!confirm(t(off ? "aiResumeConfirm" : "aiWithdrawConfirm"))) return;
     try {
       if (off) await api.resumeConsent(); else await api.withdrawConsent();
-      setMe(m => m ? { ...m, ai_processing_enabled: off } : m);
-    } catch (e) { setChatError(errMsg(e)); }
+      setMe(m => m ? { ...m, ai_processing_enabled: off, llm_consent: off } : m);
+    } catch (e) { alert(errMsg(e)); }
   }
 
   async function deleteAccount() {
-    setMenu(false);
+    settings.current?.close();
     if (!confirm(t("confirmDelete"))) return;
     try { await api.deleteMe(); } catch (e) {
       alert(e instanceof Error && e.message ? e.message : "Could not delete the account. Please try again.");
@@ -174,94 +167,138 @@ export default function Chat() {
   }
 
   async function reset() {
-    if (sending.current) return;
+    if (sending.current || !me?.active_profile_id || !confirm(t("confirmChatDelete", { name: subject }))) return;
+    settings.current?.close();
     sending.current = true;
     ++loadVersion.current;
     setBusy(true);
     try {
-      await api.resetChat();
-      const h = await api.history();
+      await api.resetChat(me.active_profile_id);
+      const h = await api.history(me.active_profile_id);
       setMsgs(Array.isArray(h) ? h : h.messages || []);
       setChatError("");
     } catch (e) { setChatError(errMsg(e)); }
     finally { setBusy(false); sending.current = false; }
   }
 
-  const lastOptIdx = msgs.reduce((acc, m, i) => (m.kind === "options" && m.meta?.options?.length ? i : acc), -1);
-  const optionsActive = lastOptIdx >= 0 && lastOptIdx > msgs.reduce((acc, m, i) => (m.role === "user" ? i : acc), -1);
+  const active = me?.profiles?.find(p => p.id === me.active_profile_id);
+  const other = active && active.relation !== "self";
+  const relationship: Record<string, string> = lang === "hi"
+    ? { spouse: "जीवनसाथी", mother: "माँ", father: "पिता", son: "बेटा", daughter: "बेटी",
+        brother: "भाई", sister: "बहन", friend: "मित्र", other: "अन्य" } : {};
+  function profileName(p?: ProfileItem) {
+    if (!p || p.relation === "self") return p?.display_name.trim() || me?.display_name.trim() || t("selfLabel");
+    return p.display_name.trim() || relationship[p.relation] || p.relation;
+  }
+  const subject = profileName(active);
+  const label = (p: ProfileItem) => {
+    const role = p.relation === "self" ? t("selfLabel") : relationship[p.relation] || p.relation;
+    return profileName(p) === role ? role : profileName(p) + " · " + role;
+  };
+  const greeting = other ? t("helloOther", { name: subject })
+    : t("helloSelf", { name: subject === t("selfLabel") ? "" : (lang === "hi" ? " " : ", ") + subject });
 
-  const brief = home?.chart_brief;
-  const dasha = brief?.current_dasha;
-  const dashaText = typeof dasha === "string" ? dasha
-    : dasha ? `${dasha.maha} major period, ${dasha.antar} sub-period until ${dasha.until}` : "";
-  const emailName = me?.email?.split("@")[0]?.trim() || "";
-  const displayName = me?.display_name?.trim() || emailName;
-  const namePrefix = lang === "hi" ? " " : ", ";
-  const greetingParts = [t("greetNamaste", { name: displayName ? `${namePrefix}${displayName}` : "" })];
-  const personality = personalityLine(brief?.nakshatra, brief?.moon_sign, lang, t);
-  const outerStyle = lagnaStyle(brief?.lagna, lang, t);
-  const personalityPart = personality ? [personality, outerStyle].filter(Boolean).join(" ") : "";
-  if (personalityPart) greetingParts.push(personalityPart);
-  const chapterTheme = dashaText ? dashaTheme(dasha, lang, t) : null;
-  const dashaSentence = dashaText ? t("greetDasha", { dasha: dashaText }) : "";
-  const synthesisInput = [personalityPart, [dashaSentence, chapterTheme].filter(Boolean).join(" ")]
-    .filter(Boolean).join("\n\n");
-  const closing = [dashaSentence, chapterTheme, t("greetInvite")].filter(Boolean).join(" ");
-  greetingParts.push(closing);
-  const templateGreeting = greetingParts.join("\n\n");
-  const synthesisKey = `${lang}\n${synthesisInput}`;
-  const synthesized = synthesisInput && synthesis?.key === synthesisKey ? synthesis.text : "";
-  const greeting = synthesized
-    ? [greetingParts[0], synthesized, t("greetInvite")].filter(Boolean).join("\n\n")
-    : templateGreeting;
-  const canSynthesize = !!me && !me.ai_terms_required && me.ai_processing_enabled !== false && !!me.llm_consent;
+  async function selectProfile(p: ProfileItem) {
+    if (sending.current) return;
+    sending.current = true;
+    ++loadVersion.current;
+    setBusy(true);
+    try {
+      if (p.relation !== "self" && !p.permission_confirmed) {
+        if (!confirm(t("profilePermission") + " (" + profileName(p) + ")")) return;
+        await api.profilePermission(p.id, true);
+      }
+      await api.activateProfile(p.id);
+      window.location.reload();
+    } catch (e) { alert(errMsg(e)); }
+    finally { sending.current = false; setBusy(false); }
+  }
 
-  useEffect(() => {
-    if (!canSynthesize || loading || !synthesisInput || synthesisRequested.current === synthesisKey) return;
-    synthesisRequested.current = synthesisKey;
-    api.synthesizePersonality(synthesisInput, lang)
-      .then(res => {
-        // Stale responses are harmless: their key no longer matches the current input.
-        if (res.synthesis) setSynthesis({ key: synthesisKey, text: res.synthesis });
-      })
-      .catch(() => {});          // the deterministic template is already visible
-  }, [canSynthesize, loading, synthesisInput, synthesisKey, lang]);
+  async function downloadReport(profileId: number) {
+    setDownloading(true);
+    try { await apiExtra.downloadPdf(profileId); }
+    catch (e) { alert(errMsg(e)); }
+    finally { setDownloading(false); }
+  }
 
+  function addFamily() {
+    settings.current?.close();
+    setAdding(true);
+  }
+
+  const setup = me && !me.ai_terms_required && !chatError && (!me.has_profile || adding);
+  const price = me?.question_cost;
+  const resetTime = new Date();
+  resetTime.setUTCHours(24, 0, 0, 0);
+  const localTime = resetTime.toLocaleTimeString(lang === "hi" ? "hi-IN" : "en-IN", { hour: "numeric", minute: "2-digit" });
+  const remaining = price && creditsRemaining !== null ? Math.floor(creditsRemaining / price) : null;
+  const balanceNote = remaining !== null ? (lang === "hi"
+    ? remaining + " रीडिंग शेष। मुफ़्त क्रेडिट " + localTime + " पर फिर मिलेंगे।"
+    : remaining + (remaining === 1 ? " reading" : " readings") + " available. Free credits refresh at " + localTime + " local time.") : "";
+  const action = "mt-2 block rounded-xl border border-bord px-4 py-2 text-accent hover:bg-bgsoft disabled:opacity-50";
+  const row = "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left hover:bg-bgsoft disabled:opacity-50";
   return (
     <div className="h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
-      <AppNav />
-      <header className="flex items-center justify-between px-4 py-3 border-b border-bord">
-        <div>
-          <div className="font-serif-astro text-lg leading-tight">{t("appName")}</div>
-          <div className="text-xs text-muted">{me ? t("forName", { name: me.display_name || me.email }) : ""}</div>
+      <header className="flex items-center justify-between gap-3 px-5 py-3 border-b border-bord">
+        <div className="min-w-0">
+          <div className="font-serif-astro text-xl leading-tight">{t("appName")}</div>
+          {me?.has_profile && !adding && <div className="text-sm text-muted truncate">{t("forName", { name: active && other ? label(active) : subject })}</div>}
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={toggleDark} className="text-sm text-muted border border-bord rounded-lg px-3 py-1.5">
-            {dark ? t("light") : t("dark")}
-          </button>
-          <div className="relative">
-            <button onClick={() => setMenu(!menu)} className="w-8 h-8 rounded-full bg-accentsoft text-accent font-bold">
-              {(me?.display_name || me?.email || "?")[0].toUpperCase()}
-            </button>
-            {menu && (
-              <div className="absolute right-0 mt-2 w-56 bg-card border border-bord rounded-lg shadow-lg text-sm z-20">
-                <button onClick={() => router.push("/birth")} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("editBirth")}</button>
-                <a href="/dashboard" className="block px-3 py-2 hover:bg-bgsoft">{t("chartDashboard")}</a>
-                <button onClick={() => { setLang(lang === "en" ? "hi" : "en"); setMenu(false); }} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("language")}</button>
-                <button onClick={() => { setMenu(false); reset(); }} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("restart")}</button>
-                <button onClick={downloadData} className="w-full text-left px-3 py-2 hover:bg-bgsoft">{t("download")}</button>
-                <button onClick={toggleAi} className="w-full text-left px-3 py-2 hover:bg-bgsoft">
-                  {me?.ai_processing_enabled === false ? t("aiResume") : t("aiWithdraw")}
-                </button>
-                <a href="/terms" className="block px-3 py-2 hover:bg-bgsoft">{t("termsLink")}</a>
-                <a href="/privacy" className="block px-3 py-2 hover:bg-bgsoft">{t("privacyPolicy")}</a>
-                <button onClick={deleteAccount} className="w-full text-left px-3 py-2 hover:bg-bgsoft text-red-500">{t("deleteAccount")}</button>
-                <button onClick={() => { clearToken(); router.replace("/login"); }} className="w-full text-left px-3 py-2 hover:bg-bgsoft text-red-500">{t("signOut")}</button>
-              </div>
-            )}
-          </div>
-        </div>
+        <button aria-label={t("accountSettings")} aria-haspopup="dialog" onClick={() => settings.current?.showModal()}
+          className="size-11 shrink-0 rounded-full bg-accentsoft text-accent font-semibold">
+          {(me?.display_name || me?.email || "•")[0].toUpperCase()}
+        </button>
       </header>
+      <dialog ref={settings} aria-label={t("accountSettings")} onClick={e => {
+        if (e.target === e.currentTarget) settings.current?.close();
+      }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
+        <div className="p-4 text-sm">
+          <div className="flex items-center justify-between gap-2 px-3 pb-3">
+            <div className="min-w-0">
+              <h2 className="font-serif-astro text-xl">{t("accountSettings")}</h2>
+              <p className="truncate text-muted">{me?.email}</p>
+            </div>
+            <button className="size-10 shrink-0 text-xl" aria-label={t("dismiss")} onClick={() => settings.current?.close()}>×</button>
+          </div>
+          {creditsRemaining !== null && <div className="rounded-xl bg-bgsoft p-3 mb-2">
+            <p className="font-medium">{t("creditsLeft", { count: String(creditsRemaining) })}</p>
+            <p className="text-muted">{balanceNote}</p>
+            {me?.question_cost && <p className="text-muted">{t("creditPrice", { count: String(me.question_cost) })}</p>}
+          </div>}
+          {me?.has_profile && !adding && <>
+          <details>
+            <summary className="p-3 cursor-pointer">{t("family")}</summary>
+            <div className="pl-3">
+              {me?.profiles?.map(p => <button key={p.id} className={row} aria-pressed={p.is_active}
+                disabled={busy || (p.is_active && (p.relation === "self" || p.permission_confirmed))}
+                onClick={() => selectProfile(p)}>
+                <span className="break-all">{label(p)}</span>{p.is_active && <span>✓</span>}
+              </button>)}
+              <button onClick={addFamily} disabled={busy} className={row + " text-accent"}>{t("addProfile")}</button>
+            </div>
+          </details>
+          <a href="/birth" className={row}>{t("editBirth")}</a>
+          </>}
+          <button onClick={toggleDark} className={row} aria-pressed={dark}>
+            {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
+          </button>
+          <button onClick={() => setLang(lang === "en" ? "hi" : "en")} className={row}>{t("language")}</button>
+          <details>
+            <summary className="p-3 cursor-pointer">{t("privacyData")}</summary>
+            <div className="pl-3">
+              <button onClick={downloadData} className={row}>{t("download")}</button>
+              <button onClick={toggleAi} className={row}>
+                {me?.ai_processing_enabled === false ? t("aiResume") : t("aiWithdraw")}
+              </button>
+              <a href="/terms" className={row}>{t("termsLink")}</a>
+              <a href="/privacy" className={row}>{t("privacyPolicy")}</a>
+              <button disabled={busy || !msgs.length || !!chatError} onClick={reset} className={row + " text-red-600 dark:text-red-300"}>{t("deleteChat")}</button>
+              <button disabled={busy} onClick={deleteAccount} className={row + " text-red-600 dark:text-red-300"}>{t("deleteAccount")}</button>
+            </div>
+          </details>
+          <button onClick={() => { clearToken(); router.replace("/login"); }} className={row + " mt-2 border-t border-bord"}>{t("signOut")}</button>
+        </div>
+      </dialog>
 
       {me && me.email_verified === false && me.email_delivery !== false && !bannerOff && (
         <div className="flex items-center justify-between gap-2 px-4 py-1.5 text-xs bg-accentsoft text-accent" role="status">
@@ -273,62 +310,44 @@ export default function Chat() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
+      {setup && me ? <BirthConversation key={me.id} accountName={me.display_name.trim()}
+        family={adding} cancel={() => setAdding(false)} /> : <>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
-        {!loading && brief && (
+        {!loading && !chatError && me && !msgs.length && (
           <div className="flex justify-start">
             <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
               {greeting}
+              {price && <p className="mt-2 text-xs text-muted">{t("creditPrice", { count: String(price) })} {balanceNote}</p>}
             </div>
           </div>
         )}
-        {msgs.map((m, i) => {
-          if (m.kind === "options") {
-            return (
-              <div key={m.id}>
-                <div className="flex justify-start">
-                  <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
-                    {m.content}
-                  </div>
-                </div>
-                {i === lastOptIdx && optionsActive && !busy && (
-                  <div className="flex flex-wrap gap-2 justify-end mt-2">
-                    {(m.meta.options ?? []).map(o => (
-                      <button key={o} onClick={() => (m.meta.actions?.[o] === "edit_birth" ? router.push("/birth") : send(o))}
-                        className="border border-accent text-accent rounded-full px-4 py-1.5 text-sm hover:bg-accent hover:text-white transition">
-                        {o}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          }
+        {msgs.map(m => {
           const audit = m.meta.classical || m.meta.analysis?.classical;
           const mine = m.role === "user";
           return (
             <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
               <div className={`chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap
-                ${mine ? "bg-accent text-white rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
+                ${mine ? "bg-[#a5551b] text-white dark:bg-[#e5a45b] dark:text-[#2b1809] rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
                 {/* calculations stay internal; shown only when the user explicitly asked for details */}
                 {audit && m.meta.expanded && <ClassicalEvidence audit={audit} expanded />}
                 {m.meta.notice && <div className="mb-2 text-xs text-muted">{m.meta.notice}</div>}
                 {m.content}
-                {!!m.meta.card && (
-                  <div className="mt-3 whitespace-normal">
-                    <AnswerCard card={m.meta.card as AnswerCardData}
-                      onSecondOpinion={() => send(`Give me a second opinion on ${(m.meta.card as AnswerCardData).topic?.toLowerCase() || "that"}`)} />
-                  </div>
+                {!mine && !!m.meta.pdf_profile_id && m.meta.pdf_profile_id === me?.active_profile_id && (
+                  <button className={action} disabled={busy || downloading}
+                    onClick={() => downloadReport(m.meta.pdf_profile_id!)}>
+                    {downloading ? "…" : lang === "hi" ? "PDF डाउनलोड करें" : "Download PDF"}
+                  </button>
                 )}
-                {i === msgs.length - 1 && !busy && !!m.meta.followup?.options?.length && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {m.meta.followup.options.map(o => (
-                      <button key={o} onClick={() => send(o)}
-                        className="border border-accent text-accent rounded-full px-3 py-1 text-sm hover:bg-accent hover:text-white transition">{o}</button>
-                    ))}
-                  </div>
+                {!mine && m === msgs[msgs.length - 1] && (
+                  <>
+                    {me?.profiles?.filter(p => m.meta.profile_choices?.includes(p.id) && !p.is_active)
+                      .map(p => <button className={action} key={p.id} disabled={busy}
+                        onClick={() => selectProfile(p)}>{label(p)}</button>)}
+                    {m.meta.add_profile && <button disabled={busy} className={action} onClick={addFamily}>{t("addProfile")}</button>}
+                  </>
                 )}
-                {m.meta.career_result?.roles && m.meta.career_result.roles.length > 0 && (
+                {m.meta.expanded && m.meta.career_result?.roles && m.meta.career_result.roles.length > 0 && (
                   <details className="mt-2 text-sm whitespace-normal">
                     <summary className="cursor-pointer text-accent">Career comparison evidence</summary>
                     <ul className="mt-2 space-y-2">
@@ -354,7 +373,7 @@ export default function Chat() {
                     )}
                   </details>
                 )}
-                {m.meta.report?.domains?.map(d => d.analysis?.classical && (
+                {m.meta.expanded && m.meta.report?.domains?.map(d => d.analysis?.classical && (
                   <ClassicalEvidence key={d.domain} label={d.domain.charAt(0).toUpperCase() + d.domain.slice(1) + " calculations"}
                     audit={d.analysis.classical} expanded={false} />
                 ))}
@@ -382,7 +401,7 @@ export default function Chat() {
         {quotaNotice && (
           <div className="flex justify-start">
             <div role="status" className="max-w-[85%] rounded-2xl rounded-bl-sm border border-amber-500/30 bg-amber-500/15 px-4 py-2.5 text-sm leading-relaxed text-amber-800 dark:text-amber-200">
-              {quotaNotice}
+              {quotaNotice.includes("midnight UTC") && balanceNote ? balanceNote : quotaNotice}
             </div>
           </div>
         )}
@@ -409,22 +428,17 @@ export default function Chat() {
         </div>
       )}
       <div className="border-t border-bord p-3">
-        {creditsRemaining !== null && (
-          <div className="mb-1.5 px-2 text-right text-xs text-muted">
-            {t(creditsRemaining < 10 ? "creditsLeftLow" : "creditsLeft", { count: String(creditsRemaining) })}
-          </div>
-        )}
         <div className="flex gap-2">
           <input value={input} onChange={e => setInput(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); } }}
-            aria-label={t("askPh")} disabled={loading || !!chatError || !!me?.ai_terms_required}
+            aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}
             placeholder={t("askPh")}
             className="flex-1 min-w-0 border border-bord rounded-full px-4 py-2.5 bg-transparent text-[15px] outline-none focus:border-accent" />
-          <button onClick={() => send(input)} disabled={busy || loading || !!chatError || !!me?.ai_terms_required || !input.trim()}
-            className="bg-accent text-white rounded-full px-5 py-2.5 font-medium disabled:opacity-40">{t("send")}</button>
+          <button onClick={() => send(input)} disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || !input.trim()}
+            className="bg-[#a5551b] text-white dark:bg-[#e5a45b] dark:text-[#2b1809] rounded-full px-5 py-2.5 font-medium disabled:opacity-50">{t("send")}</button>
         </div>
       </div>
-
+      </>}
     </div>
   );
 }
