@@ -10,7 +10,7 @@ from .. import geo
 from ..astro import matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
-from . import language
+from . import chart_clues, language
 
 
 _MATCH = re.compile(r"kund[al]*i.{0,18}(?:match|milan|mila[on])|match(?:ing)?.{0,22}(?:kund|charts?|horoscopes?)|"
@@ -225,10 +225,42 @@ class Turn:
                                    r"add (?:a |my )?(?:new |family )?(?:profile|member))\b|प्रोफ़ाइल बदल", t)
         family_context = re.search(r"chart|kund[al]*i|profile|reading|consultation|कुंडली|switch (?:back )?to|"
                                    r"ask about|consult (?:for|about)|^add |career|studies|education|padhai|पढ़ाई|करियर", t)
-        if service in ("annual", "pdf") or (not service and (family_context or family_command)):
+        explicit_profile = family_command or re.search(
+            r"\b(?:profile|switch (?:back )?to|add my|consult for)\b|प्रोफ़ाइल", t)
+        # The chart owner and the person mentioned in a question can differ.
+        clue = chart_clues.request(t) if not service and not old else None
+        own_chart = ((chart_clues.OWN.search(t) and (
+                         relative in (None, "spouse") or language.asks_for_interpretation(t)
+                         or re.search(r"my (?:relationship|bond|connection) with", t)))
+                     or chart_clues.FUTURE_PARTNER.search(t)
+                     or (clue == "partner" and not re.search(r"(?:wife|husband|spouse|partner)[’']?s (?:birth )?(?:kundali|kundli|chart)", t)))
+        if service in ("annual", "pdf") or (not service and (family_context or family_command)
+                                             and (explicit_profile or not own_chart)):
             family = _candidates(self.p, t)
             if family or other or (family_command and not service):
                 return self.family(family)
+        if not service and not old and not explicit_profile:
+            topic = clue
+            retry = False
+            if not topic and chart_clues.RETRY.fullmatch(t):
+                last = next((m for m in reversed(self.conv.messages) if m.role == "assistant"), None)
+                previous = json.loads(last.meta_json or "{}") if last else {}
+                if previous.get("fingerprint") == self.p.calc_fingerprint:
+                    topic = previous.get("chart_clue")
+                retry = bool(topic)
+                if retry and previous.get("asked_state"):
+                    t += " state"
+            if topic and not (topic == "partner" and self.o.is_minor(self.p)) and not self.o._is_other(self.p):
+                if self.p.birth_time_precision == "unknown":
+                    return self.reply(self.say(
+                        "With no birth time, I can’t check the house rulers for that guess. If you find a time, you can add it in your birth details.",
+                        "जन्म समय के बिना इन भावों की पुष्टि नहीं हो सकती। समय मिले तो जन्म विवरण में जोड़ सकते हैं।",
+                        "Birth time ke bina ye houses verify nahi honge. Time mile toh birth details mein add kar sakte hain."), free=True)
+                facts = self.o.chart_facts(self.p)
+                text = chart_clues.reading(topic, t, facts, self.p, self.say, self.lang == "hi", retry=retry)
+                return self.reply(text, chart_clue=topic, asked_state=bool(chart_clues.STATE.search(t)),
+                                  reading_domain="relationship" if topic == "partner" else "education",
+                                  free=retry)
         if not service and show:
             if "नवांश" in t:
                 chart = "D9"

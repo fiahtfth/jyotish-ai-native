@@ -271,3 +271,29 @@ def haversine_km(lat1, lon1, lat2, lon2) -> float:
     dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * r * math.asin(math.sqrt(a))
+
+
+def indian_state_example(lat, lon, birth_state, direction):
+    """Nearest listed town in a different Indian state in a cardinal sector.
+
+    This is a map illustration only. Never infer a probability from town density.
+    """
+    if not birth_state:
+        return None
+    territories = {"Andaman and Nicobar", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
+                   "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry"}
+    best = None
+    for p in _load():
+        state = p["state"]
+        if (p["country"] != "India" or not state or state in territories
+                or state.casefold() == birth_state.strip().casefold()):
+            continue
+        north = p["lat"] - lat
+        east = (p["lon"] - lon) * math.cos(math.radians((p["lat"] + lat) / 2))
+        forward, side = {"east": (east, north), "west": (-east, north),
+                         "north": (north, east), "south": (-north, east)}[direction]
+        if forward > abs(side):
+            candidate = (north ** 2 + east ** 2, state)
+            if best is None or candidate < best:
+                best = candidate
+    return best[1] if best else None

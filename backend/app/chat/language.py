@@ -344,3 +344,17 @@ def chart_details(facts, varga, text):
     planet = next((name for name in placements if re.search(r"\b" + name + r"\b", text, re.I)), None)
     planet = planet or ("Sun" if varga == "D10" else "Lagna")
     return {"name": varga, "placements": placements, "focus": planet}
+
+
+def asks_for_interpretation(text):
+    """Distinguish descriptions and fit from event forecasts even without the router."""
+    if re.search(r"\b(?:when|how soon|how long|which (?:year|month|date)|by when|timing|"
+                 r"chances?|odds|kab|kitne din|kis saal|(?:19|20)\d\d)\b|कब|किस साल|कितने दिन", text, re.I):
+        return False
+    return bool(re.search(
+        r"\b(?:what (?:kind|type|sort) of|what (?:will|would|is) .{1,48} like|"
+        r"which .{1,48} suit(?:s|ed)? me|what suits me|what am i good at|"
+        r"guess (?:my|what|where|which|the)|my (?:strengths|talents|personality|aptitudes)|"
+        r"pattern in my|why do i keep|why am i drawn to|how (?:can|should) i (?:improve|handle|manage)|"
+        r"kaisa insaan|kaisi personality|kis tarah (?:ka|ki|ke)|mera swabhav)\b|"
+        r"किस तरह (?:का|की|के)|कैसे इंसान|मेरा स्वभाव|मेरी खूबियाँ", text, re.I))

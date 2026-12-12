@@ -85,3 +85,74 @@ def test_hinglish_timing_fallback(headers):
     reply = send("Kab hogi meri shaadi?", headers)[-1]
     assert "card" in reply["meta"]
     assert "samajhiye" in reply["content"] or "Kundli" in reply["content"]
+
+
+def test_background_questions_stay_with_native_and_out_of_timing(headers, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(providers, "generate", lambda *a, **kw: pytest.fail("Expected a verified local reading"))
+    partner = send("Read my Kundli and tell me from which state of India my life partner will be ?", headers)[-1]
+    assert partner["meta"]["chart_clue"] == "partner"
+    assert not partner["meta"].get("add_profile") and "card" not in partner["meta"]
+    assert "Mars" in partner["content"] and "Aquarius" in partner["content"] and "west" in partner["content"]
+    followup = send("You tell me reading from my kindle only", headers)[-1]
+    assert "only your own kundli" in followup["content"] and followup["meta"]["service_free"]
+    grad = send("Read my Kundli and tell me from which State in India I have done my Graduation?", headers)[-1]
+    assert grad["meta"]["chart_clue"] == "college"
+    assert "south" in grad["content"] and "Saturn" in grad["content"] and "timing" not in grad["content"]
+    question = ("I want to confirm my kundali. I want you to tell me my graduation stream and college location "
+                "(which indian state) guess from my kundli so that i can confirm that my birth time is correct.")
+    result = send(question, headers)[-1]
+    assert result["meta"]["chart_clue"] == "both"
+    assert "engineering" in result["content"] and "fits that direction" in result["content"]
+    assert "wouldn’t verify your birth time" in result["content"]
+
+
+def test_real_family_requests_and_education_timing_are_distinct(headers):
+    from app.chat import chart_clues
+    assert send("Show my wife's kundli", headers)[-1]["meta"]["add_profile"]
+    assert chart_clues.request("when will i graduate?") is None
+    assert chart_clues.request("where will i meet my partner?") is None
+    assert chart_clues.request("which state university should i study at?") is None
+    assert chart_clues.request("my college is in another state") is None
+    assert send("Meri kundli se batao mera life partner kis state se hoga?", headers)[-1]["meta"]["chart_clue"] == "partner"
+    assert send("मेरी कुंडली से बताओ जीवनसाथी किस राज्य से होंगे?", headers)[-1]["meta"]["chart_clue"] == "partner"
+
+
+def test_location_guess_does_not_invent_unknown_time_houses(headers):
+    from tests.test_jyotish import ARJUN
+    assert client.put("/api/profile", headers=headers, json={**ARJUN, "birth_time_precision": "unknown"}).is_success
+    answer = send("Guess my graduation stream and college location", headers)[-1]
+    assert answer["meta"]["service_free"] and "no birth time" in answer["content"]
+    assert "chart_clue" not in answer["meta"]
+
+
+@pytest.mark.parametrize("question,topic", [
+    ("What kind of person will my future wife be according to my kundli?", "relationship"),
+    ("Guess what my first job was", "career"),
+    ("What kind of city will suit me?", "relocation"),
+    ("What does my chart suggest about my relationship with my father?", "parents"),
+    ("Meri kundli se batao kis tarah ka kaam mere liye sahi hai?", "career"),
+    ("मेरी कुंडली के अनुसार किस तरह का काम मुझे करना चाहिए?", "career"),
+])
+def test_description_overrides_forecast_language(headers, monkeypatch, question, topic):
+    from app.llm import decider
+    calls = []
+    route = decider.TurnRoute(topic=topic, tense="natal" if topic == "parents" else "future")
+    monkeypatch.setattr(decider, "route_turn", lambda *a, **kw: route)
+
+    def generate(history, **kwargs):
+        calls.append(kwargs)
+        return "I’d look at how you approach responsibility.", "groq"
+
+    monkeypatch.setattr(providers, "generate", generate)
+    reply = send(question, headers)[-1]
+    assert not reply["meta"].get("add_profile") and "card" not in reply["meta"]
+    assert calls and calls[0]["analysis"] is None, reply
+    assert "strongest supported possibility" in calls[0]["context_note"]
+
+
+def test_mixed_timing_request_keeps_timing():
+    from app.chat.language import asks_for_interpretation
+    assert not asks_for_interpretation("What kind of job will I get and when?")
+    assert not asks_for_interpretation("Kis tarah ka kaam aur kab milega?")

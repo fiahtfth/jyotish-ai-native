@@ -2083,7 +2083,10 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     prashna = bool(re.search(
         r"\b(will i|will it|is it (?:going|possible)|kya hoga|hoga kya|kabhi hoga|"
         r"shall i|should i go|will my)\b", t))
-    if prashna and detect_domain(t):
+    # "What will my partner be like?" is descriptive even though it
+    # contains "will my". Never turn an open question into a binary verdict.
+    open_question = re.search(r"\b(?:what|which|who|where|why|how|when|kab|kaise|kaisa|kaisi|kahan)\b", t)
+    if prashna and not open_question and not language.asks_for_interpretation(t) and detect_domain(t):
         domain = detect_domain(t)
         spec = DOMAINS.get(domain)
         # A timed question or a forecastable event still goes through the
@@ -2421,9 +2424,11 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     domain = detect_domain(topic_text)
     if route is not None:
         domain = route.topic if route.topic in DOMAINS else (domain if route.topic == "continue" else None)
-    general = not (domain or varga) and language.general_outlook(topic_text)
+    descriptive = (not statement_only and not (route and (route.is_feedback or route.is_statement))
+                   and language.asks_for_interpretation(topic_text))
+    general = not descriptive and not (domain or varga) and language.general_outlook(topic_text)
     period, window_note = (language.resolve_window(question, today, prior_window) if question else (None, None))
-    if period is None and route is not None and route.window and not statement_only:
+    if period is None and route is not None and route.window and not statement_only and not descriptive:
         period, window_note = route.window, None
     if general:
         window = period or language.default_window(today)
@@ -2556,6 +2561,12 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     elif reuse_period is False:
         keep_period = False
     inherited_period = prior_window if keep_period and selected_prior_window else None
+    # Descriptions can mention a future person or a past event without asking
+    # for a date. Discard stale event and window hints from earlier readings.
+    interpret = period is None and not explicit_reuse and (
+        descriptive or (route and route.tense == "natal" and not route.event and not references_reading))
+    if interpret:
+        event = inherited_period = None
     window = period or inherited_period
     if domain and window and language.is_long_window(window):
         return _period_outlook(db, conv, profile, facts, birth, window, domain=domain, event=event)
@@ -2569,6 +2580,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     if career_fit or (domain == "education" and prediction.is_field_question(focus)):
         wants_forecast = False
     tense = (route.tense if route is not None and route.tense else decider.detect_tense(topic_text))
+    if interpret:
+        tense = "natal"
     # A past question is matched to periods already lived; an untimed one is
     # a natal reading. Neither gets a forecast window.
     if tense == "past" and domain and period is None:
@@ -2721,7 +2734,12 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                      "forecast windows.")
     if window_note:
         notes.append(window_note)
-    if route is not None and route.interpretation:
+    if interpret:
+        notes.append("Give a grounded interpretation, not an event forecast. Lead with the strongest "
+                     "supported possibility. Explain one clue in everyday terms and what it could look "
+                     "like in this person's situation. If an exact detail is unknowable, offer a broader "
+                     "supported pattern. Keep guesses tentative and respect all safety limits.")
+    if route is not None and route.interpretation and not descriptive:
         notes.append(f"Understanding of the latest message (from the routing step): {route.interpretation}")
     feedback = _turn_feedback(conv)
     if feedback or (route is not None and route.is_feedback):
@@ -2866,7 +2884,8 @@ def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
     note = ("Use this computed reading as evidence only. Preserve its uncertainty and dates. "
             "Answer the actual question in 2–5 short sentences. No labels, scores or generic advice. "
             "A missing window means timing is unclear, never that the event is impossible or the "
-            "relationship is weak. Skip unrelated advice. Do not add new dates.\n" + core.card_text(card))
+            "relationship is weak. If timing is unclear, explain one relevant supported pattern "
+            "or practical implication without forecasting the event. Skip unrelated advice. Do not add new dates.\n" + core.card_text(card))
     recent = [m["content"] for m in providers._prompt_history(history) if m["role"] == "user"]
     remembered = memory.relevant(memory.saved(conv.messages, profile.calc_fingerprint), domain, focus, recent)
     for _ in range(2):

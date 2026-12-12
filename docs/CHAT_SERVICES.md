@@ -47,3 +47,17 @@ Gift credits use the non-expiring balance. Daily credits are spent first. The se
 A signed-in user can open **Account settings → Redeem coupon**, enter a gift code, and select **Redeem credits**. The first successful redemption adds the server-defined amount to that account’s non-expiring balance. Retrying on the same account confirms the receipt without adding credits again. Deleting the account does not release a spent code.
 
 Migration `0022` provisions one 100-credit coupon by its digest. Keep the original code private until sharing it with the intended recipient. The code is a bearer secret and does not require the recipient to be an admin. The app has no public coupon creation endpoint.
+
+## Guesses about a person’s background
+
+“Where might my future spouse be from?” and “Which state did I graduate in?” ask about background. They should stay on the active personal chart. “Open my wife’s chart” still requires her own permitted profile. A question about when graduation happens continues through the forecast path.
+
+[Chart clues](../backend/app/chat/chart_clues.py) uses the recorded D1 chart. For a requested stream guess, the ninth, fifth and fourth house rulers suggest broad subject areas using a small set of interpretive associations. The order is a product heuristic with no measured accuracy. Unknown birth times skip these guesses.
+
+For a tentative direction, the app uses the sign occupied by the seventh house ruler for a partner or the ninth house ruler for college. The sign directions follow [Brihat Jataka I.11](https://www.wisdomlib.org/hinduism/book/brihat-jataka-by-varahamihira-sanskrit-english/d/doc1501574.html). Choosing a house ruler and using the birthplace as a reference are app-specific assumptions. For a state question with an Indian birthplace, the app can illustrate the direction using a nearby town in another state from the bundled GeoNames file. It has no evidence that a state boundary was crossed. Neither a matching state nor a matching subject can establish the correct birth time.
+
+## Interpretive consultations
+
+The shared router treats descriptions, personal patterns and suitability as untimed readings across topics. The chat layer also recognizes common descriptive questions when the router assigns a future event by mistake. A new untimed question drops inherited timing. Explicit timing requests retain the forecast checks.
+
+The shared responder leads with the strongest supported interpretation, connects a verified clue to the client's situation and explains uncertainty briefly. When the requested precision exceeds the evidence, it can describe a broader pattern. Safety checks run before profile selection and background guesses. User corrections are context, never evidence of a successful prediction.
