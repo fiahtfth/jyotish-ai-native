@@ -3342,3 +3342,43 @@ def test_detect_domain_court_staff_transfer_is_career():
     assert orchestrator.detect_domain("the case was transferred to another bench") == "litigation"
     assert orchestrator.detect_domain("they transferred the case to the high court") == "litigation"
     assert orchestrator.detect_domain("my support case was transferred; will I get promoted?") == "career"
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_groq_retries_oversized_chat_with_compact_grounding(monkeypatch, streaming):
+    from app.llm import providers as P
+
+    monkeypatch.setattr(P, "_available_providers", lambda allow_external: ["groq"])
+    monkeypatch.setattr(P.settings, "LLM_PROVIDER", "groq")
+    request = P.httpx.Request("POST", "https://example.test/chat")
+    seen = []
+
+    def respond(system, messages, *args, timeout):
+        seen.append((system, messages))
+        if len(seen) == 1:
+            response = P.httpx.Response(413, request=request)
+            response.raise_for_status()
+        if args:
+            args[0]("The timing is uncertain.")
+        return "The timing is uncertain."
+
+    registry = P.STREAM_PROVIDERS if streaming else P.PROVIDERS
+    monkeypatch.setitem(registry, "groq", respond)
+    messages = [
+        {"role": "assistant", "content": "Old report." * 350},
+        {"role": "user", "content": "When might I change jobs?"},
+    ]
+    analysis = {"domain": "career", "not_indicated": True, "audit": "long audit" * 1000}
+    streamed = []
+    reply, provider = P.generate(
+        messages, analysis=analysis, context_note="Use the timing limits supplied.",
+        on_delta=streamed.append if streaming else None,
+    )
+
+    assert (reply, provider) == ("The timing is uncertain.", "groq")
+    assert len(seen) == 2
+    assert len(seen[1][0]) < len(seen[0][0])
+    assert '"not_indicated":true' in seen[1][0]
+    assert "Use the timing limits supplied." in seen[1][0]
+    assert seen[1][1] == [messages[-1]]
+    assert streamed == (["The timing is uncertain."] if streaming else [])

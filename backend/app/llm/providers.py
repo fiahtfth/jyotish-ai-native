@@ -265,11 +265,11 @@ def _completion_text(data: dict) -> str:
     return content.strip() if isinstance(content, str) else ""
 
 
-def _prompt_history(messages: list[dict]) -> list[dict]:
+def _prompt_history(messages: list[dict], budget: int = 6000) -> list[dict]:
     # Preserve the current request in full. Large historical reports remain
     # stored in the conversation and available in the UI.
     recent = []
-    remaining = 6000
+    remaining = budget
     for m in reversed(messages):
         size = len(m["content"])
         if not recent or size <= remaining:
@@ -805,6 +805,7 @@ def generate(messages: list[dict], facts: dict | None = None,
     system = SYSTEM_PERSONA
     if _health_relevant(messages, analysis, context_note):
         system += "\n" + HEALTH_RULES
+    persona = system
     if facts is not None:
         system += "\n\nCHART FACTS (authoritative — never contradict):\n" + _facts_brief(
             facts, birth=birth, today=today, domain=domain, remember=True)
@@ -832,13 +833,33 @@ def generate(messages: list[dict], facts: dict | None = None,
                                         if k != "ithasala"}
         system += "\n\nANALYSIS (computed results for the current question):\n" + json.dumps(
             _tag_analysis(context), separators=(",", ":"), ensure_ascii=False)
+    tail = ""
     if context_note:
-        system += "\n\nCONTEXT: " + context_note
+        tail += "\n\nCONTEXT: " + context_note
     if consultation_memory:
-        system += "\n\n" + MEMORY_BLOCK + json.dumps(
+        tail += "\n\n" + MEMORY_BLOCK + json.dumps(
             consultation_memory, ensure_ascii=False, separators=(",", ":"))
     if system_suffix:
-        system += "\n\n" + system_suffix
+        tail += "\n\n" + system_suffix
+    system += tail
+
+    def compact_system():
+        # Keep the consent-gated chart placements, forecast verdict and all
+        # instructions. Drop verbose analysis fields and the advanced digest.
+        compact = persona
+        if facts is not None:
+            compact += "\n\nCHART FACTS (authoritative — never contradict):\n"
+            compact += "\n".join(_facts_lines(facts))
+        if analysis is not None:
+            essential = {key: context[key] for key in (
+                "domain", "decision", "analysis_window", "not_indicated", "confidence",
+                "why", "gates", "reliability", "support_count", "conflict_count"
+            ) if key in context}
+            if windows := (context.get("precision") or {}).get("timing_windows"):
+                essential["timing_windows"] = windows
+            compact += "\n\nANALYSIS (computed results for the current question):\n"
+            compact += json.dumps(essential, separators=(",", ":"), ensure_ascii=False)
+        return compact + tail
 
     messages = _prompt_history(messages)
     provider_messages = messages
@@ -899,6 +920,8 @@ def generate(messages: list[dict], facts: dict | None = None,
             now = time.monotonic()
             budget = (deadline - now) / (len(providers_to_try) - index)
             provider_deadline = min(deadline, now + max(_MIN_CALL_SECONDS, budget))
+            request_system, request_messages = system, provider_messages
+            compacted = False
             for attempt in range(3):
                 now = time.monotonic()
                 if deadline - now < _MIN_CALL_SECONDS:
@@ -912,9 +935,9 @@ def generate(messages: list[dict], facts: dict | None = None,
                     log.info("LLM call provider=%s model=%s temperature=%s",
                              p, pinned_model_id(p), _temperature())
                     if on_delta is None:
-                        text = PROVIDERS[p](system, provider_messages, timeout=remaining)
+                        text = PROVIDERS[p](request_system, request_messages, timeout=remaining)
                     else:
-                        text = STREAM_PROVIDERS[p](system, provider_messages, _emit, timeout=remaining)
+                        text = STREAM_PROVIDERS[p](request_system, request_messages, _emit, timeout=remaining)
                     if text:
                         # the persona asks for plain text; strip emphasis, keep list structure
                         return _plain_reply(plain_text(text)), p
@@ -925,6 +948,13 @@ def generate(messages: list[dict], facts: dict | None = None,
                 except httpx.HTTPStatusError as exc:
                     code = exc.response.status_code
                     log.warning("LLM provider %s failed: HTTP %s", p, code)
+                    if (code == 413 and not emitted and not compacted and attempt < 2
+                            and provider_deadline - time.monotonic() >= _MIN_CALL_SECONDS):
+                        request_system = compact_system()
+                        request_messages = _prompt_history(provider_messages, budget=1800)
+                        if request_system != system or request_messages != provider_messages:
+                            compacted = True
+                            continue
                     retryable = code == 429 or code >= 500
                     # rate limits often name their own reset — honour Retry-After
                     # instead of a fixed backoff that wakes up still-limited
