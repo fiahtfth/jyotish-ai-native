@@ -206,34 +206,36 @@ def test_origin_guess_avoids_other_location_intents(question):
     assert request(question.casefold()) is None
 
 
-def test_saved_partner_state_answers_without_using_the_chart_or_credits(headers, monkeypatch):
-    from app.db import BirthProfile, CreditBalance, SessionLocal
-    from app.chat import chart_clues
+def test_partner_origin_calculates_guess_even_with_reported_state(headers, monkeypatch):
+    from app import geo
     from app.config import settings
+    from app.db import BirthProfile, SessionLocal
 
-    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 0)
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 40)
+    monkeypatch.setattr(geo, "_load", lambda: [
+        {"name": "Vellore", "state": "Tamil Nadu", "country": "India", "lat": 12.917, "lon": 79.133},
+    ])
+    monkeypatch.setattr(providers, "generate", lambda *a, **kw: pytest.fail("Use computed chart and map"))
     profile_id = client.get("/api/profile", headers=headers).json()["id"]
     with SessionLocal.begin() as db:
-        profile = db.get(BirthProfile, profile_id)
-        profile.reported_partner_state = "Telangana"
-        if balance := db.get(CreditBalance, profile.user_id):
-            balance.free_credits = balance.paid_credits = 0
+        db.get(BirthProfile, profile_id).reported_partner_state = "Telangana"
 
-    def unexpected_reading(*args, **kwargs):
-        pytest.fail("A reported state should be returned without a chart guess")
-
-    monkeypatch.setattr(chart_clues, "reading", unexpected_reading)
-    expected = "Your life partner is from Telangana, according to the detail saved for your profile."
     for question in (
         "Which state will my life partner be from?",
         "Transit of one week before should be used in calculation...recheck my life partner Indian state",
         "Taking the transits of one week before, calculate the India state / states of my spouse. "
         "Make an intelligent guess based on Kundli. Refer D-1 and D-9.",
-        "Which city?",
     ):
-        response = client.post("/api/chat/send", headers=headers, json={"text": question})
-        assert response.is_success
-        reply = response.json()[-1]
-        assert reply["content"] == expected
-        assert reply["meta"]["origin_source"] == "reported" and reply["meta"]["service_free"]
-        assert response.headers["X-Credits-Remaining"] == "0"
+        reply = send(question, headers)[-1]
+        assert reply["meta"]["chart_clue"] == "partner"
+        assert reply["content"].startswith(
+            "My best guess for where your future partner is from would be Tamil Nadu."
+        )
+        assert "Mars" in reply["content"] and "Aquarius" in reply["content"] and "west" in reply["content"]
+        assert "Telangana" not in reply["content"]
+
+    city = send("Which city?", headers)[-1]
+    assert city["content"].startswith(
+        "My best guess for where your future partner is from would be Vellore, Tamil Nadu."
+    )
+    assert city["meta"]["service_free"]

@@ -877,7 +877,6 @@ def _replay(conv, turn_id):
 def _prepare_turn(db, conv, profile, body):
     free = (orchestrator.is_prediction_followup_reply(conv, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
-            or (not orchestrator.is_minor(profile) and services.has_reported_partner_state(profile, conv, body.text))
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
             or _replay(conv, body.turn_id))
     if free:
