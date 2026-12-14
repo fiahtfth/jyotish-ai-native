@@ -1,6 +1,6 @@
 {
  "pack": "core_method",
- "version": "1.0",
+ "version": "2.0",
  "note": "Core method (docs/SIMPLIFICATION_PLAN.md Phase 1); implemented in backend/app/astro/core.py. House-judgement points reuse bhava.py BH.* rules; MD-AD friction reuses dasha_craft DC.AD_FROM_MD.*.",
  "rules": [
   {
@@ -124,9 +124,9 @@
   },
   {
    "rule_id": "CORE.DOUBLE_TRANSIT",
-   "version": "1.0",
+   "version": "2.0",
    "source": "K.N. Rao, double transit of Saturn and Jupiter (Planets and Children / Timing Events through Vimshottari Dasa)",
-   "conditions": "A month qualifies when transiting Saturn AND Jupiter each occupy or aspect (Parashari drishti) the topic's primary house sign or its lord's natal sign; from the Lagna, and from the Moon as secondary.",
+   "conditions": "A full day in the chart offset qualifies when transiting Saturn AND Jupiter each occupy or aspect (Parashari drishti) the topic's primary house sign or its lord's natal sign; from the Lagna, and from the Moon as secondary.",
    "exceptions": [],
    "status": "enabled",
    "verify": false,
@@ -138,9 +138,9 @@
   },
   {
    "rule_id": "CORE.WINDOW",
-   "version": "1.0",
+   "version": "2.0",
    "source": "app convention (promise -> period -> trigger)",
-   "conditions": "Narrowest window: linked PD intersected with double-transit months, else linked AD intersected with transit months, else the strongest linked AD; clipped to the range. Weak promise gives no window.",
+   "conditions": "Narrowest window: linked PD intersected with double-transit days, else linked AD intersected with transit days, else the strongest linked AD; clipped to the range. Weak promise gives no window. For forecasts intersect results at the recorded and sampled birth times. For approximate times with disjoint shorter periods, allow only a shared linked MD/AD and full double-transit overlap at low confidence. Suppress dates on unresolved conflict or unknown time.",
    "exceptions": [],
    "status": "enabled",
    "verify": false,
@@ -153,9 +153,9 @@
   },
   {
    "rule_id": "CORE.CONFIDENCE",
-   "version": "1.0",
+   "version": "2.0",
    "source": "app convention",
-   "conditions": "Points: promise strong 2 / moderate 1; link strong 2 / medium 1; transit 1; birth time approximate -1, unknown -2; topic varga unreliable -1; personal fit good +1, poor -2. Timing: high >= 5, medium >= 3; natal: high >= 3, medium >= 1. Unknown time or poor fit caps at low.",
+   "conditions": "Points: promise strong 2 / moderate 1; link strong 2 / medium 1; transit 1; birth time approximate -1, unknown -2; topic varga unreliable -1; personal fit good +1, poor -2. Timing: high >= 5, medium >= 3; natal: high >= 3, medium >= 1. Unknown time or poor fit caps at low. Use the lowest sampled level. Mixed and narrowed windows cap at medium. Unstable dates or changing period rulers cap at low.",
    "exceptions": [],
    "status": "enabled",
    "verify": false,

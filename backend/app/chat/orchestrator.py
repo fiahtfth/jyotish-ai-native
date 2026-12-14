@@ -13,9 +13,10 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..astro import career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
+from ..astro import forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
+from . import forecast_reply
 from ..config import settings
 from ..policy import TERMS_VERSION
 from ..astro.engine import BirthInput, birth_fingerprint, engine, _ymd
@@ -275,9 +276,9 @@ def _add_msg(db: Session, conv: Conversation, role: str, content: str,
 
 
 DOMAIN_KEYWORDS = {
-    "career": ["job", "career", "promotion", "promoted", "promoting", "work", "business", "profession", "salary", "boss", "interview", "transfer", "transferred", "employer", "leadership", "manager", "colleague", "naukri", "नौकरी", "काम", "company", "companies", "lead a team", "manage a team", "managing people", "line of work", "role at work", "startup", "entrepreneur", "self-employed", "office", "vyapar", "व्यापार", "hired", "fired", "resigned", "sacked", "laid off", "laid-off", "jobless"],
-    "education": ["study", "studies", "studied", "exam", "education", "degree", "college", "university", "course", "admission", "graduate", "graduation", "graduating", "stream", "subject", "field of study", "padhai", "पढ़ाई", "engineering", "commerce", "science stream", "arts stream", "humanities", "mba", "phd", "masters", "bachelors", "b.tech", "btech", "neet", "jee", "upsc", "entrance"],
-    "relationship": ["marriage", "marry", "married", "wedding", "relationship", "partner", "wife", "husband", "love life", "love marriage", "in love", "spouse", "engagement", "engaged", "tie the knot", "dating", "girlfriend", "boyfriend", "shaadi", "shadi", "vivah", "शादी", "विवाह", "divorce", "divorced", "separated", "separation", "breakup", "broke up", "remarried"],
+    "career": ["teaching", "mentoring", "teacher", "mentor", "पदोन्नति", "job", "career", "promotion", "promoted", "promoting", "work", "business", "profession", "salary", "boss", "interview", "transfer", "transferred", "employer", "leadership", "manager", "colleague", "naukri", "नौकरी", "काम", "company", "companies", "lead a team", "manage a team", "managing people", "line of work", "role at work", "startup", "entrepreneur", "self-employed", "office", "vyapar", "व्यापार", "hired", "fired", "resigned", "sacked", "laid off", "laid-off", "jobless"],
+    "education": ["परीक्षा", "दाखिला", "study", "studies", "studied", "exam", "education", "degree", "college", "university", "course", "admission", "graduate", "graduation", "graduating", "stream", "subject", "field of study", "padhai", "पढ़ाई", "engineering", "commerce", "science stream", "arts stream", "humanities", "mba", "phd", "masters", "bachelors", "b.tech", "btech", "neet", "jee", "upsc", "entrance"],
+    "relationship": ["सगाई", "sagai", "जीवनसाथी", "marriage", "marry", "married", "wedding", "relationship", "partner", "wife", "husband", "love life", "love marriage", "in love", "spouse", "engagement", "engaged", "tie the knot", "dating", "girlfriend", "boyfriend", "shaadi", "shadi", "vivah", "शादी", "विवाह", "divorce", "divorced", "separated", "separation", "breakup", "broke up", "remarried"],
     "relocation": ["move", "moved", "city", "settle", "settled", "relocate", "relocated", "relocating", "abroad", "foreign", "house shift", "shift house", "shifted", "settle abroad", "settle in", "travel", "travelled", "traveled", "videsh", "विदेश", "buy a house", "buy a home", "buy a flat", "buy property", "bought a house", "bought a home", "bought a flat", "bought property", "house purchase", "own house", "own home", "new house", "new home", "property", "moving to", "move to", "move abroad", "move out"],
     "children": ["children", "child", "childbirth", "baby", "kids", "son", "daughter", "parenthood", "creative legacy", "santan", "संतान", "pregnant", "pregnancy", "expecting", "conceive", "conception"],
     "parents": ["my parents", "my father", "my mother", "my lineage"],
@@ -334,7 +335,8 @@ ANSWER_MAP = {"yes": "yes", "confirmed": "yes", "that happened": "yes",
 
 
 _DOMAIN_RES = {
-    dom: re.compile(r"\b(?:" + "|".join(re.escape(k) for k in kws) + r")(?:s|es|ing|ed)?\b")
+    dom: re.compile(r"(?<![\w\u0900-\u097f])(?:" + "|".join(re.escape(k) for k in kws)
+                    + r")(?:s|es|ing|ed)?(?![\w\u0900-\u097f])")
     for dom, kws in DOMAIN_KEYWORDS.items()
 }
 
@@ -2493,7 +2495,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                                history=history, routing_seconds=routing_seconds)
 
     event = prediction.event_spec(topic_text, domain)
-    if route is not None and route.event and domain:
+    if route is not None and route.event and domain and not event:
         event = next(({"event_type": name, "definition": definition}
                       for dom, _, name, definition in prediction.EVENTS
                       if name == route.event and dom == domain), event)
@@ -2622,6 +2624,10 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     # for a date. Discard stale event and window hints from earlier readings.
     interpret = period is None and not explicit_reuse and (
         descriptive or (route and route.tense == "natal" and not route.event and not references_reading))
+    if domain == "relationship" and prediction.MARRIED_LIFE.search(topic_text):
+        event = None
+        if period is None:
+            interpret = True
     if interpret:
         event = inherited_period = None
     window = period or inherited_period
@@ -2631,6 +2637,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     wants_forecast = bool(re.search(
         r"\b(will|when|predict|prediction|forecast|outlook|future|coming|next|likely|soon|chances?|kab)\b",
         topic_text, re.I)
+        or (domain and re.search("कब|होगी|होगा|होंगे|मिलेगी|मिलेगा", topic_text))
         or (event and not re.search(r"\b(considering|thinking about|discuss|explore)\b", focus, re.I)))
     if statement_only or (route is not None and route.is_statement and not event):
         wants_forecast = False
@@ -2846,12 +2853,10 @@ _LONG_RANGE_HOUSES = (
 # DOMAIN/event -> core topic (backend/data/topics.json). Events that the core
 # engine has no opinion on stay unmapped and fall through to the LLM path.
 _CORE_EVENT_TOPIC = {
-    "promotion": "promotion", "job_change": "job_change", "job_offer": "job_change",
-    "business_launch": "business", "marriage": "marriage", "engagement": "marriage",
-    "foreign_travel": "foreign", "foreign_settlement": "foreign",
-    "property_purchase": "property", "childbirth": "children",
-    "education_start": "education", "exam_result": "education",
-    "debt_clearance": "wealth",
+    **{key: key for key in event_topics.VARIANTS},
+    "promotion": "promotion", "job_change": "job_change", "business_launch": "business",
+    "marriage": "marriage", "property_purchase": "property", "childbirth": "children",
+    "debt_clearance": "debt_cleared",
 }
 _CORE_DOMAIN_TOPIC = {
     "career": "career", "finance": "wealth", "relationship": "relationship",
@@ -2870,27 +2875,9 @@ def _profile_fit(profile) -> str | None:
                                     "uncalibrated": "poor"}.get(profile.calibration_state or "")
 
 
-def _card_consistent(reply: str, card) -> bool:
-    """The phrased reply must keep the card's verdict and stay inside its dates."""
-    low = reply.lower()
-    if card.verdict == "not_indicated" and re.search(r"\blikely\b|\byes\b|will (?:happen|occur|be)", low):
-        return False
-    if card.verdict == "likely" and re.search(r"not indicated|unlikely|no strong", low):
-        return False
-    # Only the window shown to the writer supports a date. Its end is exclusive.
-    years = {int(y) for y in _YEAR_RE.findall(reply)}
-    months = {_MONTHS[m[:3].lower()] for m in _MONTH_RE.findall(reply) if m != "may"}
-    if years or months:
-        if not card.window:
-            return False
-        start = date.fromisoformat(card.window["start"])
-        end = date.fromisoformat(card.window["end"]) - timedelta(days=1)
-        if any(y < start.year or y > end.year for y in years):
-            return False
-        if any(not any((start.year, start.month) <= (y, m) <= (end.year, end.month)
-                       for y in range(start.year, end.year + 1)) for m in months):
-            return False
-    return True
+def _card_consistent(reply: str, card, text="") -> bool:
+    """The generated portion must be date-free practical guidance."""
+    return forecast_reply.practical_line(reply.strip(), forecast_reply.language_index(text))
 
 
 _UNCLEAR_TIMING = {
@@ -2909,37 +2896,8 @@ _UNCLEAR_TIMING = {
 }
 
 
-def _card_summary(card, text):
-    """A short local reply when the writer is unavailable or contradicts the calculation."""
-    hindi = bool(re.search(r"[\u0900-\u097f]", text))
-    hinglish = bool(re.search(r"\b(?:meri|mera|mujhe|kab|kaise|kya|shaadi|naukri|hogi|hoga)\b", text, re.I))
-    if selected := reply_language.selected.get():
-        hindi, hinglish = selected == "hi", selected == "hinglish"
-    if not card.window or card.verdict == "not_indicated":
-        if card.tense == "future" and card.topic in _UNCLEAR_TIMING:
-            return _UNCLEAR_TIMING[card.topic][1 if hindi else 2 if hinglish else 0]
-        if hindi:
-            return "कुंडली से इसका समय साफ़ नहीं दिखता। इसका मतलब ये नहीं कि ऐसा हो ही नहीं सकता।"
-        if hinglish:
-            return "Kundli se iska waqt saaf nahi dikh raha. Iska matlab ye nahi ki aisa ho hi nahi sakta."
-        return "I can’t see clear timing for that in your chart. That still leaves the possibility open."
-
-    first = date.fromisoformat(card.window["start"]).strftime("%B %Y")
-    last = (date.fromisoformat(card.window["end"]) - timedelta(days=1)).strftime("%B %Y")
-    likely = card.verdict == "likely"
-    if hindi:
-        span = first if first == last else f"{first} से {last}"
-        indication = "कुछ अनुकूल संकेत हैं" if likely else "मिले-जुले संकेत हैं"
-        return f"कुंडली में {span} के लिए {indication}। इसे एक संभावना मानिए, पक्का नतीजा नहीं।"
-    if hinglish:
-        span = first if first == last else f"{first} se {last}"
-        indication = "kuch favourable" if likely else "mixed"
-        return f"{span} ke liye {indication} signs dikh rahe hain. Ise ek possibility samajhiye, guarantee nahi."
-    span = first if first == last else f"{first} to {last}"
-    if likely:
-        return f"Your chart suggests a possibility around {span}. {card.action}"
-    return f"The signs around {span} are mixed. {card.action}"
-
+def _card_summary(card, text, **kwargs):
+    return forecast_reply.summary(card, text, _UNCLEAR_TIMING, **kwargs)
 
 
 def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
@@ -2958,37 +2916,47 @@ def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
                            today=today, personal_fit=_profile_fit(profile))
     except (core.TopicError, ValueError):
         return None
-    note = ("Use this computed reading as evidence only. Preserve its uncertainty and dates. "
-            "Answer the actual question in 2–5 short sentences unless asked for detail. No labels, scores or generic advice. "
-            "A missing window means timing is unclear, never that the event is impossible or the "
-            "relationship is weak. If timing is unclear, explain one relevant supported pattern "
-            "or practical implication without forecasting the event. Skip unrelated advice. Do not add new dates.\n" + core.card_text(card))
+    note = ("The final reading is 2–5 short sentences. The app supplies the event, dates, "
+            "chart explanation and uncertainty. Write ONLY one short practical suggestion for the "
+            "specific question. Start with an action verb in English or use a respectful imperative "
+            "in Hindi or Hinglish. No predictions, chart claims, dates, timing, scores or assurances. "
+            "Use only relevant circumstances the client shared, and respect corrections. "
+            f"Event: {card.label}.")
     recent = [m["content"] for m in providers._prompt_history(history) if m["role"] == "user"]
     remembered = memory.relevant(memory.saved(conv.messages, profile.calc_fingerprint), domain, focus, recent)
-    for _ in range(2):
+    stage = career_events.reported_stage(topic_id, recent)
+    prior_outcome = None
+    if event and card.tense == "future":
+        prior = (db.query(PredictionRecord).filter_by(profile_id=profile.id, domain=domain,
+                 event_type=event["event_type"], forecast="event_indicated")
+                 .filter(PredictionRecord.outcome.isnot(None))
+                 .order_by(PredictionRecord.outcome_at.desc()).first())
+        if prior and json.loads(prior.snapshot_json or "{}").get("fingerprint") == profile.calc_fingerprint:
+            prior_outcome = prior.outcome
+            remembered = [*remembered[:3], {"kind": "reported_forecast_outcome", "domain": domain,
+                                            "event": event["event_type"], "status": prior_outcome}]
+    advice, provider = "", "core"
+    if card.tense == "future" and not stage:
         try:
-            reply, provider = _generate_reply(conv, profile, facts, birth, today, history, note=note,
-                                              remembered=remembered, domain=domain, routing_seconds=routing_seconds)
+            line, source = _generate_reply(conv, profile, facts, birth, today, history, note=note,
+                                           remembered=remembered, domain=domain, routing_seconds=routing_seconds)
+            if source != "offline" and line and _card_consistent(line, card, focus):
+                advice, provider = line.strip(), source
         except Exception:
-            log.exception("Unable to phrase computed reading")
-            reply, provider = _card_summary(card, focus), "core"
-            break
-        if provider == "offline":
-            reply, provider = _card_summary(card, focus), "core"
-            break
-        if reply and _card_consistent(reply, card):
-            break
-        note += "\nTry again. Keep the computed verdict and stay within the supplied dates."
-    else:
-        reply, provider = _card_summary(card, focus), "core"
+            log.exception("Unable to personalise computed reading")
+    reply = _card_summary(card, focus, advice=advice, stage=stage, prior_outcome=prior_outcome)
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
+    forecast_log.record(db, profile, birth, facts, card, domain, event, _last_user_text(history), reply, today)
     if on_delta:
         for chunk in _reply_chunks(reply):
             on_delta(chunk)
     notes = card.details.get("notes") if isinstance(card.details, dict) else None
     meta = {"provider": provider, "fingerprint": profile.calc_fingerprint,
             "card": {"topic": card.label, "verdict": card.verdict, "window": card.window,
-                     "confidence": card.confidence, "why": card.why, "action": card.action,
+                     "confidence": card.confidence, "why": card.why, "action": advice or card.action,
+                     "sensitivity": card.details.get("sensitivity"),
+                     "lords": card.details.get("selected_lords", []),
+                     "transit": bool(card.details.get("window_trigger")),
                      "details": "\n".join(notes) if notes else None},
             "reading_domain": domain,
             # keys follow-up turns read via _previous_reading: domain reuse,
@@ -3125,9 +3093,14 @@ def _maybe_ask_followup(db: Session, conv: Conversation, profile: BirthProfile, 
         return
     about = (rec.event_type or rec.domain).replace("_", " ")
     whose = f" for {_subject(profile)}" if _is_other(profile) else ""
-    reply.content = (reply.content.rstrip() + "\n\n"
-                     + f"One quick check: the window for your earlier {about} question{whose} "
-                       f"({rec.window_start} to {rec.window_end}) has passed — did it happen?")
+    label = _core_topic_id(rec.domain, rec.event_type)
+    hindi = core.topic(label)["label"]["hi"] if label else "पिछले सवाल"
+    followup = reply_language.choose(
+        f"One quick check: the window for your earlier {about} question{whose} "
+        f"({rec.window_start} to {rec.window_end}) has passed — did it happen?",
+        f"आपने पहले {hindi} के बारे में पूछा था। क्या ऐसा {rec.window_start} से {rec.window_end} के बीच हुआ?",
+        f"Aapne pehle {about} ke baare mein poochha tha. Kya aisa {rec.window_start} se {rec.window_end} ke beech hua?")
+    reply.content = reply.content.rstrip() + "\n\n" + followup
     meta["followup"] = {"id": rec.id, "options": list(FOLLOWUP_OPTIONS),
                         "question": rec.question[:140], "success_criteria": rec.success_criteria}
     reply.meta_json = json.dumps(meta)

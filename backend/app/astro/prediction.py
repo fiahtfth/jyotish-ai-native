@@ -6,20 +6,27 @@ from datetime import date
 VERSION = "2026-11-21.1"
 # These definitions are prospective scoring targets, not generated event promises.
 EVENTS = [
+    ("career", r"first (?:ever )?job|pehli naukri|पहली नौकरी", "first_job", "The first paid job begins"),
+    ("career", r"government job|govt job|sarkari naukri|सरकारी नौकरी", "government_job", "A formal government appointment is received"),
+    ("career", r"(?:get into|start|begin|enter|take up) (?:teaching|mentoring)|become a (?:teacher|mentor)", "teaching_role", "A teaching or mentoring position begins"),
+    ("career", r"become (?:a )?(?:team lead|manager)|start leading a team", "leadership_role", "A role with direct reports begins"),
     ("career", r"promot|move up (?:at work|the ladder)|higher role|पदोन्नति", "promotion", "A formal promotion to a higher role takes effect"),
     ("career", r"job (?:change|switch)|chang(?:e|ing).{0,15}jobs?|switch.{0,15}(?:jobs?|companies|employers?)|different employer|(?:new role|new job) at (?:a different|another) company|leave my (?:job|company)|naukri badal", "job_change", "A new job with a different employer begins"),
-    ("career", r"offer|get.{0,12}job|find.{0,12}job", "job_offer", "A formal job offer is received"),
+    ("career", r"offer|get.{0,12}job|find.{0,12}job|naukri.{0,15}(?:lag|mil)|नौकरी.{0,15}(?:लग|मिल)", "job_offer", "A formal job offer is received"),
     ("career", r"start.{0,15}business|launch.{0,15}business", "business_launch", "The stated business starts trading"),
-    ("relationship", r"engag", "engagement", "A mutually agreed formal engagement occurs"),
+    ("relationship", r"engag|sagai|सगाई", "engagement", "A mutually agreed formal engagement occurs"),
+    ("relationship", r"meet (?:my |a )?(?:future |life )?(?:partner|wife|husband|spouse)|जीवनसाथी.{0,15}मिल", "meet_partner", "A first meeting with a subsequently confirmed romantic partner occurs"),
     ("relationship", r"marry|marriage|wedding|married|tie the knot|shaadi|shadi|शादी", "marriage", "A marriage ceremony or legal marriage occurs"),
-    ("education", r"pass.{0,20}exam", "exam_pass", "An official passing result for the stated exam is received"),
-    ("education", r"admission|admitted", "admission", "A formal admission offer is received"),
+    ("education", r"(?:pass|clear|crack|qualify).{0,30}(?:exam|upsc|jee|neet)|(?:exam|upsc|jee|neet|परीक्षा).{0,20}(?:pass|clear|crack|पास|सफल)", "exam_pass", "An official passing result for the stated exam is received"),
+    ("education", r"exam results?|परीक्षा.{0,10}(?:परिणाम|रिजल्ट)", "exam_result", "Official exam results are released"),
+    ("education", r"(?:begin|start).{0,18}(?:degree|college|university|studies|course)", "education_start", "The stated course starts"),
+    ("education", r"admission|admitted|दाखिला|प्रवेश मिल", "admission", "A formal admission offer is received"),
     ("education", r"graduat|complete.{0,15}degree", "graduation", "The stated qualification is officially completed"),
-    ("relocation", r"settle abroad|move abroad", "foreign_settlement",
+    ("relocation", r"settl(?:e|ing|ement) (?:in a foreign country|abroad|overseas)|move abroad|विदेश.{0,12}बस|videsh.{0,12}bas", "foreign_settlement",
      "The stated party establishes primary residence in a foreign country"),
     ("relocation", r"going abroad|travel(?:l?ing)? abroad|trip abroad|"
                    r"foreign (?:posting|assignment|job|travel|trip)|"
-                   r"videsh|overseas", "foreign_travel",
+                   r"videsh|overseas|विदेश यात्रा", "foreign_travel",
      "Travel to a foreign country occurs"),
     ("relocation", r"\b(?:move|moving|relocat\w*|settle|settling|change of residence)\b",
      "relocation", "A move of primary residence to the stated destination occurs"),
@@ -55,7 +62,12 @@ def is_field_question(question):
     return bool(_FIELD_QUESTION.search(question) and not _WHEN_WORDS.search(question))
 
 
+MARRIED_LIFE = re.compile(r"married life|marital (?:life|relationship)|life after marriage|shaadi ke baad|वैवाहिक जीवन|शादीशुदा|शादी के बाद", re.I)
+
+
 def event_spec(question, domain):
+    if domain == "relationship" and MARRIED_LIFE.search(question):
+        return None
     if domain == "education" and is_field_question(question):
         return None
     for dom, pattern, event, definition in EVENTS:

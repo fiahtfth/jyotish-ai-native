@@ -123,3 +123,23 @@ def pd_periods(antar_rows: Iterable[dict[str, Any]], start_jd: float, end_jd: fl
             if e > start_jd and s < end_jd:
                 out.append({"lords": [PLANET_NAMES[x] for x in pl], "start_jd": s, "end_jd": e})
     return out
+
+
+
+def chart_pd_periods(row, birth):
+    """Subdivide the AD using the same clock as its parent. Input/output are chart-local JD."""
+    from . import dasha_years, ephem
+    from .constants import PLANET_NAMES
+    from .engine import apply, calc_lock
+    start, end = row["start_jd"], row["end_jd"]
+    if birth.settings.dasha_year not in dasha_years.TRUE_YEARS:
+        return pd_periods([row], start, end)
+    ids = {name: i for i, name in PLANET_NAMES.items()}
+    lords = tuple(ids[n] for n in row["lords"][:2])
+    offset = birth.tz_offset / 24
+    place = ephem.Place(birth.place_label, birth.lat, birth.lon, birth.tz_offset)
+    with calc_lock:
+        apply(birth.settings)
+        clock = dasha_years.solar_clock(birth.settings, place)
+        return [{"lords": [PLANET_NAMES[l] for l in names], "start_jd": a + offset, "end_jd": b + offset}
+                for names, a, b in clock_children(lords, start - offset, end - offset, clock)]

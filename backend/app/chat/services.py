@@ -259,7 +259,7 @@ class Turn:
                 facts = self.o.chart_facts(self.p)
                 text = chart_clues.reading(topic, t, facts, self.p, self.say, self.lang == "hi", retry=retry)
                 return self.reply(text, chart_clue=topic, asked_state=bool(chart_clues.STATE.search(t)),
-                                  reading_domain="relationship" if topic == "partner" else "education",
+                                  reading_domain={"partner": "relationship", "profession": "career"}.get(topic, "education"),
                                   free=retry)
         if not service and show:
             if "नवांश" in t:
@@ -312,6 +312,11 @@ class Turn:
         meta = json.loads(last.meta_json or "{}") if last else {}
         if meta.get("fingerprint") != self.p.calc_fingerprint:
             return False
+        if (card := meta.get("card")) and card.get("sensitivity"):
+            from .forecast_reply import explain
+            carry = {k: meta[k] for k in ("domain", "reading_domain", "decision", "requested_window",
+                                           "period_requested") if k in meta}
+            return self.reply(explain(card, self.say), free=True, **carry)
         if match := meta.get("matching"):
             scores = ", ".join(f"{part} {score:g}/{maximum:g}" for part, (score, maximum) in match["points"].items())
             return self.reply(self.say("The score adds up eight traditional comparisons.",

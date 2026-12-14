@@ -73,8 +73,42 @@ def evaluate_dataset(rows, *, cutoff, holdout_profiles, today=None):
                              "timing_error": _timing_error(resolved),
                              "probability_metrics": _probability_metrics(resolved, rate),
                              "scorecard": scorecard([r for r in test if r["domain"] == domain and (r.get("event_type") or "unspecified") == event_type], today=now)}
-    return {"cutoff": cutoff, "development_rows": len(train), "holdout_rows": len(test),
+    return {"core_comparison": core_comparison(train, test, now),
+            "cutoff": cutoff, "development_rows": len(train), "holdout_rows": len(test),
             "holdout": metrics, "by_domain": baselines,
             "limitations": ["Self-reported outcomes and selective reporting can bias these results.",
                             "No claim of validated accuracy without adequate prospective data and uncertainty analysis.",
                             "Do not adjust rules on this holdout; use a new future holdout for the next model selection."]}
+
+
+def core_comparison(development, test, today):
+    """Compare pre-recorded secondary signals without fitting on held-out outcomes."""
+    def duration(row):
+        return (date.fromisoformat(str(row["window_end"])[:10])
+                - date.fromisoformat(str(row["window_start"])[:10])).days + 1
+
+    def evidence(row):
+        return ((row.get("snapshot") or {}).get("analysis") or {}).get("core") or {}
+
+    def group(row):
+        return (row["domain"], row["event_type"], row["protocol"], duration(row))
+
+    rates = {}
+    for row in prospective_rows(development)[0]:
+        if row.get("window_end") and row["forecast"] == "event_indicated":
+            rates.setdefault(group(row), []).append(int(row["outcome"] == "happened"))
+    eligible = [r for r in prospective_rows(test)[0] if evidence(r) and r.get("window_end")
+                and r.get("event_type") and r["forecast"] == "event_indicated"]
+    resolved = [r for r in eligible if str(r["window_end"])[:10] < today.isoformat()
+                and r.get("outcome") in ("happened", "did_not", "outside_window")]
+    matched = [r for r in resolved if group(r) in rates]
+    return {
+        "issued": len(eligible), "resolved": len(resolved),
+        "matched_windows": len(matched),
+        "matched_event_rate": mean(r["outcome"] == "happened" for r in matched) if matched else None,
+        "equal_duration_development_rate": mean(mean(rates[group(r)]) for r in matched) if matched else None,
+        "confidence": {k: scorecard([r for r in eligible if evidence(r).get("confidence") == k], today=today)
+                       for k in ("low", "medium", "high")},
+        "shadow": {k: scorecard([r for r in eligible if evidence(r).get("shadow", {}).get("status") == k],
+                                today=today) for k in ("support", "no_support", "unavailable")},
+    }

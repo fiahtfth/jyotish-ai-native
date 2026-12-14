@@ -194,3 +194,32 @@ def sign_intervals(birth, planet, start, end):
         else:
             merged.append(row)
     return merged
+
+
+def full_sign_days(birth, planet, start, end):
+    """Half-open full chart-local days. Ingress days with partial support are omitted.
+
+    Use the same fixed chart offset as the engine's local Julian dasha rows.
+    Chunk the UTC scan without introducing artificial local midnight boundaries.
+    """
+    shift = timedelta(hours=birth.tz_offset)
+    first = start
+    cursor, stop = start - timedelta(days=1), end + timedelta(days=2)
+    current = None
+    while cursor < stop:
+        boundary = min(stop, cursor + timedelta(days=365 * 14))
+        data = scan(birth, cursor, boundary, planet)
+        if current is None:
+            current = data["initial_sign"]
+        for event in data["events"]:
+            if event["kind"] != "sign_ingress":
+                continue
+            local = datetime.fromisoformat(event["at"]) + shift
+            last = min(local.date(), end + timedelta(days=1))
+            if first < last:
+                yield current, first, last
+            current = event["sign_index"]
+            first = max(start, local.date() + timedelta(days=int(local.time() != datetime.min.time())))
+        cursor = boundary
+    if first <= end:
+        yield current, first, end + timedelta(days=1)

@@ -1,5 +1,6 @@
 """Narrow, explicitly speculative readings about background, never event dates."""
 import re
+from collections import Counter
 
 from .. import geo
 from ..astro.constants import SIGN_NAMES
@@ -46,6 +47,79 @@ FIELDS = {
 }
 
 
+PROFESSIONS = {
+    "Mercury": ("analysis, writing or commerce", "विश्लेषण, लेखन या वाणिज्य"),
+    "Mars": ("engineering or technical operations", "इंजीनियरिंग या तकनीकी संचालन"),
+    "Jupiter": ("teaching, mentoring or advisory work", "शिक्षण, मार्गदर्शन या सलाह"),
+    "Venus": ("design or creative work", "डिज़ाइन या रचनात्मक काम"),
+    "Saturn": ("infrastructure or operations management", "बुनियादी ढाँचा या संचालन प्रबंधन"),
+    "Sun": ("administration or leadership", "प्रशासन या नेतृत्व"),
+    "Moon": ("public-facing or community work", "जनसंपर्क या सामुदायिक काम"),
+}
+_DIRECTIONS = ("east", "south", "west", "north")
+
+
+def ranked_clues(facts, work=False, verify_time=False):
+    """Rank broad themes by independent recorded factors. No user biography as evidence."""
+    houses = (10, 6, 2) if work else (9, 5, 4)
+    scores = Counter()
+    for h, weight in zip(houses, (3, 2, 1)):
+        scores[facts["houses"][h]["lord"]] += weight
+        for planet, rec in facts["planets"].items():
+            if planet in FIELDS and rec["house"] == h:
+                scores[planet] += 1
+    if work:
+        amk = facts.get("jaimini", {}).get("karakas", {}).get("Amatyakaraka")
+        if amk in FIELDS:
+            scores[amk] += 2
+    v = "D10" if work else "D24"
+    if not verify_time and facts.get("varga_reliability", {}).get(v) == "reliable":
+        chart = facts.get("vargas", {}).get(v, {})
+        if "Lagna" in chart:
+            for planet in FIELDS:
+                if planet in chart and (chart[planet]["sign"] - chart["Lagna"]["sign"]) % 12 + 1 in houses:
+                    scores[planet] += 1
+    return [n for n, _ in scores.most_common()]
+
+
+def partner_clues(facts):
+    """Primary D1 direction, independent symbolic cross-checks and distance clues."""
+    planets = facts["planets"]
+    lord = facts["houses"][7]["lord"]
+    primary = planets[lord]["sign"] % 4
+    secondary = {}
+    jaimini = facts.get("jaimini", {})
+    dk = jaimini.get("karakas", {}).get("Darakaraka")
+    if dk in planets and dk != lord:
+        secondary["Darakaraka"] = planets[dk]["sign"] % 4
+    ul = (jaimini.get("upapada_lagna") or {}).get("sign")
+    if ul is not None:
+        secondary["Upapada"] = ul % 4
+    d9 = facts.get("vargas", {}).get("D9", {})
+    if facts.get("varga_reliability", {}).get("D9") == "reliable" and lord in d9:
+        secondary["D9"] = d9[lord]["sign"] % 4
+    distant = planets[lord]["house"] in (9, 12) or planets["Rahu"]["house"] == 7
+    local = planets[lord]["house"] == 4 or facts["houses"][4]["lord"] == lord
+    return primary, secondary, distant and not local
+
+
+def map_example(profile, direction, distant):
+    """Use one common state/town example. Avoid an invariant home-state answer."""
+    def find(d, exclude=""):
+        return geo.indian_directional_place(profile.latitude, profile.longitude, d,
+                                            states_only=True, exclude_region=exclude,
+                                            origin_name=profile.place_name or "")
+    nearby = find(direction)
+    home = profile.place_state
+    if not home or not nearby or nearby["state"] != home:
+        return nearby, False
+    if distant or all((find(d) or {}).get("state") == home for d in _DIRECTIONS if d != direction):
+        alternative = find(direction, home)
+        if alternative:
+            return alternative, True
+    return nearby, False
+
+
 def request(t):
     if OTHER_INTENT.search(t):
         return None
@@ -63,12 +137,15 @@ def request(t):
                 FUTURE_PARTNER.search(t) and re.search(
                     r"\b(?:state|location|city|town|place|district|village)\b|राज्य|शहर|स्थान", t)))):
         return "partner"
+    if GUESS.search(t) and re.search(r"\bmy (?:current )?(?:profession|occupation|line of work|job profile)\b|mera (?:kaam|profession)|मेरा पेशा", t) and not PARTNER.search(t):
+        return "profession"
     if not STUDY.search(t) or PARTNER.search(t):
         return None
     field = bool(FIELD.search(t))
     past = re.search(r"\b(?:did|done|completed|studied|was|attended|my graduation|my college|kiya|hua|thi|tha)\b"
                      r"|की थी|किया|हुई|मेरी", t)
-    if not GUESS.search(t) and not (asking and past):
+    short = re.fullmatch(r"my (?:graduation|college|degree) (?:stream|subject|state|location|field|branch)", t)
+    if not GUESS.search(t) and not (short or (asking and past)):
         return None
     if where:
         return "both" if field else "college"
@@ -85,24 +162,26 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
         sentences.append(say("With an approximate birth time, this reading is tentative.",
                              "जन्म समय अनुमानित है, इसलिए ये संकेत बदल सकते हैं।",
                              "Birth time approximate hai, isliye ye sanket badal sakte hain."))
-    if topic in ("both", "stream"):
-        # Start with higher studies, then consider learning and early education.
-        lords = [facts["houses"][h]["lord"] for h in (9, 5, 4)]
-        names = list(dict.fromkeys(lords))
-        fields = [FIELDS[name][int(hindi)] for name in names]
+    if topic in ("both", "stream", "profession"):
+        work = topic == "profession"
+        names = ranked_clues(facts, work, bool(CHECK.search(text)))
+        fields = [(PROFESSIONS if work else FIELDS)[n][int(hindi)] for n in names]
         first = fields[0]
         count = 3 if re.search(r"\b(?:3|three)\b", text) else 2
         other = ", ".join(fields[1:count])
+        ruler = facts["houses"][10 if work else 9]["lord"]
+        area = say("work" if work else "higher studies", "काम" if work else "उच्च शिक्षा",
+                   "career" if work else "higher studies")
         sentences.append(say(
-            f"My first guess would be {first}. I’m taking my cue from {lords[0]}, which is linked to higher studies in your chart.",
-            f"मेरा पहला अनुमान {first} है। आपकी कुंडली में आगे की पढ़ाई का संबंध {_LORD_HI[lords[0]]} से है।",
-            f"Mera pehla andaza {first} hai. Aapki kundli mein higher studies ka sambandh {lords[0]} se hai."))
+            f"My first guess would be {first}. I’m weighing {ruler}’s link with {area} alongside the other house connections.",
+            f"मेरा पहला अनुमान {first} है। मैंने {area} से जुड़े {_LORD_HI[ruler]} के साथ दूसरे भावों के संकेत भी देखे हैं।",
+            f"Mera pehla andaza {first} hai. Maine {area} se jude {ruler} ke saath doosre houses ke sanket bhi dekhe hain."))
         if other:
             sentences.append(say(f"I’d also consider {other}.", f"दूसरी संभावना {other} भी है।",
                                  f"{other} bhi possible hai."))
     if topic == "partner":
         sentences = _partner_reading(text, facts, profile, say) + sentences
-    elif topic != "stream":
+    elif topic not in ("stream", "profession"):
         lord = facts["houses"][9]["lord"]
         sign = facts["planets"][lord]["sign"]
         # Brihat Jataka I.11 assigns directions to sign triplicities. Applying
@@ -136,14 +215,12 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
 def _partner_reading(text, facts, profile, say):
     lord = facts["houses"][7]["lord"]
     sign = facts["planets"][lord]["sign"]
-    direction = ("east", "south", "west", "north")[sign % 4]
+    primary, secondary, distant = partner_clues(facts)
+    direction = _DIRECTIONS[primary]
     hindi_direction = ("पूर्व", "दक्षिण", "पश्चिम", "उत्तर")[sign % 4]
     sign_name = SIGN_NAMES[sign]
     state_only = bool(STATE.search(text))
-    place = geo.indian_directional_place(
-        profile.latitude, profile.longitude, direction, states_only=state_only,
-        origin_name=profile.place_name or "",
-    )
+    place, outside = map_example(profile, direction, distant)
     if place:
         name = place["state"] if state_only else f"{place['name']}, {place['state']}"
         lead = say(
@@ -172,4 +249,16 @@ def _partner_reading(text, facts, profile, say):
         f"आपकी कुंडली में जीवनसाथी से जुड़े ग्रह {_LORD_HI[lord]} {_SIGN_HI[sign]} राशि में हैं। परंपरा के अनुसार इससे आपके जन्मस्थान के {hindi_direction} की ओर संकेत मिलता है।",
         f"Aapki kundli mein rishte ka sanket {lord} se milta hai. {lord} ka {sign_name} mein hona parampara ke hisaab se birthplace se {direction} ki taraf ishara karta hai.",
     )
+    if outside:
+        uncertainty = say("I’ve picked a tentative map example beyond your home state. The direction leaves several possibilities.",
+                          "यह जन्म राज्य के बाहर का एक उदाहरण है। इस दिशा में कई जगहें हो सकती हैं।",
+                          "Ye home state ke bahar ka ek tentative example hai. Is taraf aur bhi jagah ho sakti hain.")
+    if secondary and not CHECK.search(text):
+        if primary not in secondary.values():
+            reason += " " + say("The other relationship clues point in different directions.",
+                                "रिश्ते के दूसरे संकेत अलग दिशाएँ दिखाते हैं।",
+                                "Rishte ke doosre sanket alag directions dikhate hain.")
+        elif secondary.get("D9") == primary:
+            reason += " " + say("The Navamsa repeats that direction.", "नवांश में भी यही दिशा उभरती है।",
+                                "Navamsa mein bhi yahi direction dikhti hai.")
     return [lead, reason, uncertainty]

@@ -10,7 +10,7 @@ Steps
 - promise(): topic primary house, its lord and the topic karakas, judged from the
   Lagna (weight 1) and the Moon (weight 0.5); Moon only when the birth time is unknown.
 - periods(): Vimshottari AD (and PD) intervals whose lords link to the topic houses.
-- triggers(): months where transiting Saturn AND Jupiter both occupy/aspect the
+- triggers(): full days where transiting Saturn AND Jupiter both occupy/aspect the
   primary house or its lord's sign (K.N. Rao double transit).
 - answer(): the Card (verdict, window, confidence, <=2 reasons, one action line).
 
@@ -20,13 +20,13 @@ classical numbers. No probabilities are produced anywhere.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
-from datetime import date, timedelta
+from dataclasses import asdict, dataclass, field, replace
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from . import bhava, dasha_craft
+from . import bhava, dasha_craft, event_topics
 from . import constants as K
 from . import vimshottari as V
 
@@ -106,6 +106,8 @@ def load_topics() -> dict:
 
 
 def topic(topic_id: str) -> dict:
+    if topic_id in event_topics.VARIANTS:
+        return event_topics.variant(load_topics(), topic_id)
     t = load_topics().get(topic_id)
     if t is None:
         raise TopicError(f"unknown topic {topic_id!r}")
@@ -467,6 +469,11 @@ def periods(facts: dict, birth, topic_id: str, start: date, end: date, *,
     """Vimshottari AD intervals overlapping [start, end] whose MD/AD lords link to the topic houses,
     each with its linked PD sub-intervals. Sorted by start date."""
     from .engine import _ymd
+    from math import ceil
+
+    def first_full_day(jd):
+        return _ymd(ceil(jd - 0.5) + 0.5)
+
     t = topic(topic_id)
     tk = _time_known(birth, time_known)
     rows = (facts.get("vimshottari") or {}).get("periods") or []
@@ -480,7 +487,8 @@ def periods(facts: dict, birth, topic_id: str, start: date, end: date, *,
 
     out = []
     for idx, r in enumerate(rows):
-        if r["end"] <= s_iso or r["start"] > e_iso:
+        ad_start = first_full_day(r["start_jd"]) if r.get("start_jd") is not None else r["start"]
+        if r["end"] <= s_iso or ad_start > e_iso:
             continue
         md, ad = r["maha"], r["antar"]
         lm, la = link(md), link(ad)
@@ -497,8 +505,8 @@ def periods(facts: dict, birth, topic_id: str, start: date, end: date, *,
                          "with some friction or delay.")
         pds = []
         if r.get("start_jd") is not None:
-            for pd in V.pd_periods([r], r["start_jd"], r["end_jd"]):
-                ps, pe = _ymd(pd["start_jd"]), _ymd(pd["end_jd"])
+            for pd in V.chart_pd_periods(r, birth):
+                ps, pe = first_full_day(pd["start_jd"]), _ymd(pd["end_jd"])
                 if pe <= s_iso or ps > e_iso:
                     continue
                 lp = link(pd["lords"][2])
@@ -508,7 +516,7 @@ def periods(facts: dict, birth, topic_id: str, start: date, end: date, *,
                             "link": lp["strength"],
                             "reasons": [{"text": f"{x['text']}.", "fact_ids": x["fact_ids"]}
                                         for x in lp["reasons"][:1]]})
-        out.append({"level": "AD", "md": md, "ad": ad, "lords": [md, ad], "start": r["start"], "end": r["end"],
+        out.append({"level": "AD", "md": md, "ad": ad, "lords": [md, ad], "start": ad_start, "end": r["end"],
                     "period_index": idx, "score": score, "link": strength,
                     "md_link": lm["strength"], "ad_link": la["strength"], "reasons": reasons,
                     "friction": {"kind": rel["kind"], "house": rel["house"], "rule_id": rel["id"],
@@ -532,8 +540,14 @@ def _month_end(d: date) -> date:
     return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
 
 
-def _signs_in(intervals: list, a: date, b: date) -> list:
-    return sorted({s for s, f, l in intervals if f <= b and l >= a})
+def _joint_days(sat, jup):
+    for ss, s0, s1 in sat:
+        for js, j0, j1 in jup:
+            lo, hi = max(s0, j0), min(s1, j1)
+            if lo >= hi:
+                continue
+            for m in _month_starts(lo, hi - timedelta(days=1)):
+                yield [ss], [js], max(m, lo), min(_month_end(m) + timedelta(days=1), hi)
 
 
 def _touch(planet: str, signs: list, targets: dict) -> Optional[dict]:
@@ -549,7 +563,7 @@ def _touch(planet: str, signs: list, targets: dict) -> Optional[dict]:
 
 def triggers(facts: dict, birth, topic_id: str, start: date, end: date, *,
              time_known: Optional[bool] = None) -> list:
-    """Months in [start, end] where transiting Saturn AND Jupiter both occupy/aspect the topic's primary
+    """Full days grouped by month in [start, end] where transiting Saturn AND Jupiter both occupy/aspect the topic's primary
     house or its lord's sign (from Lagna; from Moon as secondary). [{month, from_lagna, from_moon, ...}]."""
     from . import transits
     t = topic(topic_id)
@@ -561,13 +575,12 @@ def triggers(facts: dict, birth, topic_id: str, start: date, end: date, *,
         hs = _house_sign(facts, h, ref)
         lord = _lord_of_sign(hs)
         targets[ref] = {"house": hs, "lord": int(facts["planets"][lord]["sign"])}
-    sat = transits.sign_intervals(birth, "Saturn", start, end)
-    jup = transits.sign_intervals(birth, "Jupiter", start, end)
+    sat = list(transits.full_sign_days(birth, "Saturn", start, end))
+    jup = list(transits.full_sign_days(birth, "Jupiter", start, end))
     out = []
-    for m in _month_starts(start, end):
-        a, b = max(m, start), min(_month_end(m), end)
-        ss, js = _signs_in(sat, a, b), _signs_in(jup, a, b)
-        row = {"month": m.isoformat()[:7], "from_lagna": False, "from_moon": False}
+    for ss, js, a, b in _joint_days(sat, jup):
+        m = a
+        row = {"start": a.isoformat(), "end": b.isoformat(), "month": m.isoformat()[:7], "from_lagna": False, "from_moon": False}
         for ref in refs:
             st, jt = _touch("Saturn", ss, targets[ref]), _touch("Jupiter", js, targets[ref])
             if st and jt:
@@ -671,16 +684,21 @@ def _overlap(a1: str, a2: str, b1: str, b2: str) -> Optional[tuple]:
 
 
 def _trigger_spans(trig: list) -> list:
-    """Contiguous runs of trigger months as (start_iso, end_iso, first_row)."""
+    """Merge only adjacent days with identical evidence. Keep the monthly references."""
     spans = []
     for row in trig:
-        m = date.fromisoformat(row["month"] + "-01")
-        s, e = m.isoformat(), (_month_end(m) + timedelta(days=1)).isoformat()
-        if spans and spans[-1][1] == s:
-            spans[-1] = (spans[-1][0], e, spans[-1][2])
+        start, end = row["start"], row["end"]
+        if spans and spans[-1][1] == start and all(
+                spans[-1][2][-1][k] == row[k] for k in ("ref", "saturn", "jupiter")):
+            spans[-1][1] = end
+            spans[-1][2].append(row)
         else:
-            spans.append((s, e, row))
+            spans.append([start, end, [row]])
     return spans
+
+
+def _evidence(rows, lo, hi):
+    return [r for r in rows if r["start"] < hi and r["end"] > lo]
 
 
 def _windows(pers: list, trig: list, lo: str, hi: str) -> list:
@@ -694,11 +712,11 @@ def _windows(pers: list, trig: list, lo: str, hi: str) -> list:
                 ov = _overlap(pd["start"], pd["end"], sp[0], sp[1])
                 if ov and pd["link"] in ("strong", "medium"):
                     cands.append({"basis": "pd+transit", "start": ov[0], "end": ov[1], "ad": ad, "pd": pd,
-                                  "trigger": sp[2], "rank": (3, ad["score"] + pd["score"])})
+                                  "trigger": _evidence(sp[2], *ov), "rank": (3, ad["score"] + pd["score"])})
             ov = _overlap(ad["start"], ad["end"], sp[0], sp[1])
             if ov:
                 cands.append({"basis": "ad+transit", "start": ov[0], "end": ov[1], "ad": ad, "pd": None,
-                              "trigger": sp[2], "rank": (2, ad["score"])})
+                              "trigger": _evidence(sp[2], *ov), "rank": (2, ad["score"])})
         ov = _overlap(ad["start"], ad["end"], lo, hi)
         if ov:
             cands.append({"basis": "ad", "start": ov[0], "end": ov[1], "ad": ad, "pd": None, "trigger": None,
@@ -727,7 +745,129 @@ def _fmt_month(iso: str) -> str:
     return d.strftime("%B %Y")
 
 
+def _time_samples(birth):
+    from .stability import uncertainty_for, lagna_windows
+    stamp = datetime(birth.year, birth.month, birth.day, birth.hour, birth.minute, birth.second)
+    radius = int(uncertainty_for(birth))
+    offsets = {-radius, radius}
+    if birth.birth_time_precision == "approximate":
+        offsets.update((-radius // 2, radius // 2))
+    # A change of ascendant can be inside either half of the tolerance.
+    edges = lagna_windows(birth, vargas=("D1",), span_s=radius)["D1"]["changes_s"]
+    for edge in edges:
+        offsets.update(o for o in (round(edge) - 1, round(edge) + 1) if 0 < abs(o) < radius)
+    for offset in sorted(offsets):
+        t = stamp + timedelta(seconds=offset)
+        yield offset, replace(birth, year=t.year, month=t.month, day=t.day,
+                              hour=t.hour, minute=t.minute, second=t.second)
+
+
+def _shared_antar(samples):
+    """Intersect qualifying AD+transit periods across every sampled time.
+
+    A shifting PD may still lie within a stable AD. Require the same MD and AD
+    lords, linked period and full double-transit coverage at every sample.
+    """
+    common = []
+    for i, card in enumerate(samples):
+        d = card.details
+        if card.verdict != "likely" or not card.range:
+            return None
+        periods_ad = [{**ad, "pds": []} for ad in d["periods"]]
+        candidates = _windows(periods_ad, d["triggers"], card.range["start"], card.range["end"])
+        eligible = [c for c in candidates if c["basis"] == "ad+transit" and not (
+            d["promise"]["grade"] == "moderate" and c["ad"]["friction"]["kind"] == "friction")]
+        if not i:
+            common = eligible
+        else:
+            joined = []
+            for first in common:
+                for other in eligible:
+                    if first["ad"]["lords"] != other["ad"]["lords"]:
+                        continue
+                    overlap = _overlap(first["start"], first["end"], other["start"], other["end"])
+                    if overlap:
+                        joined.append({**first, "start": overlap[0], "end": overlap[1]})
+            common = joined
+        if not common:
+            return None
+    return common[0]
+
+
 def answer(facts: dict, birth, topic_id: str, *, question_tense: str = "future",
+           start: Optional[date] = None, end: Optional[date] = None, today: Optional[date] = None,
+           personal_fit: Optional[str] = None) -> Card:
+    """Only publish future dates shared by the sampled birth times."""
+    from .engine import engine
+    args = dict(question_tense=question_tense, start=start, end=end, today=today or date.today(),
+                personal_fit=personal_fit)
+    card = _answer_once(facts, birth, topic_id, **args)
+    if card.tense != "future":
+        return card
+    samples = [card]
+    offsets = [0]
+    status = "unknown" if not card.time_known else "stable"
+    if card.time_known:
+        try:
+            variants = list(_time_samples(birth))
+        except (ValueError, ArithmeticError, RuntimeError):
+            variants = []
+            status = "incomplete"
+        for offset, variant in variants:
+            try:
+                samples.append(_answer_once(engine.compute(variant), variant, topic_id, **args))
+                offsets.append(offset)
+            except (ValueError, ArithmeticError, RuntimeError):
+                status = "incomplete"
+                break
+    if status == "stable" and any(c.verdict != card.verdict for c in samples):
+        status = "verdict_sensitive"
+    if status == "stable" and any(c.window for c in samples):
+        spans = [c.window for c in samples if c.window]
+        lo, hi = max(w["start"] for w in spans), min(w["end"] for w in spans)
+        if len(spans) == len(samples) and lo >= hi and birth.birth_time_precision == "approximate":
+            shared = _shared_antar(samples)
+            if shared:
+                lo, hi = shared["start"], shared["end"]
+                status = "shared_antar"
+                card.details.update(window_basis="ad+transit", selected_lords=shared["ad"]["lords"],
+                                    window_evidence=shared["trigger"])
+                card.details["notes"].append("The shorter periods vary. Only the shared sub-period is shown.")
+        if len(spans) != len(samples) or lo >= hi:
+            status = "timing_sensitive"
+        else:
+            card.window = {"start": lo, "end": hi}
+            evidence = _evidence(card.details["window_evidence"], lo, hi)
+            card.details.update(window_evidence=evidence, window_trigger=evidence[0] if evidence else None)
+            if any(w != card.window for w in spans):
+                if status == "stable":
+                    status = "narrowed"
+                card.why = [r for r in card.why if not any(k.startswith(("vimshottari.", "transit."))
+                                                         for k in r["fact_ids"])]
+    card.details["sensitivity"] = {"status": status, "offsets_seconds": offsets,
+                                   "verdicts": [c.verdict for c in samples]}
+    if status not in ("stable", "narrowed", "shared_antar"):
+        card.verdict, card.confidence, card.window = "mixed", "low", None
+        card.why = []
+        card.details.update(confidence_points=None, window_basis=None, window_trigger=None, window_evidence=[], selected_lords=[])
+        card.details.setdefault("notes", []).append("Birth-time uncertainty prevents a consistent event window.")
+        card.action = "Check the recorded birth time before relying on a specific date."
+    else:
+        card.confidence = min((c.confidence for c in samples), key=("low", "medium", "high").index)
+        card.details["confidence_points"] = min(c.details["confidence_points"] for c in samples)
+        if status == "narrowed" and card.confidence == "high":
+            card.confidence = "medium"
+        if status == "shared_antar":
+            card.confidence = "low"
+            card.details["confidence_points"] = None
+        elif len({tuple(c.details.get("selected_lords", ())) for c in samples}) > 1:
+            card.details["selected_lords"] = []
+            card.confidence = "low"
+            card.why = [r for r in card.why if not any(k.startswith("vimshottari.") for k in r["fact_ids"])]
+    return card
+
+
+def _answer_once(facts: dict, birth, topic_id: str, *, question_tense: str = "future",
            start: Optional[date] = None, end: Optional[date] = None, today: Optional[date] = None,
            personal_fit: Optional[str] = None) -> Card:
     """The answer card for one topic. question_tense: 'future' | 'past' | 'natal'."""
@@ -740,7 +880,8 @@ def answer(facts: dict, birth, topic_id: str, *, question_tense: str = "future",
     pr = promise(facts, topic_id, time_known=tk)
     v = t["varga"]
     varga_reliable = v in ("D1",) or _varga_ok(facts, v, tk)
-    acts = ACTIONS.get(topic_id, ACTIONS["career"])
+    base = event_topics.VARIANTS[topic_id][0] if topic_id in event_topics.VARIANTS else topic_id
+    acts = ACTIONS[base]
     rule_ids = {"promise": pr["rule_ids"], "period": [], "trigger": [], "card": ["CORE.CARD", "CORE.CONFIDENCE"]}
     why_p = [{"text": r["text"], "fact_ids": r["fact_ids"]} for r in pr["reasons"]]
     details: dict = {"promise": pr, "periods": [], "triggers": [], "window_basis": None, "notes": [],
@@ -795,7 +936,7 @@ def answer(facts: dict, birth, topic_id: str, *, question_tense: str = "future",
         pool = timed or cands
         # most recent first; keep one candidate per AD (its narrowest window)
         seen, past = set(), []
-        for c in sorted(pool, key=lambda c: (-c["rank"][0], c["start"]), reverse=False):
+        for c in sorted(pool, key=lambda c: (c["rank"], c["start"]), reverse=True):
             key = (c["ad"]["period_index"])
             if key in seen:
                 continue
@@ -827,8 +968,12 @@ def answer(facts: dict, birth, topic_id: str, *, question_tense: str = "future",
                                 | {f"vimshottari.periods.{ad['period_index']}"})}
     why = why_p[:1] + [why_t]
     if triggered and len(why) < 2:
-        why.append({"text": best["trigger"]["text"], "fact_ids": best["trigger"]["fact_ids"]})
-    details["window_trigger"] = best["trigger"]
+        why.append({"text": best["trigger"][0]["text"], "fact_ids": best["trigger"][0]["fact_ids"]})
+    details["window_evidence"] = best["trigger"] or []
+    details["window_trigger"] = best["trigger"][0] if triggered else None
+    details["selected_lords"] = best["pd"]["lords"] if best["pd"] else ad["lords"]
+    if verdict == "mixed" and conf == "high":
+        conf = "medium"
     candidates = []
     if question_tense == "past":
         candidates = [{"start": c["start"], "end": c["end"], "basis": c["basis"], "md": c["ad"]["md"],
@@ -963,7 +1108,7 @@ def card_text(card, lang: str = "en") -> str:
     if c["tense"] != "natal":
         w = c.get("window")
         last = (date.fromisoformat(w["end"]) - timedelta(days=1)).isoformat() if w else None  # end is exclusive
-        when = f"{_fmt_month(w['start'])} {L['to']} {_fmt_month(last)}" if w else L["no_window"]
+        when = f"{w['start']} {L['to']} {last}" if w else L["no_window"]
         lines.append(f"{L['when']}: {when}.")
     if c["why"]:
         lines.append(f"{L['why']}: " + " ".join(r["text"] for r in c["why"]))
