@@ -42,9 +42,9 @@ Only accounts approved by the existing `JYOTISH_ADMIN_EMAILS` configuration can 
 
 Gift credits use the non-expiring balance. Daily credits are spent first. The sender’s balance stays unchanged. Migration `0021` adds a unique gift reference to prevent duplicate credits on retry.
 
-## Single-use coupons
+## Gift coupons
 
-A signed-in user can open **Account settings → Redeem coupon**, enter a gift code, and select **Redeem credits**. The first successful redemption adds the server-defined amount to that account’s non-expiring balance. Retrying on the same account confirms the receipt without adding credits again. Deleting the account does not release a spent code.
+A signed-in user can open **Account settings → Redeem coupon**, enter a gift code, and select **Redeem credits**. The first successful redemption adds the server-defined amount to that account’s non-expiring balance. Shared coupons can be redeemed once per account by any number of accounts. Retrying on the same account confirms the receipt without adding credits again. A single-use coupon stays spent after the redeeming account is deleted.
 
 Migration `0022` provisions one 100-credit coupon by its digest. Keep the original code private until sharing it with the intended recipient. The code is a bearer secret and does not require the recipient to be an admin. The app has no public coupon creation endpoint.
 

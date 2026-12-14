@@ -306,8 +306,9 @@ class CreditCoupon(Base):
     __tablename__ = "credit_coupons"
     digest = Column(String(64), primary_key=True)
     amount = Column(Integer, nullable=False)
-    # Keep spent codes unusable even after account deletion.
+    # Keep spent single-use codes unusable even after account deletion.
     redeemed_at = Column(DateTime, nullable=True)
+    multi_use = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class CreditTransaction(Base):

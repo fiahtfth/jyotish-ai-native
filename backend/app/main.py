@@ -1267,29 +1267,36 @@ def redeem_coupon(body: CouponIn, user: User = Depends(current_user), db: Sessio
     _rate_limit(user.id, "redeem", limit=10, detail="Too many attempts. Try again in a minute.")
     code = "".join(body.code.upper().replace("-", "").split())
     digest = hashlib.sha256(code.encode()).hexdigest()
-    reference = "coupon:" + digest
-    # A conditional write claims the coupon and locks it until the credit is committed.
-    claimed = (db.query(CreditCoupon).filter_by(digest=digest, redeemed_at=None)
-               .update({"redeemed_at": _now()}, synchronize_session=False))
-    if not claimed:
-        previous = db.query(CreditTransaction).filter_by(user_id=user.id, gift_reference=reference).first()
-        if not previous:
-            raise HTTPException(400, "Invalid or already redeemed code.")
+    coupons = db.query(CreditCoupon).filter_by(digest=digest)
+    # Serialize claims for the same code before checking the receipt. A write
+    # takes the lock on PostgreSQL and also serializes coupon claims on SQLite.
+    if not coupons.update({CreditCoupon.redeemed_at: CreditCoupon.redeemed_at},
+                          synchronize_session=False):
+        raise HTTPException(400, "Invalid or already redeemed code.")
+    coupon = coupons.one()
+    reference = f"coupon:{digest}:{user.id}" if coupon.multi_use else f"coupon:{digest}"
+    previous = db.query(CreditTransaction).filter_by(user_id=user.id, gift_reference=reference).first()
+    if previous:
         amount = previous.amount
+        db.rollback()  # Release the coupon lock without changing the receipt.
     else:
-        amount = db.get(CreditCoupon, digest).amount
+        if not coupon.multi_use and coupon.redeemed_at is not None:
+            raise HTTPException(400, "Invalid or already redeemed code.")
+        amount = coupon.amount
         db.query(User.id).filter_by(id=user.id).with_for_update().one()
         balance = db.get(CreditBalance, user.id, with_for_update=True)
         if balance is None:
             balance = _credit_balance(db, user.id, create=True)
         if amount <= 0 or balance.paid_credits > 2_147_483_647 - amount:
             raise HTTPException(409, "Cannot apply this coupon to the current balance.")
+        if not coupon.multi_use:
+            coupon.redeemed_at = _now()
         balance.paid_credits += amount
         _record_credit_tx(db, user.id, "gift", amount, "paid", balance,
                           "Gift coupon", gift_reference=reference)
         db.commit()
     account = me(user)
-    return {"amount": amount, "already_redeemed": not claimed,
+    return {"amount": amount, "already_redeemed": previous is not None,
             "credits_remaining": account["credits_remaining"], "carryover_credits": account["carryover_credits"]}
 
 

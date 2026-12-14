@@ -88,3 +88,47 @@ def test_coupon_single_use_retry_and_account_deletion(accounts):
     assert code not in client.get("/api/auth/me/export", headers=user).text
     assert client.delete("/api/auth/me", headers=user).is_success
     assert client.post(path, headers=admin, json={"code": code}).status_code == 400
+
+
+def test_multi_use_coupon_is_once_per_account(accounts):
+    import hashlib
+    from app.db import CreditCoupon
+
+    first, second, _ = accounts
+    code = "JYTESTSHARED" + uuid4().hex.upper()
+    path = "/api/credits/redeem"
+    with SessionLocal.begin() as db:
+        db.add(CreditCoupon(digest=hashlib.sha256(code.encode()).hexdigest(), amount=100, multi_use=True))
+
+    for headers in (first, second):
+        result = client.post(path, headers=headers, json={"code": code})
+        assert result.is_success
+        assert result.json() == {
+            "amount": 100, "already_redeemed": False, "credits_remaining": 130, "carryover_credits": 100,
+        }
+        retry = client.post(path, headers=headers, json={"code": code})
+        assert retry.is_success and retry.json()["already_redeemed"]
+        assert retry.json()["carryover_credits"] == 100
+        exported = client.get("/api/auth/me/export", headers=headers).json()
+        assert [(tx["kind"], tx["amount"]) for tx in exported["credits"]["transactions"]] == [("gift", 100)]
+
+
+def test_shared_coupon_concurrent_retries_credit_once(accounts):
+    from concurrent.futures import ThreadPoolExecutor
+    import hashlib
+    from app.db import CreditCoupon
+
+    _, user, _ = accounts
+    code = "JYTESTPARALLEL" + uuid4().hex.upper()
+    with SessionLocal.begin() as db:
+        db.add(CreditCoupon(digest=hashlib.sha256(code.encode()).hexdigest(), amount=100, multi_use=True))
+
+    def redeem():
+        return client.post("/api/credits/redeem", headers=user, json={"code": code})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(redeem) for _ in range(2)]
+        results = [attempt.result(timeout=10) for attempt in pending]
+    assert all(r.is_success for r in results)
+    assert sorted(r.json()["already_redeemed"] for r in results) == [False, True]
+    assert account(user)["carryover_credits"] == 100
