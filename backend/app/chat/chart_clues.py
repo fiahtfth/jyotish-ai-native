@@ -5,17 +5,22 @@ from .. import geo
 from ..astro.constants import SIGN_NAMES
 
 OWN = re.compile(r"\b(?:my|meri|mera|apni) (?:own |birth |natal )?(?:kundali|kundli|kindle|chart|horoscope)\b|मेरी कुंडली|मेरी कुण्डली")
-PARTNER = re.compile(r"\b(?:partner|spouse|husband|wife|bride|groom|jeevan ?sathi|patni|pati)\b|जीवनसाथी|पति|पत्नी")
-FUTURE_PARTNER = re.compile(r"\b(?:life partner|future (?:partner|spouse|wife|husband)|jeevan ?sathi)\b|जीवनसाथी")
+PARTNER = re.compile(r"\b(?:partner|spouse|husband|wife|bride|groom|jeevan ?saathi|jeevan ?sathi|patni|pati)\b|जीवनसाथी|पति|पत्नी")
+FUTURE_PARTNER = re.compile(
+    r"\b(?:life partner|(?:future|would[- ]be) (?:partner|spouse|wife|husband)|jeevan ?sa?athi)\b|जीवनसाथी")
 STUDY = re.compile(r"\b(?:graduat\w*|college|university|degree|studied|undergrad\w*|bachelor\w*|padhai)\b|कॉलेज|ग्रेजुएशन|स्नातक|पढ़ाई")
 FIELD = re.compile(r"\b(?:stream|field|branch|major|subject|speciali[sz]ation|discipline)\b|विषय|स्ट्रीम")
 STATE = re.compile(r"\b(?:state|rajya)\b|राज्य")
 PLACE = re.compile(r"\b(?:where|location|region|hometown|city|direction|kahan|kaha|shehar)\b|कहाँ|कहां|शहर|दिशा|स्थान")
+PARTNER_PLACE = re.compile(
+    r"\b(?:town|village|place|district|birthplace|kasb[ae]|gaon|jagah|shahar|origin|roots)\b|गाँव|गांव|जगह|ज़िला|जन्मस्थान")
+PARTNER_ORIGIN = re.compile(
+    r"\b(?:from|origin|roots|hometown|birthplace|born|belong\w*|native|grew up|se|ki|ka)\b|से|की|का|जन्म")
 GUESS = re.compile(r"\b(?:guess\w*|estimate|andaza|andaaza)\b|अनुमान|अंदाज़")
 CHECK = re.compile(r"birth ?time|confirm my (?:kund|chart)|jan[am]+ samay|जन्म समय")
 RETRY = re.compile(
     r"(?:[\w ]{0,42} )?(?:my |meri )?(?:own )?(?:kundali|kundli|kindle|chart)(?: only| se hi| se batao)"
-    r"|(?:please |just )?(?:make a |take a )?guess|which state|kis state se|किस राज्य से")
+    r"|(?:please |just )?(?:make a |take a )?guess|which (?:state|city|town|place)|kis state se|किस राज्य से")
 OTHER_INTENT = re.compile(
     r"\b(?:when|kab|admission|should i|should we|business partner|work partner|meet|met|currently|"
     r"current location|live now|track|address|missing|mental state|state of mind|emotional state|"
@@ -36,9 +41,11 @@ def request(t):
     if OTHER_INTENT.search(t):
         return None
     where = bool(STATE.search(t) or PLACE.search(t))
-    asking = re.search(r"\b(?:where|which|what|kis|kahan|kaha|kaunse|batao|tell|predict)\b|किस|कहाँ|कहां|बताओ", t)
-    if PARTNER.search(t) and where and (asking or GUESS.search(t)) and re.search(
-            r"\b(?:from|origin|hometown|belong\w*|native|se|ki|ka)\b|से|की|का", t):
+    asking = re.search(r"\b(?:where|which|what|kis|kahan|kaha|kaun\s*se|batao|bataiye|tell|predict)\b|किस|कहाँ|कहां|बताओ|बताइए", t)
+    if (PARTNER.search(t) and (where or PARTNER_PLACE.search(t))
+            and (asking or GUESS.search(t)) and (PARTNER_ORIGIN.search(t) or (
+                FUTURE_PARTNER.search(t) and re.search(
+                    r"\b(?:state|location|city|town|place|district|village)\b|राज्य|शहर|स्थान", t)))):
         return "partner"
     if not STUDY.search(t) or PARTNER.search(t):
         return None
@@ -77,9 +84,10 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
         if other:
             sentences.append(say(f"I’d also consider {other}.", f"दूसरी संभावना {other} भी है।",
                                  f"{other} bhi possible hai."))
-    if topic != "stream":
-        partner = topic == "partner"
-        h = 7 if partner else 9
+    if topic == "partner":
+        sentences = _partner_reading(text, facts, profile, say) + sentences
+    elif topic != "stream":
+        h = 9
         lord = facts["houses"][h]["lord"]
         sign = facts["planets"][lord]["sign"]
         # Brihat Jataka I.11 assigns directions to sign triplicities. Applying
@@ -87,9 +95,7 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
         direction = sign % 4
         en = ("east", "south", "west", "north")[direction]
         hi = ("पूर्व", "दक्षिण", "पश्चिम", "उत्तर")[direction]
-        label = say("your partner’s roots" if partner else "your college",
-                    "जीवनसाथी के मूल स्थान" if partner else "कॉलेज",
-                    "partner ke hometown" if partner else "college")
+        label = say("your college", "कॉलेज", "college")
         ruler = f"{lord} ({SIGN_NAMES[sign]})"
         sentences.append(say(
             f"For {label}, I’d lean {en} of your birthplace. That’s the traditional direction associated with {SIGN_NAMES[sign]}, where {lord} sits in your chart.",
@@ -111,3 +117,46 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
                              "अनुमान सही होने पर भी जन्म समय की पुष्टि नहीं होती।",
                              "Guess sahi ho tab bhi birth time confirm nahi hota."))
     return " ".join(sentences)
+
+
+
+def _partner_reading(text, facts, profile, say):
+    lord = facts["houses"][7]["lord"]
+    sign = facts["planets"][lord]["sign"]
+    direction = ("east", "south", "west", "north")[sign % 4]
+    hindi_direction = ("पूर्व", "दक्षिण", "पश्चिम", "उत्तर")[sign % 4]
+    sign_name = SIGN_NAMES[sign]
+    state_only = bool(STATE.search(text))
+    place = geo.indian_directional_place(
+        profile.latitude, profile.longitude, direction, states_only=state_only,
+        origin_name=profile.place_name or "",
+    )
+    if place:
+        name = place["state"] if state_only else f"{place['name']}, {place['state']}"
+        lead = say(
+            f"My best guess for where your future partner is from would be {name}.",
+            f"आपके जीवनसाथी के मूल स्थान के लिए मेरा पहला अनुमान {name} है।",
+            f"Aapke future partner ke hometown ke liye mera pehla andaza {name} hai.",
+        )
+        uncertainty = say(
+            "That’s a tentative map-based guess.",
+            "यह नक्शे की दिशा पर आधारित एक अनुमान है।",
+            "Yeh map ki direction par based ek andaza hai.",
+        )
+    else:
+        lead = say(
+            f"I’d look {direction} of your birthplace for your future partner’s roots.",
+            f"जीवनसाथी के मूल स्थान के लिए मैं जन्मस्थान के {hindi_direction} की ओर देखूँगा।",
+            f"Future partner ke hometown ke liye main birthplace se {direction} ki taraf dekhunga.",
+        )
+        uncertainty = say(
+            f"The Indian places in our map give no match in that direction.",
+            "हमारे नक्शे में उस दिशा में कोई भारतीय स्थान नहीं मिला।",
+            "Hamare map mein us direction mein koi Indian place nahi mila.",
+        )
+    reason = say(
+        f"{lord}, your partnership ruler, is in {sign_name}, which traditionally points {direction} of your birthplace.",
+        f"आपकी कुंडली में जीवनसाथी के भाव का स्वामी {lord}, {sign_name} में है। इससे जन्मस्थान के {hindi_direction} की ओर संकेत मिलता है।",
+        f"Aapki Kundli mein partnership house ka lord {lord}, {sign_name} mein hai, jo birthplace se {direction} ka sanket deta hai.",
+    )
+    return [lead, reason, uncertainty]

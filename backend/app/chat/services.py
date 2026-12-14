@@ -248,7 +248,7 @@ class Turn:
                 if previous.get("fingerprint") == self.p.calc_fingerprint:
                     topic = previous.get("chart_clue")
                 retry = bool(topic)
-                if retry and previous.get("asked_state"):
+                if retry and previous.get("asked_state") and not re.fullmatch(r"which (?:city|town|place)", t):
                     t += " state"
             if topic and not (topic == "partner" and self.o.is_minor(self.p)) and not self.o._is_other(self.p):
                 if self.p.birth_time_precision == "unknown":

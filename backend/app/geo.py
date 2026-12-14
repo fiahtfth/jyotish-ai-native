@@ -280,20 +280,36 @@ def indian_state_example(lat, lon, birth_state, direction):
     """
     if not birth_state:
         return None
-    territories = {"Andaman and Nicobar", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
-                   "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry"}
-    best = None
+    place = indian_directional_place(lat, lon, direction, exclude_region=birth_state, states_only=True)
+    return place["state"] if place else None
+
+
+_INDIAN_UNION_TERRITORIES = {
+    "Andaman and Nicobar", "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
+    "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry",
+}
+
+
+def indian_directional_place(lat, lon, direction, *, exclude_region="", states_only=False, origin_name=""):
+    """Pick the nearest listed Indian settlement in the requested compass sector."""
+    best_place = None
+    best_key = None
+    excluded = exclude_region.strip().casefold()
+    origin = origin_name.split(",")[0].strip().casefold()
     for p in _load():
         state = p["state"]
-        if (p["country"] != "India" or not state or state in territories
-                or state.casefold() == birth_state.strip().casefold()):
+        if p["country"] != "India" or not state or state.casefold() == excluded:
+            continue
+        if states_only and state in _INDIAN_UNION_TERRITORIES:
+            continue
+        if origin and p["name"].casefold() == origin and haversine_km(lat, lon, p["lat"], p["lon"]) < 10:
             continue
         north = p["lat"] - lat
         east = (p["lon"] - lon) * math.cos(math.radians((p["lat"] + lat) / 2))
         forward, side = {"east": (east, north), "west": (-east, north),
                          "north": (north, east), "south": (-north, east)}[direction]
         if forward > abs(side):
-            candidate = (north ** 2 + east ** 2, state)
-            if best is None or candidate < best:
-                best = candidate
-    return best[1] if best else None
+            key = (haversine_km(lat, lon, p["lat"], p["lon"]), state, p["name"])
+            if best_key is None or key < best_key:
+                best_key, best_place = key, p
+    return best_place

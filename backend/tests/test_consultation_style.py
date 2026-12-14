@@ -156,3 +156,51 @@ def test_mixed_timing_request_keeps_timing():
     from app.chat.language import asks_for_interpretation
     assert not asks_for_interpretation("What kind of job will I get and when?")
     assert not asks_for_interpretation("Kis tarah ka kaam aur kab milega?")
+
+
+def test_partner_origin_selects_state_and_town_from_same_map(headers, monkeypatch):
+    from app import geo
+
+    monkeypatch.setattr(geo, "_load", lambda: [
+        {"name": "Chennai", "state": "Tamil Nadu", "country": "India", "lat": 13.08, "lon": 80.27},
+        {"name": "Vellore", "state": "Tamil Nadu", "country": "India", "lat": 12.917, "lon": 79.133},
+        {"name": "Bengaluru", "state": "Karnataka", "country": "India", "lat": 12.97, "lon": 77.59},
+        {"name": "Puducherry", "state": "Puducherry", "country": "India", "lat": 11.94, "lon": 79.81},
+    ])
+    monkeypatch.setattr(providers, "generate", lambda *a, **kw: pytest.fail("Use computed chart and map"))
+    state = send("Which state will my future partner be from?", headers)[-1]
+    assert state["content"].startswith(
+        "My best guess for where your future partner is from would be Tamil Nadu."
+    )
+    assert "Mars" in state["content"] and "west" in state["content"]
+    town = send("Which city?", headers)[-1]
+    assert town["content"].startswith(
+        "My best guess for where your future partner is from would be Vellore, Tamil Nadu."
+    )
+    assert town["meta"]["chart_clue"] == "partner" and town["meta"]["service_free"]
+    assert "tentative" in town["content"]
+
+
+@pytest.mark.parametrize("question", [
+    "Where will my future husband be from?",
+    "Which place will my would-be wife belong to?",
+    "Can you guess my future spouse's birthplace?",
+    "मेरे जीवनसाथी का जन्मस्थान कहाँ हो सकता है?",
+    "Meri future wife kis jagah se hogi?",
+])
+def test_partner_origin_words(question):
+    from app.chat.chart_clues import request
+
+    assert request(question.casefold()) == "partner"
+
+
+@pytest.mark.parametrize("question", [
+    "Where does my partner live now?",
+    "Which city will I meet my future wife in?",
+    "My future husband is from Kanpur.",
+    "Which city is my business partner from?",
+])
+def test_origin_guess_avoids_other_location_intents(question):
+    from app.chat.chart_clues import request
+
+    assert request(question.casefold()) is None
