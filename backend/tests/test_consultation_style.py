@@ -223,11 +223,17 @@ def test_saved_partner_state_answers_without_using_the_chart_or_credits(headers,
         pytest.fail("A reported state should be returned without a chart guess")
 
     monkeypatch.setattr(chart_clues, "reading", unexpected_reading)
-    response = client.post("/api/chat/send", headers=headers,
-                           json={"text": "Which state will my life partner be from?"})
-    assert response.is_success
-    reply = response.json()[-1]
-    assert reply["content"] == "Your life partner is from Telangana, according to the detail saved for your profile."
-    assert reply["meta"]["origin_source"] == "reported" and reply["meta"]["service_free"]
-    assert response.headers["X-Credits-Remaining"] == "0"
-    assert send("Which city?", headers)[-1]["content"] == reply["content"]
+    expected = "Your life partner is from Telangana, according to the detail saved for your profile."
+    for question in (
+        "Which state will my life partner be from?",
+        "Transit of one week before should be used in calculation...recheck my life partner Indian state",
+        "Taking the transits of one week before, calculate the India state / states of my spouse. "
+        "Make an intelligent guess based on Kundli. Refer D-1 and D-9.",
+        "Which city?",
+    ):
+        response = client.post("/api/chat/send", headers=headers, json={"text": question})
+        assert response.is_success
+        reply = response.json()[-1]
+        assert reply["content"] == expected
+        assert reply["meta"]["origin_source"] == "reported" and reply["meta"]["service_free"]
+        assert response.headers["X-Credits-Remaining"] == "0"

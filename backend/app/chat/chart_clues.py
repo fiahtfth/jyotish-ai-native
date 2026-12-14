@@ -10,10 +10,15 @@ FUTURE_PARTNER = re.compile(
     r"\b(?:life partner|(?:future|would[- ]be) (?:partner|spouse|wife|husband)|jeevan ?sa?athi)\b|जीवनसाथी")
 STUDY = re.compile(r"\b(?:graduat\w*|college|university|degree|studied|undergrad\w*|bachelor\w*|padhai)\b|कॉलेज|ग्रेजुएशन|स्नातक|पढ़ाई")
 FIELD = re.compile(r"\b(?:stream|field|branch|major|subject|speciali[sz]ation|discipline)\b|विषय|स्ट्रीम")
-STATE = re.compile(r"\b(?:state|rajya)\b|राज्य")
+STATE = re.compile(r"\b(?:states?|rajya)\b|राज्य")
 PLACE = re.compile(r"\b(?:where|location|region|hometown|city|direction|kahan|kaha|shehar)\b|कहाँ|कहां|शहर|दिशा|स्थान")
 PARTNER_PLACE = re.compile(
     r"\b(?:town|village|place|district|birthplace|kasb[ae]|gaon|jagah|shahar|origin|roots)\b|गाँव|गांव|जगह|ज़िला|जन्मस्थान")
+PARTNER_STATE = re.compile(
+    r"\b(?:states?\s+of\s+(?:(?:my|the|future)\s+)*"
+    r"(?:spouse|partner|wife|husband|bride|groom)|"
+    r"(?:spouse|partner|wife|husband|bride|groom)(?:[’']s)?\s+(?:indian\s+)?states?)\b"
+)
 PARTNER_ORIGIN = re.compile(
     r"\b(?:from|origin|roots|hometown|birthplace|born|belong\w*|native|grew up|se|ki|ka)\b|से|की|का|जन्म")
 GUESS = re.compile(r"\b(?:guess\w*|estimate|andaza|andaaza)\b|अनुमान|अंदाज़")
@@ -41,7 +46,14 @@ def request(t):
     if OTHER_INTENT.search(t):
         return None
     where = bool(STATE.search(t) or PLACE.search(t))
-    asking = re.search(r"\b(?:where|which|what|kis|kahan|kaha|kaun\s*se|batao|bataiye|tell|predict)\b|किस|कहाँ|कहां|बताओ|बताइए", t)
+    asking = re.search(
+        r"\b(?:where|which|what|kis|kahan|kaha|kaun\s*se|batao|bataiye|tell|predict)\b|किस|कहाँ|कहां|बताओ|बताइए", t
+    )
+    asks_partner_state = PARTNER_STATE.search(t) and re.search(
+        r"\b(?:recheck|calculate|check|identify|find out|estimate|guess\w*|tell|which|what)\b", t
+    )
+    if asks_partner_state:
+        return "partner"
     if (PARTNER.search(t) and (where or PARTNER_PLACE.search(t))
             and (asking or GUESS.search(t)) and (PARTNER_ORIGIN.search(t) or (
                 FUTURE_PARTNER.search(t) and re.search(
