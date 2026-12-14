@@ -204,3 +204,30 @@ def test_origin_guess_avoids_other_location_intents(question):
     from app.chat.chart_clues import request
 
     assert request(question.casefold()) is None
+
+
+def test_saved_partner_state_answers_without_using_the_chart_or_credits(headers, monkeypatch):
+    from app.db import BirthProfile, CreditBalance, SessionLocal
+    from app.chat import chart_clues
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 0)
+    profile_id = client.get("/api/profile", headers=headers).json()["id"]
+    with SessionLocal.begin() as db:
+        profile = db.get(BirthProfile, profile_id)
+        profile.reported_partner_state = "Telangana"
+        if balance := db.get(CreditBalance, profile.user_id):
+            balance.free_credits = balance.paid_credits = 0
+
+    def unexpected_reading(*args, **kwargs):
+        pytest.fail("A reported state should be returned without a chart guess")
+
+    monkeypatch.setattr(chart_clues, "reading", unexpected_reading)
+    response = client.post("/api/chat/send", headers=headers,
+                           json={"text": "Which state will my life partner be from?"})
+    assert response.is_success
+    reply = response.json()[-1]
+    assert reply["content"] == "Your life partner is from Telangana, according to the detail saved for your profile."
+    assert reply["meta"]["origin_source"] == "reported" and reply["meta"]["service_free"]
+    assert response.headers["X-Credits-Remaining"] == "0"
+    assert send("Which city?", headers)[-1]["content"] == reply["content"]

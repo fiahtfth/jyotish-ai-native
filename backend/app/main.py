@@ -333,9 +333,11 @@ def export_me(user: User = Depends(current_user), db: Session = Depends(get_db))
                     "ai_withdrawn_at": _iso(user.ai_withdrawn_at),
                     "terms_accepted_at": _iso(user.terms_accepted_at)},
         # legacy key: the active profile
-        "birth_profile": ({**_profile_out(active), "rectified_from": active.rectified_from}
+        "birth_profile": ({**_profile_out(active), "rectified_from": active.rectified_from,
+                           "reported_partner_state": active.reported_partner_state}
                           if active else None),
         "birth_profiles": [{**_profile_out(p), "rectified_from": p.rectified_from,
+                            "reported_partner_state": p.reported_partner_state,
                             "permission_confirmed_at": _iso(p.permission_confirmed_at),
                             "is_active": bool(active and p.id == active.id)}
                            for p in user.profiles],
@@ -875,6 +877,7 @@ def _replay(conv, turn_id):
 def _prepare_turn(db, conv, profile, body):
     free = (orchestrator.is_prediction_followup_reply(conv, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
+            or (not orchestrator.is_minor(profile) and services.has_reported_partner_state(profile, conv, body.text))
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
             or _replay(conv, body.turn_id))
     if free:

@@ -85,6 +85,7 @@ class BirthProfile(Base):
     # who this chart is for, relative to the account owner
     relation = Column(String, nullable=False, default="self", server_default="self")
     permission_confirmed_at = Column(DateTime, nullable=True)
+    reported_partner_state = Column(String(80), nullable=True)  # Supplied background, independent of the chart.
     # optional: used for matching; female|male|other|prefer_not_to_say
     gender = Column(String, nullable=True)
     # optional current residence (desha for transits/panchang); the birthplace stays the chart anchor

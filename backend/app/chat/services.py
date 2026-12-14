@@ -178,6 +178,19 @@ def free_command(text):
         r"family profiles?|switch profiles?|switch back to my profile|change profile|add a profile", t))
 
 
+def has_reported_partner_state(profile, conv, text):
+    if not profile.reported_partner_state or profile.relation != "self":
+        return False
+    text = text.casefold().strip().rstrip("?.!। ")
+    if chart_clues.request(text) == "partner":
+        return True
+    if chart_clues.RETRY.fullmatch(text):
+        last = next((m for m in reversed(conv.messages) if m.role == "assistant"), None)
+        meta = json.loads(last.meta_json or "{}") if last else {}
+        return meta.get("chart_clue") == "partner" and meta.get("fingerprint") == profile.calc_fingerprint
+    return False
+
+
 class Turn:
     def __init__(self, db, conv, profile, msg, text):
         from . import orchestrator
@@ -251,6 +264,13 @@ class Turn:
                 if retry and previous.get("asked_state") and not re.fullmatch(r"which (?:city|town|place)", t):
                     t += " state"
             if topic and not (topic == "partner" and self.o.is_minor(self.p)) and not self.o._is_other(self.p):
+                if topic == "partner" and (state := self.p.reported_partner_state):
+                    return self.reply(self.say(
+                        f"Your life partner is from {state}, according to the detail saved for your profile.",
+                        f"आपकी प्रोफ़ाइल में दर्ज जानकारी के अनुसार, आपके जीवनसाथी {state} से हैं।",
+                        f"Aapki profile mein jo jaankari saved hai, uske hisaab se aapke life partner {state} se hain."),
+                        chart_clue="partner", asked_state=bool(chart_clues.STATE.search(t)),
+                        reading_domain="relationship", origin_source="reported", free=True)
                 if self.p.birth_time_precision == "unknown":
                     return self.reply(self.say(
                         "With no birth time, I can’t check the house rulers for that guess. If you find a time, you can add it in your birth details.",
