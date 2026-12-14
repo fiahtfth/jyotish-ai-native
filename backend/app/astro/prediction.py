@@ -193,10 +193,11 @@ def issued_reading(analysis):
               "job_offer": "receiving a formal job offer"}
     label = labels.get(decision["event"]["event_type"])
     period = f"on {start}" if start == end else f"from {start} through {end}"
-    lead = (f"The traditional chart indicators for {label} overlap {period}." if label else
-            f"The traditional timing rules point to {period.removeprefix('from ').removeprefix('on ')}. "
-            f"The event being assessed is whether {event[0].lower()}{event[1:]}.")
-    return f"{lead} The actual outcome remains uncertain."
+    if label:
+        return (f"Your chart looks supportive of {label} {period}. "
+                "I’d treat that as a possibility, since the outcome is still open.")
+    return (f"Your chart suggests a possible window {period}. "
+            f"I’d watch for whether {event[0].lower()}{event[1:]}, though the outcome is still open.")
 
 
 def interpretation_reading(analysis, facts=None, messages=None, ask_followup=True):

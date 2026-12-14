@@ -4,6 +4,10 @@ import re
 from .. import geo
 from ..astro.constants import SIGN_NAMES
 
+_SIGN_HI = "मेष वृषभ मिथुन कर्क सिंह कन्या तुला वृश्चिक धनु मकर कुंभ मीन".split()
+_LORD_HI = {"Sun": "सूर्य", "Moon": "चंद्र", "Mars": "मंगल", "Mercury": "बुध",
+            "Jupiter": "गुरु", "Venus": "शुक्र", "Saturn": "शनि"}
+
 OWN = re.compile(r"\b(?:my|meri|mera|apni) (?:own |birth |natal )?(?:kundali|kundli|kindle|chart|horoscope)\b|मेरी कुंडली|मेरी कुण्डली")
 PARTNER = re.compile(r"\b(?:partner|spouse|husband|wife|bride|groom|jeevan ?saathi|jeevan ?sathi|patni|pati)\b|जीवनसाथी|पति|पत्नी")
 FUTURE_PARTNER = re.compile(
@@ -91,28 +95,25 @@ def reading(topic, text, facts, profile, say, hindi, *, retry=False):
         other = ", ".join(fields[1:count])
         sentences.append(say(
             f"My first guess would be {first}. I’m taking my cue from {lords[0]}, which is linked to higher studies in your chart.",
-            f"उच्च शिक्षा के नौवें भाव का स्वामी {lords[0]} है, इसलिए मेरा पहला अनुमान {first} है।",
-            f"Graduation ke liye mera pehla guess {first} hai, kyunki higher studies ke ninth house ka lord {lords[0]} hai."))
+            f"मेरा पहला अनुमान {first} है। आपकी कुंडली में आगे की पढ़ाई का संबंध {_LORD_HI[lords[0]]} से है।",
+            f"Mera pehla andaza {first} hai. Aapki kundli mein higher studies ka sambandh {lords[0]} se hai."))
         if other:
             sentences.append(say(f"I’d also consider {other}.", f"दूसरी संभावना {other} भी है।",
                                  f"{other} bhi possible hai."))
     if topic == "partner":
         sentences = _partner_reading(text, facts, profile, say) + sentences
     elif topic != "stream":
-        h = 9
-        lord = facts["houses"][h]["lord"]
+        lord = facts["houses"][9]["lord"]
         sign = facts["planets"][lord]["sign"]
         # Brihat Jataka I.11 assigns directions to sign triplicities. Applying
         # this to a house lord and using birthplace as origin is a heuristic.
         direction = sign % 4
         en = ("east", "south", "west", "north")[direction]
         hi = ("पूर्व", "दक्षिण", "पश्चिम", "उत्तर")[direction]
-        label = say("your college", "कॉलेज", "college")
-        ruler = f"{lord} ({SIGN_NAMES[sign]})"
         sentences.append(say(
-            f"For {label}, I’d lean {en} of your birthplace. That’s the traditional direction associated with {SIGN_NAMES[sign]}, where {lord} sits in your chart.",
-            f"{label} के लिए मेरा अनुमान जन्मस्थान के {hi} में है। भाव {h} के स्वामी {ruler} से यह पारंपरिक दिशा मिलती है।",
-            f"{label.capitalize()} ke liye mera guess birthplace se {en} ki taraf hai. House {h} ke lord {ruler} ki rashi se ye direction milti hai."))
+            f"For your college, I’d lean {en} of your birthplace. That’s the traditional direction associated with {SIGN_NAMES[sign]}, where {lord} sits in your chart.",
+            f"मेरा अनुमान है कि आपका कॉलेज जन्मस्थान के {hi} में रहा होगा। आपकी कुंडली में {_LORD_HI[lord]} {_SIGN_HI[sign]} राशि में हैं, जिसे परंपरा में उस दिशा से जोड़ा जाता है।",
+            f"Mera andaza hai ki aapka college birthplace se {en} ki taraf tha. Aapki kundli mein {lord}, {SIGN_NAMES[sign]} mein hai. Parampara mein is rashi ko us disha se jodte hain."))
         example = None
         if STATE.search(text) and (profile.place_country or "").casefold() in ("india", "in"):
             example = geo.indian_state_example(profile.latitude, profile.longitude, profile.place_state, en)
@@ -151,9 +152,9 @@ def _partner_reading(text, facts, profile, say):
             f"Aapke future partner ke hometown ke liye mera pehla andaza {name} hai.",
         )
         uncertainty = say(
-            "That’s a tentative map-based guess.",
-            "यह नक्शे की दिशा पर आधारित एक अनुमान है।",
-            "Yeh map ki direction par based ek andaza hai.",
+            "That direction covers many places, so this is a tentative guess.",
+            "इस दिशा में कई जगहें आती हैं, इसलिए इसे सिर्फ़ एक अंदाज़ा मानिए।",
+            "Us taraf kai jagah hain, isliye ise sirf ek andaza samajhiye.",
         )
     else:
         lead = say(
@@ -162,13 +163,13 @@ def _partner_reading(text, facts, profile, say):
             f"Future partner ke hometown ke liye main birthplace se {direction} ki taraf dekhunga.",
         )
         uncertainty = say(
-            f"The Indian places in our map give no match in that direction.",
+            "I can’t narrow it down to a particular place on the map.",
             "हमारे नक्शे में उस दिशा में कोई भारतीय स्थान नहीं मिला।",
             "Hamare map mein us direction mein koi Indian place nahi mila.",
         )
     reason = say(
-        f"{lord}, your partnership ruler, is in {sign_name}, which traditionally points {direction} of your birthplace.",
-        f"आपकी कुंडली में जीवनसाथी के भाव का स्वामी {lord}, {sign_name} में है। इससे जन्मस्थान के {hindi_direction} की ओर संकेत मिलता है।",
-        f"Aapki Kundli mein partnership house ka lord {lord}, {sign_name} mein hai, jo birthplace se {direction} ka sanket deta hai.",
+        f"In your chart, {lord} is linked to partnership and sits in {sign_name}. Traditionally, that suggests looking {direction} of your birthplace.",
+        f"आपकी कुंडली में जीवनसाथी से जुड़े ग्रह {_LORD_HI[lord]} {_SIGN_HI[sign]} राशि में हैं। परंपरा के अनुसार इससे आपके जन्मस्थान के {hindi_direction} की ओर संकेत मिलता है।",
+        f"Aapki kundli mein rishte ka sanket {lord} se milta hai. {lord} ka {sign_name} mein hona parampara ke hisaab se birthplace se {direction} ki taraf ishara karta hai.",
     )
     return [lead, reason, uncertainty]

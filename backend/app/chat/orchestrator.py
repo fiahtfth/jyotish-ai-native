@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..astro import career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
-from .. import geo, moonmode
+from .. import geo, moonmode, reply_language
 from ..config import settings
 from ..policy import TERMS_VERSION
 from ..astro.engine import BirthInput, birth_fingerprint, engine, _ymd
@@ -339,15 +339,23 @@ _DOMAIN_RES = {
 }
 
 
-def _disclaimer_shown(conv, domain) -> bool:
+def _domain_note(domain):
     note = DOMAINS.get(domain or "", {}).get("disclaimer")
+    if domain == "health":
+        return reply_language.choose(note, "यह पारंपरिक ज्योतिषीय व्याख्या है। सेहत के लिए अपने डॉक्टर की सलाह मानें।",
+                                     "Yeh ek traditional Jyotish reading hai. Sehat ke liye apne doctor ki salah maaniye.")
+    return note
+
+
+def _disclaimer_shown(conv, domain) -> bool:
+    note = _domain_note(domain)
     return bool(note) and any(m.role == "assistant" and note in (m.content or "") for m in conv.messages)
 
 
 def _apply_disclaimer(reply: str, domain: str | None, already_shown: bool = False) -> str:
     """Strip generated boilerplate and append the domain note — once per
     conversation when `already_shown` reports an earlier reply carried it."""
-    note = DOMAINS.get(domain or "", {}).get("disclaimer")
+    note = _domain_note(domain)
     if note:
         reply = reply.replace(note, "").strip()
         boilerplate = re.compile(
@@ -892,10 +900,16 @@ def _vimshottari_lookup(db, conv, profile, facts, birth, text):
     matching = [p for p in periods if p["lord"] == lord] if lord else periods
     if sequence and periods:
         rows = "\n".join(f"- {p['lord']} from {p['start']} to {p['end']}" for p in periods)
-        lines = [f"Here are the Vimshottari mahādashas for the saved chart.\n\n{rows}"]
+        heading = reply_language.choose("Here are the Vimshottari mahādashas for the saved chart.",
+                                        "आपकी कुंडली की विंशोत्तरी महादशाएँ", "Aapki kundli ki Vimshottari mahadashayein")
+        if reply_language.selected.get() in ("hi", "hinglish"):
+            rows = "\n".join(f"- {p['lord']} · {p['start']} – {p['end']}" for p in periods)
+        lines = [f"{heading}\n\n{rows}"]
     elif lord and matching:
-        lines = [f"The saved chart places the {lord} mahādasha from {p['start']} to {p['end']}."
-                 for p in matching]
+        lines = [reply_language.choose(
+            f"The saved chart places the {lord} mahādasha from {p['start']} to {p['end']}.",
+            f"आपकी कुंडली में {lord} की महादशा {p['start']} से {p['end']} तक है।",
+            f"Aapki kundli mein {lord} ki mahadasha {p['start']} se {p['end']} tak hai.") for p in matching]
     elif lord or sequence:
         lines = ["I couldn’t find that period in the saved Vimshottari timeline."]
     else:
@@ -971,8 +985,11 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
                 lines.append(f"- You said the reading about {topic} {status}.")
             else:
                 lines.append(f"- {entry['quote']}")
-        reply = (f"Here's what you've shared in {label}.\n\n" + "\n".join(lines)
-                 if lines else f"I haven't picked up any key personal details in {label} yet.")
+        reply = (reply_language.choose(f"Here's what you've shared in {label}.",
+                                       "इस बातचीत में आपने ये बातें बताई थीं।", "Is chat mein aapne ye baatein batayi thi.")
+                 + "\n\n" + "\n".join(lines) if lines else reply_language.choose(
+                     f"I haven't picked up any key personal details in {label} yet.",
+                     "इस बातचीत में अभी कोई निजी जानकारी याद नहीं रखी गई है।", "Is chat mein abhi koi personal detail save nahi hui hai."))
         _add_msg(db, conv, "assistant", reply, meta={"conversation_only": True})
         db.flush()
         return conv.messages[start_len:]
@@ -1691,14 +1708,21 @@ def _grounding(facts, analysis, history, context_note, remembered, domain=None, 
 
 def _stated_facts(conv, profile) -> list[str]:
     return [e["quote"] for e in memory.saved(conv.messages, profile.calc_fingerprint)
-            if e.get("kind") in ("personal", "milestone", "family") and e.get("quote")][:5]
+            if e.get("kind") in ("personal", "milestone", "family")
+            and e.get("slot") != "goal" and e.get("quote")][:5]
 
 
 _WANTS_DETAIL = re.compile(
     r"\b(detail(?:ed|s)?|in[- ]depth|elaborate|explain|reasoning|reason|why|how come|step[- ]by[- ]step|"
     r"full (?:analysis|reading|report)|complete (?:analysis|reading|report)|breakdown|calculations?|evidence|"
     r"thoroughly|everything about|show your work|how did you (?:get|arrive|calculate|compute)|proof)\b", re.I)
-MAX_DEFAULT_WORDS = 130
+# “Why?” asks for a reason, which needn't become a full reading.
+_LONG_READING = re.compile(
+    r"\b(?:detail(?:ed|s)?|in[- ]depth|elaborate|step[- ]by[- ]step|breakdown|thoroughly|"
+    r"(?:full|complete|comprehensive|deep) (?:analysis|reading|report|interpretation)|"
+    r"everything about|show your work|vistaar|vistar|gehra[iy])\b|"
+    r"विस्तार|विस्तृत|गहराई|डिटेल|पूरा विश्लेषण", re.I)
+MAX_DEFAULT_WORDS = 100
 
 
 def _last_user_text(history) -> str:
@@ -1711,17 +1735,17 @@ def _last_user_text(history) -> str:
 def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered, allow_external):
     """Replies are concise unless the user asked for detail: one rewrite pass
     when the model ran long anyway."""
-    if provider == "offline" or _WANTS_DETAIL.search(_last_user_text(history)):
+    if provider == "offline" or _LONG_READING.search(_last_user_text(history)):
         return reply
     if len(reply.split()) <= MAX_DEFAULT_WORDS:
         return reply
     try:
         shorter, prov = providers.regenerate_with_issues(
             history, facts, analysis, reply,
-            ["Too long. The user did not ask for detail. Rewrite in about 70 words: the direct answer first, "
-             "plain everyday wording, no headings, no planet-by-planet or house-by-house walkthrough, "
-             "no jargon definitions, no bullet breakdown unless they asked for options."],
-            allow_external=allow_external, context_note=context_note)
+            ["Rewrite in 30–100 words in the client's language. Preserve the answer, dates, uncertainty, "
+             "source attribution and one relevant chart clue. Keep the personal detail that matters. "
+             "Remove repetition and unnecessary terminology."],
+            allow_external=allow_external, context_note=context_note, consultation_memory=remembered)
     except Exception:
         log.exception("shorten pass failed")
         return reply
@@ -1766,11 +1790,35 @@ def _scrub_calc_detail(reply: str) -> str:
                   lambda m: _ORDINAL_WORDS.get(int(m.group(1)), m.group(0)), text)
 
 
+# Strip only an unrequested method label/preamble. Keep the substantive answer,
+# any attribution and its uncertainty intact, even on a detailed astrology question.
+_METHOD = (r"active listening|emotional mirroring|reflective questioning|psychological observation|"
+           r"contextual inference|linguistic analysis|cold reading|hot reading|rainbow ruse|"
+           r"barnum(?:[- ]style)? (?:effect|reflection)|character reflections|"
+           r"मनोवैज्ञानिक अवलोकन|सक्रिय श्रवण")
+_METHOD_PREFIX = re.compile(
+    rf"^(?:(?:using|through|based on|applying) (?:my )?(?:{_METHOD})[,，]|"
+    rf"(?:{_METHOD})\s*[:—-])\s*", re.I)
+
+
+def _consultation_prose(reply, question):
+    if re.search(_METHOD, question, re.I):
+        return reply
+    result = []
+    for line in reply.splitlines():
+        trimmed = _METHOD_PREFIX.sub("", line)
+        if trimmed and trimmed != line:
+            trimmed = trimmed[0].upper() + trimmed[1:]
+        result.append(trimmed)
+    return "\n".join(result).strip() or reply
+
+
 def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
                         allow_external):
     """A gist reply shows no calculation detail. One rewrite pass when the
     model leaks it anyway; sentence-drop scrub when no model is reachable."""
-    if provider == "offline" or _WANTS_DETAIL.search(_last_user_text(history)):
+    question = _last_user_text(history)
+    if provider == "offline" or _WANTS_DETAIL.search(question) or _LONG_READING.search(question):
         return reply
     if not _JARGON_SEARCH.search(reply):
         return reply
@@ -1823,6 +1871,10 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                     + "Use the supplied Vimshottari dates for period boundaries. Use the resolved event and "
                     "analysis window when supplied. Answer using the selected divisional chart when present. "
                     + note + " " + safety.context_note(_last_user_text(history), minor=is_minor(profile)))
+    if _LONG_READING.search(_last_user_text(history)):
+        context_note += "\nThe client requested detail. Expand the relevant chart connections in plain language."
+    if observation := memory.listening_note(providers._prompt_history(history)):
+        context_note += "\n" + observation
     extra = _generate_extras(domain=domain, birth=birth, today=today)
     reply, provider = providers.generate(
         history, facts=facts, analysis=analysis, context_note=context_note,
@@ -1836,6 +1888,7 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     reply = _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
                                 _external_ok(profile))
     if provider != "offline":
+        reply = _consultation_prose(reply, _last_user_text(history))
         # reject/strip degrees, signs, nakshatras, dates, durations and
         # probability wording the model was never given
         check = verify.verify_response(
@@ -1862,9 +1915,9 @@ def _period_outlook(db, conv, profile, facts, birth, window, *, domain=None, eve
         today = _today_at(birth)
         label = language.window_label(window)
         long_span = language.is_long_window(window)
-        gist = ("Keep it to two or three sentences — the gist of the whole span, not a period-by-period "
+        gist = ("Unless detail was requested, give the gist of the whole span without a period-by-period "
                 "list. Name only the broadest period or timeframe in plain words." if long_span else
-                "Write a natural, specific reading of the period, naming it. Two or three sentences is "
+                "Write a natural, specific reading of the period, naming it. Unless asked for detail, two or three sentences is "
                 "enough; add a little more only if it genuinely helps.")
         note = (f"The user asked about {label} ({window[0].isoformat()} to {window[1].isoformat()}). "
                 f"COMPUTED OUTLOOK (the dasha periods running in that window): {result['reading']} "
@@ -2013,12 +2066,12 @@ def _relationship_turn(db, conv, profile, facts, birth, today, text):
                                  "relationship", text, recent)
     subject = re.sub(r"^(?:my|meri|mera|मेरा|मेरी)\s+", "", text.strip(), flags=re.I)
     bare = _MARRIED_LIFE.fullmatch(subject.rstrip("?.!। "))
-    if re.search(r"[\u0900-\u097f]", text):
-        question = "अपने वैवाहिक जीवन के बारे में आप क्या समझना चाहेंगे?"
-    elif re.search(r"\b(?:meri|mera|shaadi)\b", text, re.I):
-        question = "Aap apni married life ke baare mein kya samajhna chahte hain?"
-    else:
-        question = "What’s on your mind about your married life?"
+    lang = reply_language.selected.get() or services._lang(text.lower(), None)
+    question = {
+        "hi": "अपने वैवाहिक जीवन के बारे में आप क्या समझना चाहेंगे?",
+        "hinglish": "Aap apni married life ke baare mein kya samajhna chahte hain?",
+        "en": "What’s on your mind about your married life?",
+    }[lang]
     if bare and not remembered and not any(detect_domain(m) == "relationship" for m in recent[:-1]):
         reply, provider = question, "clarification"
     else:
@@ -2213,7 +2266,10 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
             if rows:
                 latest = rows[-1]
                 lords = " → ".join(latest.get("lords") or latest.get("signs") or [])
-                lines.append(f"{system.capitalize()} is {lords}, from {latest['start']} to {latest['end']}.")
+                lines.append(reply_language.choose(
+                    f"{system.capitalize()} is {lords}, from {latest['start']} to {latest['end']}.",
+                    f"{system.capitalize()} में {lords} की अवधि {latest['start']} से {latest['end']} तक है।",
+                    f"{system.capitalize()} mein {lords} ka samay {latest['start']} se {latest['end']} tak hai."))
         reply = "\n\n".join(lines) or "The active dasha periods could not be determined for this date."
         _add_msg(db, conv, "assistant", reply, meta={"dashas": clock, "settings": birth.settings.to_dict()})
         return conv.messages[-2:]
@@ -2325,7 +2381,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
         if not career_state:
             notes = memory.saved(conv.messages, profile.calc_fingerprint)
             context = [entry["quote"] for entry in notes if entry["kind"] == "personal"
-                       and entry["domain"] == "career" and entry["quote"] not in text][:4]
+                       and entry.get("slot") != "goal" and entry["domain"] == "career" and entry["quote"] not in text][:4]
         reply, meta = career.turn(text, career_state, facts, birth, _calibrated(profile), remembered=context)
         _add_msg(db, conv, "assistant", reply, meta={**meta, "fingerprint": profile.calc_fingerprint})
         if meta.get("career_match") and career.TIMING.search(text) and prediction.event_spec(text, "career"):
@@ -2337,6 +2393,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
 
 
 def _show_chart(db, conv, profile, facts, varga, lang="en"):
+    lang = reply_language.selected.get() or lang
     data = facts["vargas"].get(varga)
     if not data:
         if moonmode.is_unknown(profile):
@@ -2603,7 +2660,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     # The core engine answers fresh forecast questions with a card. Follow-ups
     # ("why", clarifications, feedback, statements) and "second opinion" stay on
     # the legacy path. Moon mode is fine: core reads from the Moon sign itself.
-    if (settings.ENGINE == "core" and domain and not is_minor(profile)
+    feedback = _turn_feedback(conv)
+    if (settings.ENGINE == "core" and domain and not is_minor(profile) and not feedback
             and (wants_forecast or (event and tense == "future"))
             and not references_reading and not statement_only
             and not (route and (route.is_feedback or route.clarifying_question))
@@ -2741,12 +2799,11 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                      "supported pattern. Keep guesses tentative and respect all safety limits.")
     if route is not None and route.interpretation and not descriptive:
         notes.append(f"Understanding of the latest message (from the routing step): {route.interpretation}")
-    feedback = _turn_feedback(conv)
     if feedback or (route is not None and route.is_feedback):
         status = feedback[0]["status"] if feedback else "reaction"
         notes.append(f"The user is reacting to an earlier reading ({status}). Acknowledge it briefly and honestly, "
-                     "accept any fact they state about their own life as true, and revise the interpretation in "
-                     "that light. Do not defend the earlier reading and do not reply with a formula like "
+                     "accept their correction. If it missed, name the miss without fitting their answer back "
+                     "to the chart. Do not defend the earlier reading or reply with a formula like "
                      "'thanks for the feedback'.")
     if statement_only or (route is not None and route.is_statement):
         notes.append("The latest message states a fact about the user's life; take it as true and respond to it "
@@ -2836,11 +2893,31 @@ def _card_consistent(reply: str, card) -> bool:
     return True
 
 
+_UNCLEAR_TIMING = {
+    "marriage": (
+        "I can’t narrow down a wedding date from your kundli. If you’re already discussing marriage, it may help to talk about what would make the timing right for both of you.",
+        "कुंडली से शादी का समय अभी साफ़ नहीं दिखता। अगर रिश्ते की बात चल रही है, तो आप दोनों के लिए सही समय क्या होगा, इस पर खुलकर बात कीजिए।",
+        "Kundli se shaadi ka waqt abhi saaf nahi dikh raha. Agar baat chal rahi hai, toh aap dono ke liye sahi waqt kya hoga, is par khulkar baat kijiye."),
+    "promotion": (
+        "Your chart leaves the timing of a promotion open. At your next review, ask what responsibility you’d need to take on to move up.",
+        "कुंडली से पदोन्नति का समय अभी साफ़ नहीं दिखता। अगली बार अपने मैनेजर से पूछिए कि आगे बढ़ने के लिए कौन सी ज़िम्मेदारी संभालना मददगार होगा।",
+        "Kundli se promotion ka waqt abhi saaf nahi dikh raha. Agle review mein manager se poochhiye ki aage badhne ke liye kaunsi zimmedari lena achha rahega."),
+    "job_change": (
+        "Your chart leaves the timing of a new job open. If you’re applying, try tailoring the first few lines of your CV to the role you want.",
+        "कुंडली से नई नौकरी का समय अभी साफ़ नहीं दिखता। अगर आप आवेदन कर रहे हैं, तो अपने सीवी की शुरुआत में उसी काम से जुड़ा अनुभव रखिए।",
+        "Kundli se nayi job ka waqt abhi clear nahi hai. Agar aap apply kar rahe hain, toh CV ki shuruaat mein us role se juda experience rakhiye."),
+}
+
+
 def _card_summary(card, text):
     """A short local reply when the writer is unavailable or contradicts the calculation."""
     hindi = bool(re.search(r"[\u0900-\u097f]", text))
     hinglish = bool(re.search(r"\b(?:meri|mera|mujhe|kab|kaise|kya|shaadi|naukri|hogi|hoga)\b", text, re.I))
+    if selected := reply_language.selected.get():
+        hindi, hinglish = selected == "hi", selected == "hinglish"
     if not card.window or card.verdict == "not_indicated":
+        if card.tense == "future" and card.topic in _UNCLEAR_TIMING:
+            return _UNCLEAR_TIMING[card.topic][1 if hindi else 2 if hinglish else 0]
         if hindi:
             return "कुंडली से इसका समय साफ़ नहीं दिखता। इसका मतलब ये नहीं कि ऐसा हो ही नहीं सकता।"
         if hinglish:
@@ -2882,7 +2959,7 @@ def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
     except (core.TopicError, ValueError):
         return None
     note = ("Use this computed reading as evidence only. Preserve its uncertainty and dates. "
-            "Answer the actual question in 2–5 short sentences. No labels, scores or generic advice. "
+            "Answer the actual question in 2–5 short sentences unless asked for detail. No labels, scores or generic advice. "
             "A missing window means timing is unclear, never that the event is impossible or the "
             "relationship is weak. If timing is unclear, explain one relevant supported pattern "
             "or practical implication without forecasting the event. Skip unrelated advice. Do not add new dates.\n" + core.card_text(card))

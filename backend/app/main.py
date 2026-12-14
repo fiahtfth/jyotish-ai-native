@@ -22,6 +22,7 @@ from .auth import (
     consume_auth_token, create_token, current_user, hash_password, issue_auth_token,
     verify_password,
 )
+from . import reply_language
 from .chat import memory, orchestrator, safety, services
 from .llm import providers
 from .config import settings
@@ -835,7 +836,7 @@ def _nonbillable_reply(messages: list[Message]) -> bool:
         return True
     text = (assistant.content or "").strip()
     return text in {
-        providers.OFFLINE_MESSAGE,
+        *providers.OFFLINE_NOTICES,
         "AI chat is not configured or enabled on the server.",
     } or text.startswith("Accept the updated service terms to use AI chat.")
 
@@ -889,7 +890,11 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
     if previous := _replay(conv, body.turn_id):
         return previous
     followup = orchestrator.is_prediction_followup_reply(conv, body.text)
-    messages = orchestrator.handle_message(db, conv, profile, body.text, on_delta=on_delta)
+    token = reply_language.selected.set(body.language)
+    try:
+        messages = orchestrator.handle_message(db, conv, profile, body.text, on_delta=on_delta)
+    finally:
+        reply_language.selected.reset(token)
     # The calculation is complete before taking the account lock. PostgreSQL
     # serializes debits here. On SQLite the message flush already holds a write lock.
     balance = (db.query(CreditBalance).filter_by(user_id=profile.user_id)

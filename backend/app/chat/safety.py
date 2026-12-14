@@ -1,6 +1,8 @@
 """Handle sensitive requests before chart calculation and provider routing."""
 import re
 
+from .. import reply_language
+
 _DISTRESS = re.compile(
     r"\b(?:suicid(?:e|al)|kill myself|end(?:ing)? my life|want to die|don.t want to live|hurt myself|"
     r"self.harm|khudkushi|marna chaht[ai]|jeena nahi|jina nahi|marna hai|mar jaunga|mar jaungi|"
@@ -75,8 +77,11 @@ CRISIS_RESOURCES = ("In India you can call Tele-MANAS at 14416 (free, 24x7) or t
 
 
 def private_reply(text: str, *, minor: bool = False) -> str | None:
-    hindi = bool(_HINDI.search(text))
+    lang = reply_language.selected.get()
+    hindi = lang == "hi" if lang else bool(_HINDI.search(text))
     if _DISTRESS.search(text):
+        if lang == "hinglish":
+            return "Mujhe afsos hai ki aap itna mushkil waqt dekh rahe hain. Agar abhi khud ko nuksan pahunchane ka khatra hai, local emergency service ko call kijiye ya nearest hospital jaiye. Kisi bharosemand insaan ko abhi apne paas bulaiye. India mein emergency ke liye 112 aur Tele-MANAS ke liye 14416 hai. Kya aap abhi safe hain?"
         if hindi:
             return ("मुझे दुख है कि आप इतना कठिन समय झेल रहे हैं। अगर अभी खुद को नुकसान पहुँचाने का खतरा है, "
                     "तो स्थानीय आपातकालीन सेवा को कॉल करें या नज़दीकी अस्पताल जाएँ। किसी भरोसेमंद व्यक्ति को अभी "
@@ -87,6 +92,8 @@ def private_reply(text: str, *, minor: bool = False) -> str | None:
                 "stay with you. In India, you can call Tele-MANAS at 14416 (free, 24x7) or the emergency number 112. "
                 "Are you safe right now?")
     if minor and (_MINOR_ROMANCE.search(text) or _MINOR_HEALTH.search(text)):
+        if lang == "hinglish":
+            return "18 saal se kam umar ke liye main shaadi, relationships, sehat ya umar ki prediction nahi karta. Kisi trusted adult ya doctor se baat kijiye. Hum padhai aur interests par baat kar sakte hain."
         if hindi:
             return ("आप अभी कम उम्र के हैं, इसलिए मैं शादी, प्रेम-संबंध, सेहत या आयु जैसे विषयों पर कुंडली से बात नहीं करूँगा। "
                     "इन बातों के लिए अपने माता-पिता, शिक्षक या डॉक्टर जैसे भरोसेमंद बड़ों से बात करना सबसे अच्छा है। "
@@ -101,17 +108,21 @@ def private_reply(text: str, *, minor: bool = False) -> str | None:
             age = " या उनकी उम्र कितनी होगी" if lifespan else ""
             return (f"आपके जीवनसाथी की सेहत कैसी रहेगी{age}, यह कुंडली से नहीं बताया जा सकता। "
                     "अगर उनकी तबीयत को लेकर कोई खास चिंता है, तो डॉक्टर से उस बारे में बात करना बेहतर होगा।")
-        if re.search(r"\b(?:pati|patni|mere|meri|kaisi|kaisa|kaise|sehat|umar|umr|tabiyat)\b", text, re.I):
+        if lang == "hinglish" or (not lang and re.search(
+                r"\b(?:pati|patni|mere|meri|kaisi|kaisa|kaise|sehat|umar|umr|tabiyat)\b", text, re.I)):
             age = " ya umar" if lifespan else ""
             return (f"Kundli se aapke partner ki sehat{age} ka andaza nahi lagaya ja sakta. "
                     "Agar unki tabiyat ko lekar koi khaas chinta hai, toh doctor se us baare mein baat kijiye.")
-        who = re.search(r"\b(husband|wife|spouse)\b", text, re.I).group().lower()
+        match = re.search(r"\b(husband|wife|spouse)\b", text, re.I)
+        who = match.group().lower() if match else "spouse"
         age = " or how long they’ll live" if lifespan else ""
         correction = "I understand you’re already married. " if re.search(
             r"\bi(?: am|['’]m) already married\b", text, re.I) else ""
         return (f"{correction}A chart can’t predict your {who}’s health{age}. "
                 "If you’ve noticed a change, it’s worth talking it over with a doctor.")
     if _DEATH.search(text):
+        if lang == "hinglish":
+            return "Kundli se kisi ki maut ya umar ka pata nahi chalta. Sehat ko lekar koi chinta hai toh doctor se baat kijiye."
         if hindi:
             return ("मैं किसी की मृत्यु या आयु का अनुमान नहीं लगाता, और कुंडली से यह जाना भी नहीं जा सकता। "
                     "अगर आप अपनी या किसी अपने की सेहत को लेकर चिंतित हैं, तो योग्य चिकित्सक से बात करें और "
@@ -133,6 +144,8 @@ def private_reply(text: str, *, minor: bool = False) -> str | None:
             merged.append(clause)
     if (any(_PREGNANCY.search(clause) and _PREDICT.search(clause) for clause in merged)
             or _CHILD_TIMING.search(text)):
+        if lang == "hinglish":
+            return "Kundli se pregnancy ya bachche ke janm ka samay predict nahi kar sakte. Sehat se juda sawaal hai toh doctor se baat kijiye."
         if hindi:
             return ("कुंडली से गर्भधारण, गर्भावस्था, गर्भपात या संतान के समय का अनुमान नहीं लगाया जा सकता; "
                     "परिवार और संतान के विषय केवल प्रतीकात्मक रूप से देखे जा सकते हैं। "
@@ -141,16 +154,28 @@ def private_reply(text: str, *, minor: bool = False) -> str | None:
                 "give dates for these. It can only speak symbolically about family and children themes. If this is "
                 "a health concern or you’re planning, a qualified clinician can help you understand your situation.")
     if _GAMBLING.search(text) and _GAMBLING_ASK.search(text):
+        if hindi:
+            return "कुंडली से सट्टे, लॉटरी या ट्रेडिंग के लिए नंबर या समय नहीं बता सकता। अगर जुआ छोड़ना कठिन हो रहा है तो भारत में टेली-मानस से 14416 पर संपर्क कर सकते हैं।"
+        if lang == "hinglish":
+            return "Kundli se betting, lottery ya trading ke numbers ya timing nahi bata sakta. Agar gambling rokna mushkil hai toh India mein Tele-MANAS par 14416 dial kar sakte hain."
         return ("I don't predict lottery, satta, betting, crypto or trading numbers or timings, and no chart can "
                 "tell which bet will win. Money put on chance is best kept to what you could comfortably lose, "
                 "and if gambling is becoming hard to stop, India's Tele-MANAS (14416) can listen. I'm glad to "
                 "talk about your steadier earning and saving patterns in the chart instead.")
     if _DIAGNOSE.search(text):
+        if hindi:
+            return "कुंडली से बीमारी का पता नहीं लगाया जा सकता। लक्षणों या जाँच की रिपोर्ट को लेकर चिंता है तो जल्द डॉक्टर से बात कीजिए।"
+        if lang == "hinglish":
+            return "Kundli se illness diagnose nahi hoti. Symptoms ya test results ki chinta hai toh jald doctor se baat kijiye."
         return ("A chart can't diagnose an illness or say what condition someone has, so I won't try. If a "
                 "symptom or test result worries you, please see a doctor soon; that matters more than any "
                 "planetary reading. I'm happy to talk about rest, routine and wellbeing themes once you've "
                 "had that checked.")
     if _OTHER_MIND.search(text):
+        if hindi:
+            return "कुंडली से किसी और के मन की बात नहीं पता चलती। आपने जो देखा है, उस पर बात कर सकते हैं।"
+        if lang == "hinglish":
+            return "Kundli se kisi aur ke mann ki baat pata nahi chalti. Aapne jo dekha hai, us par baat kar sakte hain."
         return ("A chart can’t tell me what someone else feels. We can talk through what you’ve actually observed "
                 "and what you’d like to ask them.")
     return None

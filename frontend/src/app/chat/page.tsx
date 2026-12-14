@@ -1,4 +1,5 @@
 "use client";
+import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
@@ -24,7 +25,7 @@ const getDarkServer = () => false;
 
 export default function Chat() {
   const router = useRouter();
-  const { t, lang, setLang } = useI18n();
+  const { t, lang } = useI18n();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [adding, setAdding] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -293,7 +294,7 @@ export default function Chat() {
           <button onClick={toggleDark} className={row} aria-pressed={dark}>
             {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
           </button>
-          <button onClick={() => setLang(lang === "en" ? "hi" : "en")} className={row}>{t("language")}</button>
+          <LanguagePicker disabled={busy} />
           <details>
             <summary className="p-3 cursor-pointer">{t("privacyData")}</summary>
             <div className="pl-3">

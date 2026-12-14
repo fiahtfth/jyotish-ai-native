@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta
 
-from .. import geo
+from .. import geo, reply_language
 from ..astro import matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
@@ -187,7 +187,7 @@ class Turn:
         self.state = pending(conv, msg)
         if self.state.get("fingerprint") != profile.calc_fingerprint:
             self.state = {}
-        self.lang = _lang(self.t, self.state.get("lang"))
+        self.lang = reply_language.selected.get() or _lang(self.t, self.state.get("lang"))
 
     @property
     def key(self):

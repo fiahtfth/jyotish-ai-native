@@ -17,11 +17,19 @@ The chat page is the entry point. The backend checks the active profile and runs
 
 Ask “why?” immediately after matching or a muhurta for a score breakdown or an explanation of the first window. Send “cancel” during setup to end the flow.
 
+## Reply language
+
+Choose English, हिन्दी or Hinglish from the account menu. The choice is saved on this device and applies to new messages. Both chat endpoints accept `language` as `en`, `hi` or `hinglish`. Older clients that omit the field keep their previous behaviour.
+
 ## Getting started
 
 New accounts go directly to chat. The [birth conversation](../frontend/src/components/BirthConversation.tsx) asks one question at a time and uses the account name if available. Family setup asks for permission before collecting personal details. Users can tap a previous answer to revise it. City searches go to the place lookup service. The completed profile is submitted for calculation only after confirmation. Partial answers stay in page memory and are discarded on reload or cancellation. The detailed form remains available for manual coordinates and editing an existing profile.
 
 The composer accepts text only. No microphone permission is needed.
+
+## Personalisation
+
+Jyotish AI uses the client’s own words for saved goals. “What do you remember about me?” shows personal context for the current birth profile. The conversation can pick up repeated topics in recent questions. It does not save psychological interpretations as memories or count aspirations as completed events.
 
 ## State and billing
 
@@ -57,6 +65,24 @@ Migration `0022` provisions one 100-credit coupon by its digest. Keep the origin
 For a tentative direction, the app uses the sign occupied by the seventh house ruler for a partner or the ninth house ruler for college. The sign directions follow [Brihat Jataka I.11](https://www.wisdomlib.org/hinduism/book/brihat-jataka-by-varahamihira-sanskrit-english/d/doc1501574.html). Choosing a house ruler and using the birthplace as a reference are app-specific assumptions. For a future partner’s origin, the reply leads with one Indian state or named place selected from the bundled GeoNames file. It picks the nearest mapped settlement in the indicated compass sector and can include the birthplace’s state. A state question selects a state, while a city or place question can include a union territory. The result is a tentative interpretation with no measured probability. For a college state question with an Indian birthplace, the app may still illustrate the direction using a town in another state. A matching guess cannot establish the correct birth time.
 
 ## Interpretive consultations
+
+### Voice priorities
+
+These percentages express writing preferences. They are not measured performance or provider sampling settings. Keep the numbers out of client replies.
+
+| Preference | Target | What to listen for |
+| --- | ---: | --- |
+| Human-like communication | 98% | Natural speech in the client’s language and pace, with honest AI identity |
+| Perceptiveness | 95% | Notice a meaningful detail or a change in the last turn |
+| Astrological depth | 95% | Weigh the relevant verified indications together and explain the strongest insight |
+| Psychological intelligence | 95% | Reflect stated feelings and leave room to correct an impression |
+| Conversational intuition | 90% | Continue the thread and know when a direct answer is enough |
+| Storytelling | 90% | Bring an open reading to life with a short, clearly hypothetical everyday scene |
+| Mystical atmosphere | 75% | Use restrained Jyotish symbolism grounded in the chart |
+| Technical terminology | 30% | Explain terms simply and reserve calculations for requests |
+| Robotic behaviour | 0% | Avoid scripted openings, canned endings and repetitive templates |
+
+Aim for 30–100 words in ordinary readings. Keep simple clarifications brief and expand when asked for detail in English, Hindi or Hinglish. Vary the rhythm from one turn to the next. In ordinary conversation, answer the concern directly and connect one verified Jyotish indication to a familiar situation. Let the client’s own words guide any tentative reflection. Keep the observation process out of the reply. Explain the calculation or source plainly when asked. A correction takes priority over a previous guess.
 
 The shared router treats descriptions, personal patterns and suitability as untimed readings across topics. The chat layer also recognizes common descriptive questions when the router assigns a future event by mistake. A new untimed question drops inherited timing. Explicit timing requests retain the forecast checks.
 

@@ -1,19 +1,22 @@
 "use client";
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
-export type Lang = "en" | "hi";
+export type Lang = "en" | "hi" | "hinglish";
 const KEY = "jyotish_lang";
 
 // language lives in localStorage; expose it as an external store
 const subs = new Set<() => void>();
 const subscribe = (cb: () => void) => { subs.add(cb); return () => { subs.delete(cb); }; };
-const getLang = (): Lang => (localStorage.getItem(KEY) === "hi" ? "hi" : "en");
+export const getLang = (): Lang => {
+  const saved = localStorage.getItem(KEY);
+  return saved === "hi" || saved === "hinglish" ? saved : "en";
+};
 const getLangServer = (): Lang => "en";
 
 const en = {
   // common
   appName: "Jyotish AI",
-  language: "हिन्दी",
+  language: "Language",
   back: "Back",
   somethingWrong: "Something went wrong — please try again.",
   reloadChat: "Reload conversation",
@@ -348,7 +351,7 @@ export type Key = keyof typeof en;
 // TODO: Hindi strings below need review by a native speaker before release.
 const hi: Record<Key, string> = {
   appName: "ज्योतिष AI",
-  language: "English",
+  language: "भाषा",
   back: "वापस",
   somethingWrong: "कुछ गड़बड़ हो गई — कृपया फिर कोशिश करें।",
   reloadChat: "बातचीत फिर लोड करें",
@@ -670,14 +673,25 @@ const hi: Record<Key, string> = {
   dashaKetu: "यह अध्याय चिंतन, विवेक और आंतरिक परिष्कार का समर्थन करता है। यह आपको अपने भीतर की सूक्ष्म आवाज़ सुनने, आवश्यक बातों को केंद्र में रखकर जीवन सरल बनाने और ध्यान, आध्यात्मिक साधना तथा करुणामयी अनासक्ति से ज्ञान पाने का निमंत्रण देता है।",
 };
 
-const DICT = { en, hi } as const;
+const hinglish = {
+  ...en,
+  helloSelf: "Namaste{name}. Main Jyotish AI hoon. Aaj aapke mann mein kya hai?",
+  helloOther: "Namaste. Aap {name} ke baare mein kya jaanna chahte hain?",
+  forName: "{name} ke liye", askPh: "Kuch bhi poochhiye…", send: "Bhejein",
+  thinking: "Soch raha hoon…", drawing: "Kundli ban rahi hai…",
+  editBirth: "Birth details badlein", family: "Family ki profiles", addProfile: "Profile jodein",
+  deleteChat: "Chat delete karein", download: "Apna data download karein",
+  creditPrice: "Har reading ke {count} credits. Clarification free hai.",
+  creditsLeft: "Aaj {count} credits bache hain", privacyData: "Privacy aur data",
+};
+const DICT = { en, hi, hinglish } as const;
 
 type Ctx = { lang: Lang; setLang: (l: Lang) => void; t: (k: Key, vars?: Record<string, string>) => string };
 const I18nCtx = createContext<Ctx>({ lang: "en", setLang: () => {}, t: (k) => en[k] });
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const lang = useSyncExternalStore(subscribe, getLang, getLangServer);
-  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { document.documentElement.lang = lang === "hinglish" ? "hi-Latn" : lang; }, [lang]);
   const setLang = useCallback((l: Lang) => { localStorage.setItem(KEY, l); subs.forEach(cb => cb()); }, []);
   const t = useCallback((k: Key, vars?: Record<string, string>) => {
     let s: string = DICT[lang][k] ?? en[k];

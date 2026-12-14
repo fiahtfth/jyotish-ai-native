@@ -4,6 +4,7 @@ from pydantic import BaseModel, EmailStr, Field, UUID4, model_validator
 from typing import Literal, Optional
 
 from .astro.settings import PRESETS
+from .reply_language import Language
 
 
 class RegisterIn(BaseModel):
@@ -168,6 +169,7 @@ class CreditGiftIn(GiftPreviewIn):
 
 
 class ChatIn(BaseModel):
+    language: Language | None = None
     turn_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16,80}$")
     profile_id: int | None = Field(default=None, gt=0)
     text: str = Field(min_length=1, max_length=4000)

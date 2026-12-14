@@ -1,4 +1,5 @@
 "use client";
+import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -8,7 +9,7 @@ import { useI18n } from "@/lib/i18n";
 
 export default function Login() {
   const router = useRouter();
-  const { t, lang, setLang } = useI18n();
+  const { t } = useI18n();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -38,10 +39,7 @@ export default function Login() {
 
   return (
     <main className="min-h-screen flex items-center justify-center p-6">
-      <button type="button" onClick={() => setLang(lang === "en" ? "hi" : "en")}
-        className="absolute top-4 right-4 text-sm text-muted border border-bord rounded-lg px-3 py-1.5">
-        {t("language")}
-      </button>
+      <div className="absolute top-4 right-4"><LanguagePicker compact /></div>
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
           <div className="text-4xl font-serif-astro mb-2">{t("appName")}</div>

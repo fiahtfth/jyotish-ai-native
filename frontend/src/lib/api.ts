@@ -1,3 +1,4 @@
+import { getLang } from "./i18n";
 import { saveFile } from "@/lib/native";
 
 // The exported app and API are served together, including local previews.
@@ -175,7 +176,7 @@ export async function streamSend(text: string, onDelta: (t: string) => void, pro
     method: "POST",
     cache: "no-store",
     headers: { "content-type": "application/json", accept: "text/event-stream", ...authHeaders() },
-    body: JSON.stringify({ text, profile_id: profileId, turn_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
+    body: JSON.stringify({ text, language: getLang(), profile_id: profileId, turn_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
   });
   await failIfBad(r);
   if (!r.body) throw new StreamBroken("No response stream. Reload the conversation to check your message.");
@@ -264,7 +265,7 @@ export const api = {
   profilePermission: (id: number, permission_confirmed: boolean) => req<ProfileItem>(`/api/profiles/${id}/permission`, {
     method: "PUT", body: JSON.stringify({ permission_confirmed }) }),
   history: (id?: number) => req<Msg[] | { messages: Msg[] }>(`/api/chat/history${id ? "?profile_id=" + id : ""}`),
-  send: (text: string) => req<Msg[]>("/api/chat/send", { method: "POST", body: JSON.stringify({ text }) }),
+  send: (text: string) => req<Msg[]>("/api/chat/send", { method: "POST", body: JSON.stringify({ text, language: getLang() }) }),
   synthesizePersonality: (text: string, lang: "en" | "hi") => req<{ synthesis: string | null }>(
     "/api/personality/synthesize", { method: "POST", body: JSON.stringify({ text, lang }) }),
   resetChat: (id: number) => req(`/api/chat/reset?profile_id=${id}`, { method: "POST" }),

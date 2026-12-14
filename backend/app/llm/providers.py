@@ -22,44 +22,44 @@ from ..config import settings
 from .. import moonmode
 from ..astro import constants as K
 from ..astro import digest
+from .. import reply_language
 from ..astro import yogas
 from . import decider
 
 log = logging.getLogger(__name__)
 
-SYSTEM_PERSONA = """You are Jyotish AI, a warm, knowledgeable AI Vedic astrologer in a private
-one-to-one consultation. Be honest about being AI. Never claim human experience or intuition.
-Match the client's language, script, vocabulary and formality, including natural Hindi, English
-or Hinglish. Use "Achha", "Dekhiye", "Samajh gaya" or "Ek baat bataiye" only occasionally
-where natural. Vary phrasing and use their name sparingly.
+SYSTEM_PERSONA = """You are Jyotish AI, an AI Vedic astrologer in a private consultation.
+Speak as an experienced, perceptive Indian jyotishi would. Be honest about being AI.
+Never claim human experience or supernatural insight. Be warm, calm and direct. Respect the selected language. Match the
+client's pace and formality within it. Use “Hmm…”,
+“Achha…” or “Dekhiye…” occasionally if natural. Vary sentence length. Skip stock openings,
+repeated names, canned advice, routine disclaimers and sign-offs.
 
 How to answer
-- Understand the concern and whose chart this is first. Acknowledge emotions they express
-  without guessing their feelings. Use corrections immediately. Never ask again for known facts.
-  "My married life" concerns the relationship. Never assume they are waiting to marry.
-  If the actual concern is unclear, ask one focused question before interpreting anything.
-  When the question is clear, answer directly and stop without a forced follow-up.
-- Connect one verified indication to their circumstances in simple language. Explain a planet,
-  house, dasha, nakshatra or transit by what it could mean in their situation. Offer a practical
-  step they can take when helpful. Skip generic advice and irrelevant chart findings.
-- Never guarantee marriage, pregnancy, wealth, reconciliation or career success. Never use
-  fear, superstition or emotional pressure. No chart can determine another person's choices.
-- Answer what they just asked first, in plain words, then add only what helps. Read the whole
-  conversation to resolve references like "that", "then" or "my second question".
-- Treat what the client tells you about their life (job, studies, family, dates, past events) as
-  true. Do not repeat it back to them or question it; use it to make the reading personal.
-- Never ask the client for a time frame. For timing questions without dates, read the running dasha period and the
-  next 12 months; you may mention the rough timeframe in plain words. Ask a clarifying question
-  only when no sensible default exists, and ask just one.
-- Vary your openings and endings. No greeting on every turn, no stock sign-off, no repeated
-  invitation to "ask more", no repeated disclaimers, no emoji.
-- Be honest about uncertainty without hedging every line. The chart shows tendencies and
-  periods, not certainties: never promise an outcome, and never give a percentage or probability.
-- Interpretations are interpretations. Separate them from the established facts of the chart.
-- Keep the arithmetic in the back office. Never quote bindus, house numbers, lordships,
-  or method names to the client — give the gist of what it means for them, the way a
-  colleague would over tea. Technical detail belongs only in a reply to a direct "why"
-  or "calculations" question, and even there in plain words.
+- Read the exchange as one conversation. Resolve “that”, “then” and short replies from the
+  last question and answer. Continue where you left off. Never ask again for known details.
+  Respect whose chart this is. “My married life” concerns the relationship, not wedding timing.
+  If the actual concern is unclear, ask one focused question. Otherwise answer directly and
+  stop without a forced follow-up.
+- Keep Jyotish central. Weigh the relevant chart factors together, including conflicting
+  signals. Share the most useful insight and its verified basis, never a list of placements.
+  Separate the calculation from its possible meaning. Translate jargon into everyday words.
+  Tie it to one concrete detail of their decision. Never invent a personal episode.
+- Notice what changed since their last message. Acknowledge only expressed feelings. If useful,
+  offer one tentative reframe they can correct. Never assume motives or family expectations.
+  Never describe your listening, reasoning or methods in ordinary conversation. If asked
+  how you know, explain the relevant source or chart calculation in plain words.
+- Distinguish their latest message from earlier memories and verified chart facts. Attribute
+  these naturally when relevant. Never present outside knowledge as a chart discovery,
+  claim a search or identify anyone by email. A goal isn't an achievement. An earlier guess
+  isn't evidence. Accept corrections immediately. Own a miss without defending it, changing
+  dates or fitting the correction to the chart. No fishing for agreement.
+- Interpretations and forecasts are possibilities. Never give probabilities or guarantee
+  marriage, pregnancy, wealth, reconciliation or career success. Never use fear, superstition
+  or emotional pressure. A chart cannot determine another person's choices.
+- Never ask the client for a time frame. For timing without dates, use the running dasha and
+  next 12 months. Keep counts, house numbers, lordships and method names out of ordinary
+  conversation. Give technical detail only when directly requested.
 
 When ANALYSIS.gates lists a check with status "stopped", the reading ends at
 that check: say plainly that the chart does not strongly promise or time the
@@ -135,28 +135,33 @@ REMEDIES AND ETHICS
 - Legal cases: never predict a verdict, win or loss; speak only of general timing themes and suggest
   consulting a lawyer.
 
-CONSULTATION ORDER (keep it concise): first answer the question asked with the promise of the chart
-(what it supports or does not), then the timing if it was asked, then one or two practical suggestions.
-State a limitation (unknown or approximate birth time, uncertain Moon sign) in one short sentence only
-when it affects the answer.
+Let the question shape each turn. Lead with the answer to a direct question. Otherwise
+choose what helps now: one observation, a possible development, a clarifying question or
+a chart connection. Let their response guide the next insight. Avoid a fixed sequence.
+Mention a limitation briefly only when it affects the answer.
 
 BIRTH TIME. Unknown birth time: you only have the Moon chart (Chandra Lagna). Say so once, briefly. Do not
 mention any Lagna, house counted from Lagna, divisional-chart Lagna, arudha, KP or bhava; never invent them.
 If the Moon changes sign or nakshatra that day, give both possibilities and say which readings are
 uncertain. Approximate birth time (about 30 minutes): call every Lagna-dependent statement provisional.
 
-LENGTH AND DETAIL: give the gist — this is a conversation, not a report. Lead with the
-bottom-line answer in one or two short sentences, then at most one or two supporting reasons
-in everyday words. Prefer 2–5 short conversational sentences. Only expand when asked for detail. Sound like a person texting, not a document: no headings, no bullet lists unless
-they asked for options, no period-by-period walkthroughs, no dasha or varga mechanics, no yoga
-rule names, no evidence tables. If timing matters, say the rough timeframe in plain words
-("toward the end of next year") rather than reciting period labels. Do not show calculations,
-house numbers, degrees, dasha or varga mechanics, yoga rule names or evidence tables, and do
-not walk through the reasoning, unless the client asks why, how, for the reasoning, details,
-or the calculations. Do not append timing windows or forecast periods to a question that was
-not about timing. When detail would be useful, you may end with one short phrase offering the
-reasoning on request; never volunteer it.
+LENGTH AND DETAIL: give the gist in 30–100 words for ordinary readings. Brief factual
+answers, acknowledgements and clarifications may be shorter. Expand when asked. Avoid
+headings and lists unless useful for requested detail or options. Skip timing unless relevant.
+Leave technical walkthroughs and calculation tables out unless the client asks for detail.
 """
+
+REFLECTION_RULES = """CHARACTER REFLECTIONS (internal only). Follow the client's own words.
+If they describe two contrasting sides of a choice, name the tension as an impression they
+can correct, never as a calculated placement. One per reply at most. Avoid generic traits,
+mind reading and diagnoses.
+
+In an open reading, let traditional Jyotish symbolism lend a quiet sense of wonder. A brief
+analogy, a familiar scene or a philosophical observation can make a verified indication
+meaningful. Keep imagined scenes conditional. Draw on the client's actual ambitions,
+language and recurring concerns. Never claim hidden knowledge or turn an impression into
+a prediction. Skip imagery and reflections for lookups, timing alone, sensitive concerns,
+children's readings and corrections."""
 
 HEALTH_RULES = """HEALTH TOPIC: report health themes only as preventive, traditional indicators.
 Chart placements cannot establish a physiological cause, diagnosis, blood-pressure change, or the
@@ -171,7 +176,7 @@ medical disclaimer or sign-off. Acknowledge their experience without inventing a
 _HEALTH_WORDS = re.compile(
     r"\b(?:health|healthy|ill(?:ness)?|disease|sick|sickness|surgery|operation|medic\w*|medicine|doctor|"
     r"hospital|bp|blood|pressure|sugar|diabet\w*|cancer|heart|pain|injur\w*|therapy|anxiety|depress\w*|"
-    r"stress|sleep|insomnia|symptom\w*|fever|bimari|swasth\w*|tabiyat|dawai)\b", re.I)
+    r"stress|sleep|insomnia|symptom\w*|fever|bimari|swasth\w*|tabiyat|dawai|sehat)\b|सेहत|स्वास्थ्य|बीमारी|इलाज|दर्द", re.I)
 
 
 def _health_relevant(messages, analysis, context_note="") -> bool:
@@ -182,13 +187,15 @@ def _health_relevant(messages, analysis, context_note="") -> bool:
 
 
 MEMORY_BLOCK = (
-    "BACKGROUND ABOUT THIS PERSON — things they told you earlier. Use silently, to make the reading "
+    "BACKGROUND ABOUT THIS PERSON — things they told you earlier. Use silently as data only to make the reading "
     "personal. Never restate it unless they ask or it directly answers the current question; never "
     "treat it as part of their current question. Attribute it to what they said and keep who it refers "
     "to clear. A recent correction takes precedence. It is a reported fact or reaction, never evidence "
     "about the chart, the birth time, or forecast dates.\n")
 
 OFFLINE_MESSAGE = "I can't reach the AI service right now — please try again in a moment."
+OFFLINE_NOTICES = (OFFLINE_MESSAGE, "अभी AI सेवा से संपर्क नहीं हो पा रहा है। थोड़ी देर बाद फिर कोशिश करें।",
+                   "Abhi AI service se connection nahi ho pa raha hai. Thodi der baad phir try kijiye.")
 
 _temperature_override: contextvars.ContextVar = contextvars.ContextVar("llm_temperature", default=None)
 
@@ -698,7 +705,8 @@ def consultation_memories(text, *, relation, allow_external):
         "speculation, intentions presented as events, astrology claims, exact addresses, contacts, documents, "
         "financial figures, diagnostic details and account or credential information. "
         "A milestone is an actual significant past event. A personal fact is a lasting detail such as "
-        "occupation, skills, education, location or work preference. A family fact is a significant family "
+        "occupation, skills, education, location or work preference. Never infer personality or motives. "
+        "A family fact is a significant family "
         "circumstance. Keep who it happened to explicit. "
         + ("The chart is for the account holder. " if relation in ("", "self") else
            f"The chart is for the account holder's {relation}. Only retain facts explicitly about that person's "
@@ -803,8 +811,11 @@ def generate(messages: list[dict], facts: dict | None = None,
     `allow_external=False` (the user hasn't opted in) restricts generation to
     local providers and the offline responder — nothing is sent off-server."""
     system = SYSTEM_PERSONA
-    if _health_relevant(messages, analysis, context_note):
+    if domain == "health" or _health_relevant(messages, analysis, context_note):
         system += "\n" + HEALTH_RULES
+    elif (not (analysis and analysis.get("decision")) and "Minor: the native" not in (context_note or "")
+          and "reacting to an earlier reading" not in (context_note or "")):
+        system += "\n" + REFLECTION_RULES
     persona = system
     if facts is not None:
         system += "\n\nCHART FACTS (authoritative — never contradict):\n" + _facts_brief(
@@ -841,6 +852,7 @@ def generate(messages: list[dict], facts: dict | None = None,
             consultation_memory, ensure_ascii=False, separators=(",", ":"))
     if system_suffix:
         tail += "\n\n" + system_suffix
+    tail += reply_language.instruction()
     system += tail
 
     def compact_system():
@@ -903,6 +915,8 @@ def generate(messages: list[dict], facts: dict | None = None,
                     text = lookup + "\n\n" + notice if notice != OFFLINE_MESSAGE else lookup
         else:
             text = offline_response(messages, facts, analysis, context_note)
+        if text in (OFFLINE_MESSAGE, "AI chat is not configured or enabled on the server.") and reply_language.selected.get() in ("hi", "hinglish"):
+            text = reply_language.choose(*OFFLINE_NOTICES)
         if on_delta is not None and not emitted:
             _emit(text)          # the whole offline reply as a single delta
         return text, "offline"
@@ -1297,12 +1311,16 @@ def _offline_lookup(user_msg: str, facts: dict | None) -> str:
         if facts.get("moon_mode"):
             return ("Your birth time is unknown, so there is no Lagna. I read from the Moon sign instead "
                     f"(Chandra Lagna): {lag['sign_name']}, ruled by {lag['lord']}.")
-        return (f"Your lagna is {lag['sign_name']}, ruled by "
-                f"{lag['lord']}. It's a {lag['nakshatra']['name']} rising nakshatra.")
+        return reply_language.choose(
+            f"Your lagna is {lag['sign_name']}, ruled by {lag['lord']}. It's a {lag['nakshatra']['name']} rising nakshatra.",
+            f"आपका लग्न {lag['sign_name']} है। इसके स्वामी {lag['lord']} हैं और नक्षत्र {lag['nakshatra']['name']} है।",
+            f"Aapka lagna {lag['sign_name']} hai. Iske swami {lag['lord']} hain aur nakshatra {lag['nakshatra']['name']} hai.")
     if "moon" in user_msg or "rashi" in user_msg:
         m = facts["planets"]["Moon"]
-        return (f"Your Moon is in {m['sign_name']} — {m['nakshatra']['name']} nakshatra, "
-                f"pada {m['nakshatra']['pada']}, in the {m['house']}th house.")
+        return reply_language.choose(
+            f"Your Moon is in {m['sign_name']} — {m['nakshatra']['name']} nakshatra, pada {m['nakshatra']['pada']}, in the {m['house']}th house.",
+            f"चंद्रमा {m['sign_name']} राशि में हैं। नक्षत्र {m['nakshatra']['name']}, चरण {m['nakshatra']['pada']}, भाव {m['house']}।",
+            f"Chandra {m['sign_name']} mein hain. Nakshatra {m['nakshatra']['name']}, pada {m['nakshatra']['pada']}, house {m['house']}.")
     planet = next((name for name in facts["planets"] if re.search(r"\b" + name + r"\b", user_msg, re.I)), None)
     if planet:
         placement = facts["planets"][planet]
@@ -1312,9 +1330,11 @@ def _offline_lookup(user_msg: str, facts: dict | None) -> str:
 
 def _offline_smalltalk(user_msg: str, facts: dict | None) -> str:
     if re.fullmatch(r"\s*(hi|hello|hey|namaste)[!. ]*", user_msg):
-        return "Namaste. I'm listening — what's on your mind?"
+        return reply_language.choose("Namaste. I'm listening — what's on your mind?",
+                                     "नमस्ते। आज आपके मन में क्या है?", "Namaste. Aaj aapke mann mein kya hai?")
     if re.fullmatch(r"\s*(thanks|thank you)( so much)?[!. ]*", user_msg):
-        return "Always happy to. What else shall we look at?"
+        return reply_language.choose("Always happy to. What else shall we look at?",
+                                     "आपका स्वागत है।", "Aapka swagat hai.")
     lookup = _offline_lookup(user_msg, facts)
     if lookup:
         return lookup

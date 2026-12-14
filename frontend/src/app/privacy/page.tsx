@@ -57,6 +57,7 @@ export default function Privacy() {
           <li>Your conversations, your feedback on readings and any outcomes you report, and key details the chat remembers from what you share. Those details are stored with the conversation for the selected birth profile.</li>
           <li>Optional gender, if you add it (used only for compatibility matching).</li>
           <li>Places you type for Panchang, muhurta and Prashna are saved in that conversation.</li>
+          <li>Chat can notice topics you return to and remember goals you state. Impressions about your motivations are tentative. We don’t create a separate psychological profile.</li>
           <li>For a one-time match, wait for the matching prompts before entering the other person’s birth details. Dates and times entered at those prompts are held temporarily in server memory. The chat saves the result and hides those birth details. A saved family profile stays on your account.</li>
           <li>Credit records: the free credits granted to your account and the credits used for readings. Setup, clarifications and private safety replies are free.</li>
           <li>Birth profiles of family members and friends are stored under your account on your assurance that you have their permission. If they are under 18, you confirm you are their parent or guardian. Accounts are for people aged 18 or older.</li>

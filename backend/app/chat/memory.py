@@ -31,6 +31,10 @@ _PAST = re.compile(
     r"moved|relocated|graduated|finished my degree|retired|resigned|joined|"
     r"(?:got|received|accepted|lost|left|started|changed) (?:a |an |my |the )?(?:first )?"
     r"(?:job|job offer|promotion|company|business)|was promoted|bought (?:a |my |our )?(?:house|home))\b", re.I)
+_GOAL = re.compile(
+    r"^(?:(?:actually|correction)[:,]?\s+)?(?:my (?:career |main |current )?(?:goal|aim|ambition) is |"
+    r"i (?:want|hope|aspire) to (?:become|study|learn|teach|work|start|join|switch|pursue|move)\b|"
+    r"mera (?:goal|lakshya|sapna) |मेरा (?:लक्ष्य|सपना) )", re.I)
 _CURRENT = re.compile(
     r"^\s*(?:(?:actually|correction)[:,]?\s+)?(?:i\s+(?:currently\s+)?"
     r"(?:work as|work in|live in|am based in|have experience in|have worked with|prefer "
@@ -46,11 +50,11 @@ _HYPOTHETICAL = re.compile(r"\b(?:if i|what if|suppose|hypothetical|for example|
 KINDS = {"milestone", "personal", "family"}
 MEMORY_DOMAINS = {*DOMAINS, "general", "property"}
 SLOTS = {
-    "role", "employer", "location", "education", "skills", "work_mode", "preference",
+    "goal", "role", "employer", "location", "education", "skills", "work_mode", "preference",
     "relationship", "family", "marriage", "childbirth", "relocation", "graduation",
     "job_change", "retirement", "property", "health_event", "other",
 }
-_CURRENT_SLOTS = {"role", "employer", "location", "work_mode", "relationship"}
+_CURRENT_SLOTS = {"role", "employer", "location", "work_mode", "relationship", "goal"}
 _RELATIONS = {
     "mother": "mother|mom|mum|mummy|माँ|मां|माता", "father": "father|dad|papa|पिता|पापा",
     "spouse": "wife|husband|spouse|partner|पति|पत्नी",
@@ -58,12 +62,12 @@ _RELATIONS = {
     "sister": "sister|behen|बहन", "friend": "friend|dost|दोस्त",
 }
 _KEYWORDS = {
-    "career": r"\b(?:work|job|career|skills|offer|company|employer|industry|role|promoted|promotion|retired|resigned|remote|hybrid|business)\b",
-    "relationship": r"\b(?:married|marriage|engaged|divorced|separated|spouse|partner|wife|husband|wedding)\b",
+    "career": r"नौकरी|करियर|कारोबार|\b(?:naukri|kaam|mentor|teacher|engineer|teach|work|job|career|skills|offer|company|employer|industry|role|promoted|promotion|retired|resigned|remote|hybrid|business)\b",
+    "relationship": r"शादी|विवाह|रिश्ता|\b(?:shaadi|shadi|rishta|married|marriage|engaged|divorced|separated|spouse|partner|wife|husband|wedding)\b",
     "relocation": r"\b(?:moved|relocated|live in|based in|relocation)\b",
     "children": r"\b(?:baby|son|daughter|child|children|pregnan\w*|parenthood)\b",
     "parents": r"\b(?:mother|father|parents)\b",
-    "education": r"\b(?:graduat\w*|school|college|degree|student|study|exam)\b",
+    "education": r"पढ़ाई|परीक्षा|\b(?:padhai|upsc|graduat\w*|school|college|degree|student|study|exam)\b",
     "property": r"\b(?:house|home|property)\b",
     "health": r"\b(?:surgery|hospital|illness|health)\b",
 }
@@ -99,6 +103,9 @@ def _declaration(clause):
 
 
 def _rule_entry(clause):
+    if _GOAL.match(clause):
+        domain = next((d for d, pattern in _KEYWORDS.items() if re.search(pattern, clause, re.I)), "general")
+        return {"kind": "personal", "domain": domain, "slot": "goal", "quote": clause}
     if _FAMILY.search(clause):
         kind = "family"
     elif _PAST.search(clause):
@@ -160,6 +167,9 @@ def capture(text, *, relation, allow_external):
 
 def feedback_status(text):
     text = text.replace("’", "'")
+    if re.fullmatch(r"(?:wrong|incorrect|that was wrong|that's not true|you were wrong|"
+                    r"galat|aap galat the|गलत|ये गलत है|आप गलत थे)[.!। ]*", text, re.I):
+        return "disagreed"
     if not _OUTCOME.search(text):
         return None
     if _QUESTION.match(text) or text.rstrip().endswith("?") or _HYPOTHETICAL.search(text):
@@ -224,3 +234,19 @@ def relevant(entries, domain, text, recent_user_text):
         if score:
             ranked.append((score, entry))
     return [entry for _, entry in sorted(ranked, key=lambda row: row[0], reverse=True)[:4]]
+
+
+def listening_note(history):
+    """Ephemeral lexical observation only. Ignore assistant suggestions and duplicate retries."""
+    turns = [m["content"].strip().casefold() for m in history if m["role"] == "user"]
+    if len(turns) < 2:
+        return ""
+    for topic, pattern in _KEYWORDS.items():
+        if topic not in {"career", "education", "relationship", "relocation"}:
+            continue
+        if re.search(pattern, turns[-1]) and any(
+                old != turns[-1] and re.search(pattern, old) for old in turns[:-1]):
+            return (f"Quiet continuity cue: {topic} recurs in their questions. Pick up their actual concern "
+                    "without announcing the pattern. Skip this if the subject changed. Repetition alone "
+                    "cannot tell you how they feel or why they asked.")
+    return ""

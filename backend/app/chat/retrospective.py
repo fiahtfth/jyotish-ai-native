@@ -79,7 +79,7 @@ def reported_events(profile, remembered=()) -> list[str]:
         lines.append(f"{when}: {m.description or m.domain}")
     for item in remembered:
         quote = item.get("quote") if isinstance(item, dict) else None
-        if quote and quote not in lines:
+        if quote and item.get("slot") != "goal" and quote not in lines:
             lines.append(quote[:200])
     return lines[:10]
 
