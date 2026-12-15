@@ -42,6 +42,16 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
   // the stream must never outlive the dialog
   useEffect(() => () => stopCamera(), []);
 
+  // the video element only exists once camera === "live", so the stream is
+  // attached here after it mounts — attaching in startCamera races the render
+  // and leaves the viewfinder black
+  useEffect(() => {
+    if (camera === "live" && video.current && stream.current) {
+      video.current.srcObject = stream.current;
+      video.current.play().catch(() => {});
+    }
+  }, [camera]);
+
   async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) { setCamera("denied"); return; }
     setCamera("starting");
@@ -51,10 +61,6 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
         audio: false,
       });
       stream.current = media;
-      if (video.current) {
-        video.current.srcObject = media;
-        await video.current.play();
-      }
       setCamera("live");
     } catch {
       setCamera("denied");
@@ -243,12 +249,16 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
             {camera === "denied" && <span className="px-4 text-center text-xs">{t("palmNoCamera")}</span>}
           </div>
         )}
-        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
-          className="hidden" onChange={e => pick(e.target.files?.[0] ?? null)} />
+        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp"
+          className="hidden" onChange={e => { pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
         {photo && !busy && camera !== "live" && (
-          <div className="mt-2 flex gap-3 text-sm">
-            <button onClick={() => { setPhoto(null); setPreview(""); startCamera(); }} className="text-accent underline">{t("palmRetake")}</button>
-            <button onClick={() => fileInput.current?.click()} className="text-accent underline">{t("palmTakePhoto")}</button>
+          <div className="mt-2 flex gap-4 text-sm">
+            {camera !== "denied" && (
+              <button onClick={() => { setPhoto(null); setPreview(""); startCamera(); }}
+                className="text-accent underline">{t("palmRetakeCamera")}</button>
+            )}
+            <button onClick={() => fileInput.current?.click()}
+              className="text-accent underline">{t("palmRetakeFile")}</button>
           </div>
         )}
 
