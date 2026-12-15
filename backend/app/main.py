@@ -26,6 +26,7 @@ from . import reply_language
 from .chat import memory, orchestrator, safety, services
 from .llm import providers
 from .config import settings
+from .palm_upload_limit import PalmUploadLimitMiddleware
 from .policy import TERMS_VERSION
 from .db import (
     AuthToken, BirthProfile, CalibrationEvent, Conversation, CreditBalance, CreditCoupon, CreditTransaction, Message,
@@ -68,6 +69,8 @@ app.add_middleware(
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
     expose_headers=["X-Credits-Remaining"],
 )
+
+app.add_middleware(PalmUploadLimitMiddleware)
 
 
 @app.middleware("http")
@@ -485,6 +488,7 @@ def _profile_item(p: BirthProfile, active_id: int | None) -> dict:
             "calibration_state": p.calibration_state or "pending",
             "predictions_allowed": bool(p.predictions_allowed),
             "permission_confirmed": bool(p.permission_confirmed_at),
+            "has_palm": bool(p.palm_analysis),
             "is_active": p.id == active_id}
 
 
@@ -1400,7 +1404,7 @@ def health():
     status = {"ok": True, "llm_provider": settings.LLM_PROVIDER,
               "features": {"kp": settings.KP_ENABLED,
                            "email": bool(settings.SMTP_HOST),
-                           "palmistry": False
+                           "palmistry": settings.LLM_PROVIDER == "gemini"
                            and bool(settings.GEMINI_API_KEY) and settings.LLM_EXTERNAL_CONSENT}}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):
         status["revision"] = revision

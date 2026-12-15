@@ -17,6 +17,8 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 os.environ.setdefault("JYOTISH_DATABASE_URL", f"sqlite:///{_TMP}/tests.db")
 os.environ.setdefault("JYOTISH_DEV_INSECURE_JWT", "true")
 os.environ.setdefault("JYOTISH_LLM_PROVIDER", "offline")
+# Keep the core regression suite independent of the developer's local chat engine.
+os.environ.setdefault("JYOTISH_ENGINE", "core")
 # Long multi-turn regression conversations predate the product quota; credits
 # tests pin the real grant back down explicitly.
 os.environ.setdefault("JYOTISH_DAILY_FREE_CREDITS", "100000")

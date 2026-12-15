@@ -97,3 +97,22 @@ def test_free_actions_at_zero_balance(monkeypatch):
     assert done["credits_remaining"] == 0
     assert done["messages"][-1]["meta"]["pdf_profile_id"]
     assert client.post("/api/chat/send", headers=h, json={"text": "Show my D9 chart"}).status_code == 429
+
+
+def test_switching_a_b_a_keeps_each_persons_chart_and_history():
+    h = register_and_profile()
+    first = client.get("/api/auth/me", headers=h).json()["active_profile_id"]
+
+    def reading():
+        dasha = send("What is my current dasha?", h)[-1]["content"]
+        return dasha, send("show my chart", h)[-1]["meta"]["chart"]
+
+    own = reading()
+    other = client.post("/api/profiles", headers=h, json={
+        **ARJUN, "year": 1985, "month": 3, "day": 2, "display_name": "B", "relation": "spouse",
+        "permission_confirmed": True}).json()["id"]
+    assert reading() != own
+    assert client.post(f"/api/profiles/{first}/activate", headers=h).status_code == 200
+    assert len(client.get(f"/api/chat/history?profile_id={first}", headers=h).json()) == 4
+    assert reading() == own
+    assert client.get(f"/api/chat/history?profile_id={other}", headers=h).status_code == 409

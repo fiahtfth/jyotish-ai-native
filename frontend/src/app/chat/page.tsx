@@ -12,6 +12,7 @@ import RedeemCoupon from "@/components/RedeemCoupon";
 import GiftCredits from "@/components/GiftCredits";
 import BirthConversation from "@/components/BirthConversation";
 import ServiceAgreement from "@/components/ServiceAgreement";
+import PalmScan from "@/components/PalmScan";
 
 // chart messages carry either the chart map directly or {varga, chart: map}
 const chartOf = (c: unknown) => ((c as { chart?: ChartData }).chart ?? (c as ChartData));
@@ -394,6 +395,42 @@ export default function Chat() {
                     <NorthChart varga={vargaOf(m)} chart={chartOf(m.meta.chart)} moonChart={!!m.meta.chandra_lagna} />
                   </div>
                 )}
+                {m.kind === "palm" && m.meta.palm && (
+                  <div className="mt-3 space-y-2 whitespace-normal">
+                    {m.meta.palm.annotated && (
+                      <img src={"data:image/png;base64," + m.meta.palm.annotated} alt={t("palmPreview")}
+                        className="w-full rounded-xl border border-bord" />
+                    )}
+                    {([["heart_line", t("palmHeart")], ["head_line", t("palmHead")], ["life_line", t("palmLife")],
+                       ["fate_line", t("palmFate")], ["mounts", t("palmMounts")], ["summary", t("palmSummary")]] as const)
+                      .filter(([key]) => m.meta.palm?.sections?.[key])
+                      .map(([key, label]) => (
+                        <details key={key} className="rounded-xl bg-bgsoft px-3 py-2 text-sm">
+                          <summary className="cursor-pointer font-medium text-accent">{label}</summary>
+                          <p className="mt-1.5 leading-relaxed">{m.meta.palm?.sections?.[key]}</p>
+                        </details>
+                      ))}
+                    <p className="text-xs text-muted">{t("palmInterpretive")}</p>
+                  </div>
+                )}
+                {m.kind === "palm_match" && m.meta.palm_match && (
+                  <div className="mt-3 space-y-2 whitespace-normal">
+                    {m.meta.palm_match.kundli_note && (
+                      <p className="rounded-xl bg-bgsoft px-3 py-2 text-sm text-muted">{m.meta.palm_match.kundli_note}</p>
+                    )}
+                    {([["emotional_bond", t("palmEmotional")], ["mental_harmony", t("palmMental")],
+                       ["life_path", t("palmLifePath")], ["challenges", t("palmChallenges")],
+                       ["guidance", t("palmGuidance")], ["summary", t("palmSummary")]] as const)
+                      .filter(([key]) => m.meta.palm_match?.sections?.[key])
+                      .map(([key, label]) => (
+                        <details key={key} className="rounded-xl bg-bgsoft px-3 py-2 text-sm">
+                          <summary className="cursor-pointer font-medium text-accent">{label}</summary>
+                          <p className="mt-1.5 leading-relaxed">{m.meta.palm_match?.sections?.[key]}</p>
+                        </details>
+                      ))}
+                    <p className="text-xs text-muted">{t("palmInterpretive")}</p>
+                  </div>
+                )}
 
               </div>
             </div>
@@ -441,6 +478,34 @@ export default function Chat() {
       )}
       <div className="border-t border-bord p-3">
         <div className="flex gap-2">
+          {me?.active_profile_id && <PalmScan profileId={me.active_profile_id} profiles={me.profiles}
+            disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || me.ai_processing_enabled === false}
+            onDone={result => {
+              // the traced overlay is returned once for immediate display; it is
+              // never stored server-side, so history shows the reading text only
+              const added = result.messages.map(x =>
+                x.kind === "palm" && result.annotated_image
+                  ? { ...x, meta: { ...x.meta, palm: { ...x.meta.palm, annotated: result.annotated_image } } }
+                  : x);
+              setCreditsRemaining(result.credits_remaining);
+              setMsgs(m => {
+                const ids = new Set(added.map(x => x.id));
+                return [...m.filter(x => !ids.has(x.id)), ...added];
+              });
+              // the scan count per profile changed — refresh the account snapshot
+              if (me.profiles) void api.me().then(setMe).catch(() => {});
+              setQuotaNotice("");
+            }}
+            onCompatDone={result => {
+              const added = result.messages;
+              setCreditsRemaining(result.credits_remaining);
+              setMsgs(m => {
+                const ids = new Set(added.map(x => x.id));
+                return [...m.filter(x => !ids.has(x.id)), ...added];
+              });
+              setQuotaNotice("");
+            }}
+            onError={message => setQuotaNotice(message)} />}
           <input value={input} onChange={e => setInput(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); } }}
             aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}

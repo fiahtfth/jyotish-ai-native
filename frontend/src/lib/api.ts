@@ -43,6 +43,10 @@ export type MsgMeta = {
     roles: { title: string; code?: string; matched: string[]; preferred: string[]; blockers: string[]; unknown: string[] }[];
   };
   report?: { domains?: { domain: string; analysis?: { classical?: ClassicalAudit } }[] };
+  palm?: { hand?: string; sections?: Record<string, string>; cv_status?: string;
+    annotated?: string };      // traced overlay, present only right after the scan — never stored server-side
+  palm_match?: { profile_ids?: number[]; names?: string[]; sections?: Record<string, string>; kundli_note?: string };
+  palm_upload?: boolean;
   expanded?: boolean;
   followup?: { id: number; options: string[]; question?: string; success_criteria?: string | null };
   card?: unknown;                  // core-engine answer card; shaped like components/AnswerCard Card
@@ -295,7 +299,7 @@ export const api = {
     req<{ followups_enabled: boolean }>("/api/predictions/followups", { method: "PUT", body: JSON.stringify({ enabled }) }),
 };
 
-export type ProfileItem = { id: number; display_name: string; relation: string; is_active: boolean; permission_confirmed: boolean };
+export type ProfileItem = { id: number; display_name: string; relation: string; is_active: boolean; permission_confirmed: boolean; has_palm?: boolean };
 
 type Window = { start_s: number; end_s: number; margin_before_s: number; margin_after_s: number; status: string; open_ended: boolean };
 type Dasha = { lords?: string[]; signs?: string[]; start: string; end: string };
@@ -418,6 +422,43 @@ export const apiExtra = {
     await failIfBad(r);
     await saveFile(await r.blob(), "kundli.pdf");
   },
+  // multipart — do NOT route through req(), which forces a JSON content-type
+  palmistry: async (image: Blob, profileId: number, hand: string, focus: string): Promise<PalmResult> => {
+    const form = new FormData();
+    form.append("image", image, "palm.jpg");
+    form.append("profile_id", String(profileId));
+    if (hand) form.append("hand", hand);
+    if (focus) form.append("focus", focus);
+    form.append("language", getLang());
+    const r = await fetch(API + "/api/palmistry", {
+      method: "POST", cache: "no-store", headers: authHeaders(), body: form,
+    });
+    await failIfBad(r);
+    return r.json();
+  },
+  palmCompatibility: (profileIdA: number, profileIdB: number) =>
+    req<PalmCompatResult>("/api/palmistry/compatibility", {
+      method: "POST",
+      body: JSON.stringify({ profile_id_a: profileIdA, profile_id_b: profileIdB, language: getLang() }),
+    }),
+};
+
+export type PalmCompatResult = {
+  reading: string;
+  sections: Record<string, string>;
+  kundli_note: string;
+  messages: Msg[];
+  credits_remaining: number;
+};
+
+export type PalmResult = {
+  reading: string;
+  sections: Record<string, string>;
+  annotated_image: string;       // base64 PNG with detected lines traced; shown once, never stored server-side
+  cv_quality?: { status?: string; warnings?: string[] };
+  free_scan: boolean;
+  messages: Msg[];
+  credits_remaining: number;
 };
 
 // ---- Simplified Home (GET /api/home) ----

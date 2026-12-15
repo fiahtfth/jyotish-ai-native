@@ -209,6 +209,25 @@ def practical_line(reply, lang):
     return bool(re.match(r"(?:Ask|Try|Consider|Check|Keep|Compare|Write|Review|Talk|Discuss|Prepare|Make|Take|List|Focus|Start|Share|Give|Set|Update|Spend)\b", reply, re.I))
 
 
+_REFINEMENT_FORBIDDEN = re.compile(
+    r"[\d\n\[\]?:;]|\b(?:will|won't|guarantee\w*|certainly|definitely|inevitably|"
+    r"today|tomorrow|next|soon|week|month|year|hoga|hogi|honge|milega|milegi|"
+    r"according to|chapter|verse|page|BPHS|Saravali|Phaladeepika|SKIP)\b|"
+    r"पक्क|ज़रूर|जरूर|गारंटी|होग|मिलेग|अगले|अगली|महीन|साल|अध्याय|"
+    + r"\b(?:in |by |after |before )may\b|\b(?:"
+    + "|".join(month for month in _MONTHS if month != "May") + r")\b|" + "|".join(_HI_MONTHS),
+    re.I,
+)
+
+
+def interpretive_line(reply):
+    """Accept a short explanation without a second forecast or numeric claim."""
+    reply = reply.strip()
+    return (len(reply) <= 240 and len(reply.split()) > 1
+            and not _REFINEMENT_FORBIDDEN.search(reply)
+            and not re.search(r"[.!।].+\S", reply))
+
+
 def explain(card, say):
     """Explain the saved calculation without making a second forecast."""
     status = card["sensitivity"]["status"]

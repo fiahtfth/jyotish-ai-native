@@ -6,9 +6,10 @@ handlers to avoid a circular import: main includes this router at the end).
 import base64
 import hashlib
 import io
+import json
 import logging
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
 import httpx
@@ -332,15 +333,55 @@ def personality_synthesize(body: PersonalitySynthesisIn,
 
 # ------------------------------------------------------------------ palmistry
 
+PALM_SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+
+
+def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: str,
+                        result: dict, quality: dict, free_scan: bool) -> list:
+    """Persist the analysis on the profile (never the photo) and append the
+    reading to the profile's conversation so it persists in chat history."""
+    sections = {key: result["sections"].get(key, "") for key in PALM_SECTION_KEYS}
+    record = {"hand": hand or "", "analyzed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "cv_status": quality.get("status", "unavailable"),
+              "summary": sections.get("summary", ""),
+              "sections": sections}
+    profile.palm_analysis = json.dumps(record, ensure_ascii=False)
+    conv = _main()._profile_conversation(db, profile)
+    user_text = "I'm sharing a photo of my palm for a palmistry reading."
+    if hand:
+        user_text = f"I'm sharing a photo of my {hand} palm for a palmistry reading."
+    if focus:
+        user_text += f" My question: {focus}"
+    user_msg = orchestrator._add_msg(db, conv, "user", user_text,
+                                     meta={"palm_upload": True})
+    assistant_msg = orchestrator._add_msg(
+        db, conv, "assistant", result["reading"], kind="palm",
+        meta={"palm": {"hand": hand or "", "sections": sections,
+                       "cv_status": record["cv_status"]},
+              "service_free": free_scan})
+    return [user_msg, assistant_msg]
+
+
+@router.post("/api/palmistry")
 def palmistry_reading(image: UploadFile = File(...),
+                      profile_id: int = Form(...),
                       hand: Optional[Literal["left", "right", "both"]] = Form(None),
                       focus: Optional[str] = Form(None),
-                      user: User = Depends(current_user)):
-    """Read a palm photograph with the user's consent and Gemini vision."""
+                      language: Optional[str] = Form(None),
+                      user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    """Read a palm photograph with the user's consent and Gemini vision.
+
+    The first scan per birth profile is free; re-scans cost reading credits.
+    The photograph itself is never stored — only the textual analysis."""
     _main()._require_ai_terms(user)
     if user.ai_withdrawn_at is not None or not user.llm_consent:
         raise HTTPException(403, "Enable AI processing in Privacy before requesting a palm reading.")
     _main()._rate_limit(user.id, "palmistry", 5, "slow down — too many palm readings")
+    profile = _usable_profile(db, user, profile_id)
+    conv = _main()._profile_conversation(db, profile)
+    if conv.state != "open":
+        raise HTTPException(409, "Finish setting up this birth profile in chat before a palm reading.")
     if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
     image_bytes = image.file.read(8 * 1024 * 1024 + 1)
@@ -387,22 +428,130 @@ def palmistry_reading(image: UploadFile = File(...),
         measurements, hand_geometry, overlay_b64, overlay_bytes = None, None, "", None
         quality = {"status": "unavailable", "warnings": []}
         log.warning("palm CV analysis failed, using vision only: %s", exc)
+    # The first scan per profile is free; re-scans cost a reading's credits.
+    # Check before the expensive vision call, charge only after it succeeds.
+    free_scan = not profile.palm_analysis
+    if not free_scan:
+        _main()._check_question_credits(db, user.id)
     try:
         result = providers.palm_reading(image_bytes, "image/jpeg", hand or "",
                                         focus or "", measurements=measurements,
                                         overlay_bytes=overlay_bytes, quality=quality,
-                                        hand_geometry=hand_geometry)
+                                        hand_geometry=hand_geometry,
+                                        language=language or "")
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))
     except httpx.HTTPError:
         raise HTTPException(502, "Palm reading failed — the model is unavailable right now.")
-    keys = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+    messages = _store_palm_reading(db, profile, hand or "", focus or "", result, quality, free_scan)
+    if not free_scan:
+        balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
+                   .populate_existing().with_for_update().one())
+        _main()._charge_question_credits(db, balance.user_id)
+    db.commit()
     return {"reading": result["reading"],
-            "sections": {key: result["sections"].get(key, "") for key in keys},
+            "sections": {key: result["sections"].get(key, "") for key in PALM_SECTION_KEYS},
             "annotated_image": overlay_b64,
             "measurements": measurements,
             "hand_geometry": hand_geometry,
-            "cv_quality": quality}
+            "cv_quality": quality,
+            "free_scan": free_scan,
+            "messages": [_main()._msg_out(m) for m in messages],
+            "credits_remaining": _main()._credits_remaining(db, user.id)}
+
+
+# ------------------------------------------------------------------ palm compatibility
+
+PALM_COMPAT_KEYS = ("emotional_bond", "mental_harmony", "life_path", "challenges", "guidance", "summary")
+
+
+class PalmCompatIn(BaseModel):
+    profile_id_a: int
+    profile_id_b: int
+    language: str = ""
+
+
+def _palm_record(profile: BirthProfile) -> dict | None:
+    if not profile.palm_analysis:
+        return None
+    try:
+        data = json.loads(profile.palm_analysis)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _kundli_note(db: Session, user: User, pa: BirthProfile, pb: BirthProfile) -> str:
+    """Compact ashtakoota context for the compatibility reading; empty on any failure."""
+    try:
+        out = matching.match(orchestrator.chart_facts(pa), orchestrator.chart_facts(pb))
+        total = out.get("adjusted_total") or out.get("total")
+        band = out.get("band") or {}
+        if total is None:
+            return ""
+        note = f"Ashtakoota compatibility {total}/36"
+        if isinstance(band, dict) and band.get("text"):
+            note += f" ({band['text']})"
+        unknown = [name for name, known in (("first", out.get("time_known", {}).get("groom")),
+                                            ("second", out.get("time_known", {}).get("bride"))) if not known]
+        if unknown:
+            note += "; birth time unknown for " + " and ".join(unknown) + " person, so the chart evidence is partial"
+        return note + "."
+    except Exception:
+        log.exception("kundli note for palm compatibility failed")
+        return ""
+
+
+@router.post("/api/palmistry/compatibility")
+def palmistry_compatibility(body: PalmCompatIn, user: User = Depends(current_user),
+                            db: Session = Depends(get_db)):
+    """Compatibility reading from the stored palm analyses of two profiles,
+    with the kundli ashtakoota as the primary frame. Costs reading credits."""
+    _main()._require_ai_terms(user)
+    if user.ai_withdrawn_at is not None or not user.llm_consent:
+        raise HTTPException(403, "Enable AI processing in Privacy before requesting a palm reading.")
+    _main()._rate_limit(user.id, "palmistry", 5, "slow down — too many palm readings")
+    if body.profile_id_a == body.profile_id_b:
+        raise HTTPException(422, "Choose two different profiles for a compatibility reading.")
+    pa = _usable_profile(db, user, body.profile_id_a)
+    pb = _usable_profile(db, user, body.profile_id_b)
+    analysis_a, analysis_b = _palm_record(pa), _palm_record(pb)
+    missing = [p.display_name or "profile" for p, rec in ((pa, analysis_a), (pb, analysis_b)) if not rec]
+    if missing:
+        raise HTTPException(409, "Scan the palm first for: " + ", ".join(missing) + ".")
+    active = _main()._active_profile(user)
+    if active is None:
+        raise HTTPException(409, "Open a conversation before a compatibility reading.")
+    conv = _main()._profile_conversation(db, active)
+    if conv.state != "open":
+        raise HTTPException(409, "Finish setting up this birth profile in chat before a compatibility reading.")
+    kundli_note = _kundli_note(db, user, pa, pb)
+    _main()._check_question_credits(db, user.id)
+    name_a = pa.display_name or "the first person"
+    name_b = pb.display_name or "the second person"
+    try:
+        result = providers.palm_compatibility(name_a, analysis_a, name_b, analysis_b,
+                                              kundli_note=kundli_note, language=body.language or "")
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
+    except httpx.HTTPError:
+        raise HTTPException(502, "Compatibility reading failed — the model is unavailable right now.")
+    user_text = f"How compatible are {name_a} and {name_b} by their palms?"
+    user_msg = orchestrator._add_msg(db, conv, "user", user_text, meta={"palm_compat_query": True})
+    assistant_msg = orchestrator._add_msg(
+        db, conv, "assistant", result["reading"], kind="palm_match",
+        meta={"palm_match": {"profile_ids": [pa.id, pb.id], "names": [name_a, name_b],
+                             "sections": {key: result["sections"].get(key, "") for key in PALM_COMPAT_KEYS},
+                             "kundli_note": kundli_note}})
+    balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
+               .populate_existing().with_for_update().one())
+    _main()._charge_question_credits(db, balance.user_id)
+    db.commit()
+    return {"reading": result["reading"],
+            "sections": {key: result["sections"].get(key, "") for key in PALM_COMPAT_KEYS},
+            "kundli_note": kundli_note,
+            "messages": [_main()._msg_out(m) for m in (user_msg, assistant_msg)],
+            "credits_remaining": _main()._credits_remaining(db, user.id)}
 
 
 # ------------------------------------------------------------------ report views

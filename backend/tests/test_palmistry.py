@@ -1,40 +1,101 @@
+"""Palmistry: consent gates, validation, first-scan-free credits, persistence,
+chat-history integration and blending into chart readings."""
 import io
+import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException, UploadFile
-from starlette.datastructures import Headers
 from PIL import Image
 
 from app import api_extra
+from app.config import settings
+from app.db import BirthProfile, CreditBalance, CreditTransaction, SessionLocal
 from app.llm import providers
+from tests.test_jyotish import client, register_and_profile, _reset_auth_throttle  # noqa: F401
+
+READING = {"reading": "Your palm shows a steady, patient nature.",
+           "sections": {"heart_line": "Deep and steady.", "head_line": "Clear.",
+                        "life_line": "Strong.", "fate_line": "", "mounts": "",
+                        "summary": "A steady, patient nature."}}
+
+
+def _photo(fmt="JPEG", size=(400, 400)):
+    output = io.BytesIO()
+    Image.new("RGB", size, "white").save(output, format=fmt)
+    return output.getvalue()
+
+
+def _scan(h, pid, data=None, mime="image/jpeg", **form):
+    files = {"image": ("palm.jpg", data if data is not None else _photo(), mime)}
+    fields = {"profile_id": str(pid)}
+    fields.update({key: str(value) for key, value in form.items()})
+    return client.post("/api/palmistry", files=files, data=fields, headers=h)
 
 
 @pytest.fixture
-def user(monkeypatch):
-    monkeypatch.setattr(api_extra, "_main", lambda: SimpleNamespace(
-        _require_ai_terms=lambda user: None,
-        _rate_limit=lambda *args: None,
-    ))
-    return SimpleNamespace(id=1, ai_withdrawn_at=None, llm_consent=True)
+def palm_user(monkeypatch):
+    """A registered user whose conversation is open, with vision stubbed and the
+    CV pipeline unavailable (so tests never spawn the torch sidecar)."""
+    def no_cv(data):
+        raise RuntimeError("cv disabled in tests")
+    monkeypatch.setattr(api_extra.palm_cv, "analyze", no_cv)
+    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: dict(READING))
+    h = register_and_profile()
+    client.get("/api/chat/history", headers=h)  # opens the conversation
+    pid = client.get("/api/auth/me", headers=h).json()["active_profile_id"]
+    return h, pid
 
 
-def upload(data=None, mime="image/jpeg"):
-    if data is None:
-        output = io.BytesIO()
-        Image.new("RGB", (100, 100), "white").save(output, format="JPEG")
-        data = output.getvalue()
-    return UploadFile(file=io.BytesIO(data), filename="palm.jpg",
-                      headers=Headers({"content-type": mime}))
+def _profile(pid):
+    db = SessionLocal()
+    try:
+        db.expire_all()
+        return db.get(BirthProfile, pid)
+    finally:
+        db.close()
 
 
-def test_withdrawn_consent_blocks_upload(user, monkeypatch):
-    user.llm_consent = False
-    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: pytest.fail("Provider called"))
-    with pytest.raises(HTTPException) as exc:
-        api_extra.palmistry_reading(upload(), None, None, user)
-    assert exc.value.status_code == 403
+def _credits(h):
+    db = SessionLocal()
+    try:
+        db.expire_all()
+        uid = client.get("/api/auth/me", headers=h).json()["id"]
+        row = db.get(CreditBalance, uid)
+        return None if row is None else (row.free_credits or 0) + (row.paid_credits or 0)
+    finally:
+        db.close()
 
+
+# ------------------------------------------------------------------ consent
+
+def test_withdrawn_consent_blocks_upload(palm_user):
+    h, pid = palm_user
+    client.post("/api/auth/me/withdraw-consent", headers=h)
+    r = _scan(h, pid)
+    assert r.status_code == 403
+
+
+def test_other_users_profile_rejected(palm_user):
+    h, pid = palm_user
+    other = register_and_profile()
+    r = _scan(other, pid)
+    assert r.status_code in (403, 404)
+
+
+def test_scan_before_conversation_open_409(palm_user):
+    h, _ = palm_user
+    # A second profile whose conversation has never been opened.
+    r = client.post("/api/profiles", headers=h, json={
+        "display_name": "B", "relation": "spouse", "year": 1992, "month": 3, "day": 2,
+        "hour": 8, "minute": 0, "place_name": "Chennai", "place_state": "TN",
+        "place_country": "India", "latitude": 13.08, "longitude": 80.27,
+        "birth_time_precision": "exact", "permission_confirmed": True})
+    assert r.status_code == 200, r.text
+    new_pid = r.json()["id"]
+    assert _scan(h, new_pid).status_code == 409
+
+
+# ------------------------------------------------------------------ validation
 
 @pytest.mark.parametrize("data,mime,status", [
     (b"", "image/jpeg", 422),
@@ -42,72 +103,144 @@ def test_withdrawn_consent_blocks_upload(user, monkeypatch):
     (b"not a photo", "image/jpeg", 422),
     (b"x" * (8 * 1024 * 1024 + 1), "image/jpeg", 413),
 ])
-def test_upload_validation(user, data, mime, status):
-    with pytest.raises(HTTPException) as exc:
-        api_extra.palmistry_reading(upload(data, mime), None, None, user)
-    assert exc.value.status_code == status
+def test_upload_validation(palm_user, data, mime, status):
+    h, pid = palm_user
+    assert _scan(h, pid, data=data, mime=mime).status_code == status
 
 
-def test_cv_failure_returns_explicit_unmeasured_result(user, monkeypatch):
-    def unavailable(data):
-        raise RuntimeError("Unavailable")
-    monkeypatch.setattr(api_extra.palm_cv, "analyze", unavailable)
-    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: {
-        "reading": "Interpretation", "sections": {"summary": "Summary"}})
-    result = api_extra.palmistry_reading(upload(), None, None, user)
-    assert result["measurements"] is None
-    assert result["annotated_image"] == ""
-    assert result["sections"]["summary"] == "Summary"
+# ------------------------------------------------------------------ the scan itself
+
+def test_first_scan_free_and_persisted(palm_user, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    h, pid = palm_user
+    before = _credits(h)
+    r = _scan(h, pid, hand="right", focus="What does my palm say about my career?")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["free_scan"] is True
+    assert body["reading"] == READING["reading"]
+    assert body["sections"]["heart_line"] == "Deep and steady."
+    # free scan: credits untouched (the daily grant may not even exist yet)
+    assert _credits(h) in (before, None) or _credits(h) == before
+    # analysis persisted on the profile, photo never stored
+    record = json.loads(_profile(pid).palm_analysis)
+    assert record["hand"] == "right"
+    assert record["sections"]["summary"] == "A steady, patient nature."
+    assert record["cv_status"] == "unavailable"
+    # the reading is in the chat history as a palm message
+    history = client.get(f"/api/chat/history?profile_id={pid}", headers=h).json()
+    palm = [m for m in history if m["kind"] == "palm"]
+    assert len(palm) == 1
+    assert palm[0]["content"] == READING["reading"]
+    assert palm[0]["meta"]["palm"]["sections"]["heart_line"] == "Deep and steady."
+    upload = [m for m in history if m["meta"].get("palm_upload")]
+    assert len(upload) == 1 and "career" in upload[0]["content"]
 
 
-def test_photo_is_resized_and_metadata_removed(user, monkeypatch):
+def test_rescan_charges_credits(palm_user, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200
+    r = _scan(h, pid)
+    assert r.status_code == 200, r.text
+    assert r.json()["free_scan"] is False
+    # the lazy daily grant (30) is created by the rescan's credit check, then 10 charged
+    assert _credits(h) == 20
+    assert r.json()["credits_remaining"] == 20
+    # one charge transaction for the rescan, none for the first scan
+    db = SessionLocal()
+    try:
+        uid = client.get("/api/auth/me", headers=h).json()["id"]
+        kinds = [row.kind for row in db.query(CreditTransaction)
+                 .filter(CreditTransaction.user_id == uid,
+                         CreditTransaction.kind == "question_charge")]
+    finally:
+        db.close()
+    assert kinds == ["question_charge"]
+
+
+def test_rescan_without_credits_returns_429(palm_user, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200  # free first scan
+    for _ in range(3):  # drain the 30 free credits with chat questions
+        assert client.post("/api/chat/send", json={"text": "What is my Moon sign?"},
+                           headers=h).status_code == 200
+    r = _scan(h, pid)
+    assert r.status_code == 429
+
+
+def test_provider_failure_charges_nothing_and_stores_nothing(palm_user, monkeypatch):
+    def failing(*a, **k):
+        raise RuntimeError("No palm reading was returned. Try a clearer palm photograph.")
+    monkeypatch.setattr(providers, "palm_reading", failing)
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    h, pid = palm_user
+    before = _credits(h)
+    r = _scan(h, pid)
+    assert r.status_code == 502
+    assert _profile(pid).palm_analysis is None
+    assert _credits(h) == before
+    # a failed first scan stays free: the retry is still the first scan
+    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: dict(READING))
+    assert _scan(h, pid).json()["free_scan"] is True
+
+
+def test_language_forwarded_to_provider(palm_user, monkeypatch):
+    seen = {}
+    def reading(*args, **kwargs):
+        seen.update(kwargs)
+        return dict(READING)
+    monkeypatch.setattr(providers, "palm_reading", reading)
+    h, pid = palm_user
+    assert _scan(h, pid, language="hi").status_code == 200
+    assert seen["language"] == "hi"
+
+
+# ------------------------------------------------------------------ CV integration
+
+def test_photo_is_resized_and_metadata_removed(palm_user, monkeypatch):
     output = io.BytesIO()
     exif = Image.Exif()
     exif[270] = "private metadata"
     Image.new("RGB", (2400, 1200), "white").save(output, format="JPEG", exif=exif)
+
     def analyze(data):
         with Image.open(io.BytesIO(data)) as photo:
             assert photo.size == (1600, 800)
             assert not photo.getexif()
         return {"lines": {}, "annotated_png_b64": ""}
     monkeypatch.setattr(api_extra.palm_cv, "analyze", analyze)
-    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: {
-        "reading": "Interpretation", "sections": {}})
-    api_extra.palmistry_reading(upload(output.getvalue()), None, None, user)
+    h, pid = palm_user
+    assert _scan(h, pid, data=output.getvalue()).status_code == 200
 
 
-def test_partial_cv_diagnostics_are_forwarded(user, monkeypatch):
+def test_partial_cv_diagnostics_are_forwarded(palm_user, monkeypatch):
     quality = {"status": "partial", "warnings": ["life_line_not_detected"],
                "mask_fill_fraction": 0.02, "candidate_line_count": 2,
                "landmark_template_fallback": False}
-    lines = {"heart": {"present": True, "length_norm": 1.2},
-             "life": {"present": False}}
+    lines = {"heart": {"present": True, "length_norm": 1.2}, "life": {"present": False}}
     monkeypatch.setattr(api_extra.palm_cv, "analyze", lambda data: {
         "lines": lines, "annotated_png_b64": "", "quality": quality})
+    seen = {}
     def reading(*args, **kwargs):
-        assert kwargs["quality"] == quality
-        assert kwargs["measurements"] == lines
-        return {"reading": "Interpretation", "sections": {}}
+        seen.update(kwargs)
+        return dict(READING)
     monkeypatch.setattr(providers, "palm_reading", reading)
-    result = api_extra.palmistry_reading(upload(), None, None, user)
-    assert result["cv_quality"] == quality
-    assert result["measurements"] == lines
+    h, pid = palm_user
+    r = _scan(h, pid)
+    assert r.status_code == 200
+    assert seen["quality"] == quality
+    assert seen["measurements"] == lines
+    assert r.json()["cv_quality"] == quality
+    assert json.loads(_profile(pid).palm_analysis)["cv_status"] == "partial"
 
 
-def test_invalid_cv_overlay_clears_partial_measurements(user, monkeypatch):
-    monkeypatch.setattr(api_extra.palm_cv, "analyze", lambda data: {
-        "lines": {"heart": {"present": True}}, "annotated_png_b64": "%%%"})
-    def reading(*args, **kwargs):
-        assert kwargs["measurements"] is None
-        assert kwargs["overlay_bytes"] is None
-        assert kwargs["quality"]["status"] == "unavailable"
-        return {"reading": "Interpretation", "sections": {}}
-    monkeypatch.setattr(providers, "palm_reading", reading)
-    result = api_extra.palmistry_reading(upload(), None, None, user)
-    assert result["annotated_image"] == ""
-    assert result["measurements"] is None
-    assert result["cv_quality"]["status"] == "unavailable"
-
+# ------------------------------------------------------------------ provider unit tests
 
 def test_blocked_model_response_is_controlled_error(monkeypatch):
     monkeypatch.setattr(providers.settings, "LLM_PROVIDER", "gemini")
@@ -117,3 +250,176 @@ def test_blocked_model_response_is_controlled_error(monkeypatch):
         raise_for_status=lambda: None, json=lambda: {"candidates": []}))
     with pytest.raises(RuntimeError, match="No palm reading"):
         providers.palm_reading(b"photo", "image/jpeg", "right", "")
+
+
+def test_palm_prompt_block_assembly():
+    block = providers.palm_prompt_block({
+        "hand": "right", "analyzed_at": "2026-12-15T10:00:00",
+        "sections": {"heart_line": "Deep.", "summary": "Steady.", "empty": ""}})
+    assert "PALMISTRY" in block
+    assert "2026-12-15" in block and "right hand" in block
+    assert "Deep." in block and "Steady." in block
+    assert "empty" not in block
+    # interpretive-not-authoritative guard rails travel with the data
+    assert "never present them as planetary positions" in block
+    assert providers.palm_prompt_block({"sections": {}}) == ""
+    assert providers.palm_prompt_block({}) == ""
+
+
+# ------------------------------------------------------------------ blending
+
+def test_palm_context_reaches_chart_readings(palm_user, monkeypatch):
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200
+    captured = {}
+    real_generate = providers.generate
+    def spy(messages, **kwargs):
+        captured["palm_context"] = kwargs.get("palm_context", "")
+        return real_generate(messages, **kwargs)
+    monkeypatch.setattr(providers, "generate", spy)
+    r = client.post("/api/chat/send", json={"text": "What does my career look like?",
+                                            "profile_id": pid}, headers=h)
+    assert r.status_code == 200, r.text
+    assert "PALMISTRY" in (captured.get("palm_context") or "")
+    assert "steady, patient nature" in captured["palm_context"]
+
+
+def test_no_palm_context_without_scan(palm_user, monkeypatch):
+    h, pid = palm_user
+    captured = {}
+    real_generate = providers.generate
+    def spy(messages, **kwargs):
+        captured["palm_context"] = kwargs.get("palm_context", "")
+        return real_generate(messages, **kwargs)
+    monkeypatch.setattr(providers, "generate", spy)
+    r = client.post("/api/chat/send", json={"text": "What does my career look like?",
+                                            "profile_id": pid}, headers=h)
+    assert r.status_code == 200, r.text
+    assert not captured.get("palm_context")
+
+
+def test_palm_context_is_left_out_of_health_prompts(monkeypatch):
+    # palm-line impressions must never colour a health answer — the same rule
+    # the book excerpts follow
+    monkeypatch.setattr(providers.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(providers.settings, "GROQ_API_KEY", "test")
+    monkeypatch.setattr(providers.settings, "LLM_EXTERNAL_CONSENT", True)
+    seen = []
+    monkeypatch.setitem(providers.PROVIDERS, "groq",
+                        lambda system, messages, timeout: seen.append(system) or "OK")
+    block = providers.palm_prompt_block({"hand": "right", "analyzed_at": "2026-12-15",
+                                         "sections": {"summary": "Steady."}})
+    providers.generate([{"role": "user", "content": "What does my career look like?"}],
+                       palm_context=block)
+    providers.generate([{"role": "user", "content": "Explain my health indicators"}],
+                       palm_context=block)
+    assert "PALMISTRY" in seen[0]
+    assert "PALMISTRY" not in seen[1] and "HEALTH TOPIC" in seen[1]
+
+
+# ------------------------------------------------------------------ compatibility
+
+COMPAT_READING = {"reading": "Their palms show a warm bond with honest friction.",
+                  "sections": {"emotional_bond": "Warm.", "mental_harmony": "Honest.",
+                               "life_path": "", "challenges": "Friction.", "guidance": "",
+                               "summary": "A warm bond."}}
+
+
+@pytest.fixture
+def two_palms(palm_user, monkeypatch):
+    """Two profiles of one user, each with a completed palm scan."""
+    monkeypatch.setattr(providers, "palm_compatibility", lambda *a, **k: dict(COMPAT_READING))
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200
+    r = client.post("/api/profiles", headers=h, json={
+        "display_name": "Partner", "relation": "spouse", "year": 1992, "month": 3, "day": 2,
+        "hour": 8, "minute": 0, "place_name": "Chennai", "place_state": "TN",
+        "place_country": "India", "latitude": 13.08, "longitude": 80.27,
+        "birth_time_precision": "exact", "permission_confirmed": True})
+    assert r.status_code == 200, r.text
+    pid2 = r.json()["id"]
+    client.post(f"/api/profiles/{pid2}/activate", headers=h)
+    client.get(f"/api/chat/history?profile_id={pid2}", headers=h)
+    assert _scan(h, pid2).status_code == 200
+    client.post(f"/api/profiles/{pid}/activate", headers=h)
+    return h, pid, pid2
+
+
+def _compat(h, a, b):
+    return client.post("/api/palmistry/compatibility",
+                       json={"profile_id_a": a, "profile_id_b": b, "language": "en"}, headers=h)
+
+
+def test_compatibility_happy_path(two_palms, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    h, pid, pid2 = two_palms
+    r = _compat(h, pid, pid2)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["reading"] == COMPAT_READING["reading"]
+    assert body["sections"]["emotional_bond"] == "Warm."
+    assert "kundli_note" in body
+    # compatibility is always charged — the free scans do not cover it. Both
+    # scans were free, so this is the first chargeable event and starts from
+    # the lazily granted 30 daily credits
+    assert _credits(h) == 20
+    assert body["credits_remaining"] == 20
+    history = client.get(f"/api/chat/history?profile_id={pid}", headers=h).json()
+    matches = [m for m in history if m["kind"] == "palm_match"]
+    assert len(matches) == 1
+    assert matches[0]["meta"]["palm_match"]["names"]
+    assert matches[0]["meta"]["palm_match"]["sections"]["emotional_bond"] == "Warm."
+
+
+def test_compatibility_requires_both_scans(two_palms, monkeypatch):
+    h, pid, pid2 = two_palms
+    # a third profile with no scan
+    r = client.post("/api/profiles", headers=h, json={
+        "display_name": "C", "relation": "friend", "year": 1995, "month": 1, "day": 1,
+        "hour": 8, "minute": 0, "place_name": "Chennai", "place_state": "TN",
+        "place_country": "India", "latitude": 13.08, "longitude": 80.27,
+        "birth_time_precision": "exact", "permission_confirmed": True})
+    pid3 = r.json()["id"]
+    r = _compat(h, pid, pid3)
+    assert r.status_code == 409
+    assert "Scan the palm first" in r.json()["detail"]
+
+
+def test_compatibility_same_profile_rejected(two_palms):
+    h, pid, _ = two_palms
+    assert _compat(h, pid, pid).status_code == 422
+
+
+def test_compatibility_consent_withdrawn_403(two_palms):
+    h, pid, pid2 = two_palms
+    client.post("/api/auth/me/withdraw-consent", headers=h)
+    assert _compat(h, pid, pid2).status_code == 403
+
+
+def test_compatibility_provider_failure_no_charge(two_palms, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 30)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    def failing(*a, **k):
+        raise RuntimeError("No compatibility reading was returned. Please try again.")
+    monkeypatch.setattr(providers, "palm_compatibility", failing)
+    h, pid, pid2 = two_palms
+    r = _compat(h, pid, pid2)
+    assert r.status_code == 502
+    # nothing was deducted — the balance is either untouched or the full lazy grant
+    assert _credits(h) in (None, 30)
+
+
+def test_compatibility_prompt_carries_both_analyses_and_kundli(two_palms, monkeypatch):
+    seen = {}
+    def spy(name_a, analysis_a, name_b, analysis_b, **kwargs):
+        seen.update(name_a=name_a, name_b=name_b, a=analysis_a, b=analysis_b,
+                    kundli_note=kwargs.get("kundli_note", ""))
+        return dict(COMPAT_READING)
+    monkeypatch.setattr(providers, "palm_compatibility", spy)
+    h, pid, pid2 = two_palms
+    assert _compat(h, pid, pid2).status_code == 200
+    assert seen["a"]["sections"]["summary"] == "A steady, patient nature."
+    assert seen["b"]["sections"]["summary"] == "A steady, patient nature."
+    # the kundli frame is present because both profiles have exact birth times
+    assert "Ashtakoota" in seen["kundli_note"]

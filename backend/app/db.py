@@ -122,6 +122,8 @@ class BirthProfile(Base):
     # core-engine chart check over the user's dated events:
     # None = not checked yet; good | partial | poor
     personal_fit = Column(String, nullable=True)
+    # palmistry reading summary (JSON text); null until the first palm scan. Never stores the photo.
+    palm_analysis = Column(Text, nullable=True)
     user = relationship("User", back_populates="profiles")
     conversations = relationship("Conversation", back_populates="profile",
                                  cascade="all, delete-orphan")

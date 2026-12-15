@@ -12,6 +12,8 @@ backend/.env
 backend/.venv
 backend/.venv-palm
 backend/jyotish.db
+# Private book index: licensing unverified, never ship it in an image.
+backend/data/astrology_books.db
 backend/tests
 backend/scripts
 backend/**/__pycache__

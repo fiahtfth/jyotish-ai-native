@@ -2,7 +2,6 @@
 
 Past-event checks and birth-time refinement are optional parts of a reading.
 """
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 import inspect
 import json
@@ -13,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..astro import forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
+from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
 from . import forecast_reply
@@ -30,10 +29,6 @@ from . import career, language, memory, retrospective, safety, services
 from . import context as dkp_context
 
 log = logging.getLogger(__name__)
-
-# Timing work runs alongside the topic-routing call when a domain+window guess
-# is already on the table.
-_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jyotish-timing")
 
 RECTIFY_STATES = ("rectify", "rectify_collect", "rectify_domain", "rectify_confirm")
 
@@ -1734,7 +1729,8 @@ def _last_user_text(history) -> str:
     return ""
 
 
-def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered, allow_external):
+def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered, allow_external,
+                       book_context=""):
     """Replies are concise unless the user asked for detail: one rewrite pass
     when the model ran long anyway."""
     if provider == "offline" or _LONG_READING.search(_last_user_text(history)):
@@ -1747,7 +1743,8 @@ def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, 
             ["Rewrite in 30–100 words in the client's language. Preserve the answer, dates, uncertainty, "
              "source attribution and one relevant chart clue. Keep the personal detail that matters. "
              "Remove repetition and unnecessary terminology."],
-            allow_external=allow_external, context_note=context_note, consultation_memory=remembered)
+            allow_external=allow_external, context_note=context_note, consultation_memory=remembered,
+            **_generate_extras(book_context=book_context or None))
     except Exception:
         log.exception("shorten pass failed")
         return reply
@@ -1816,7 +1813,7 @@ def _consultation_prose(reply, question):
 
 
 def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                        allow_external):
+                        allow_external, book_context=""):
     """A gist reply shows no calculation detail. One rewrite pass when the
     model leaks it anyway; sentence-drop scrub when no model is reachable."""
     question = _last_user_text(history)
@@ -1838,7 +1835,7 @@ def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note,
              "rest), no gate or pillar labels. A human astrologer would say 'Saturn is strong in your "
              "chart', not cite the measurement."],
             allow_external=allow_external, context_note=context_note,
-            consultation_memory=remembered)
+            consultation_memory=remembered, **_generate_extras(book_context=book_context or None))
         if prov != "offline" and cleaner and cleaner.strip():
             return cleaner
     except Exception:
@@ -1853,11 +1850,30 @@ def _generate_extras(**wanted) -> dict:
         params = inspect.signature(providers.generate).parameters
     except (TypeError, ValueError):
         return {}
-    return {k: v for k, v in wanted.items() if k in params and v is not None}
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return {k: v for k, v in wanted.items() if (accepts_kwargs or k in params) and v is not None}
+
+
+def _palm_context(profile) -> str:
+    """Assembled palmistry prompt block when this profile has a stored palm scan."""
+    raw = getattr(profile, "palm_analysis", None)
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    try:
+        return providers.palm_prompt_block(data)
+    except Exception:
+        log.exception("palm context assembly failed")
+        return ""
 
 
 def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=None, note="",
-                    routing_seconds=0, remembered=(), constrain=True, domain=None):
+                    routing_seconds=0, remembered=(), constrain=True, domain=None, book_context=""):
     """The model writes the reply; deterministic code supplies the computed
     facts and analysis and checks the result. Returns (reply, provider)."""
     if "current_vimshottari" not in facts:
@@ -1877,7 +1893,8 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         context_note += "\nThe client requested detail. Expand the relevant chart connections in plain language."
     if observation := memory.listening_note(providers._prompt_history(history)):
         context_note += "\n" + observation
-    extra = _generate_extras(domain=domain, birth=birth, today=today)
+    extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
+                             palm_context=_palm_context(profile) or None)
     reply, provider = providers.generate(
         history, facts=facts, analysis=analysis, context_note=context_note,
         # Wait for verification before sending any part of a reading to the client.
@@ -1886,9 +1903,9 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     if constrain and analysis and analysis.get("decision") and provider != "offline":
         reply = prediction.constrain_reply(reply, analysis, facts, history)
     reply = _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                               _external_ok(profile))
+                               _external_ok(profile), book_context)
     reply = _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                                _external_ok(profile))
+                                _external_ok(profile), book_context)
     if provider != "offline":
         reply = _consultation_prose(reply, _last_user_text(history))
         # reject/strip degrees, signs, nakshatras, dates, durations and
@@ -2461,6 +2478,30 @@ def _turn_feedback(conv) -> list[dict]:
     return [e for e in json.loads(last.meta_json or "{}").get(memory.KEY, []) if e.get("kind") == "feedback"]
 
 
+def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds):
+    """An optional qualification of an already issued forecast. No chart or digest rebuild."""
+    note = (_context_prefix(profile) + "The event and its dates are already rendered. Write only one "
+            "short sentence explaining a specific condition or limitation of that outlook in everyday "
+            "language. Use the supplied pillar evidence. No dates, new outcomes, guarantees, advice, "
+            "or citations. Return SKIP if the excerpts do not clarify this particular forecast.")
+    try:
+        # The evidence is already in analysis. Giving generate() raw chart facts here
+        # would also run its general chart digest (including fresh transit lookups).
+        line, provider = providers.generate(
+            history, analysis=analysis, context_note=note, book_context=book_context,
+            allow_external=_external_ok(profile), routing_seconds=routing_seconds)
+        if provider == "offline" or not forecast_reply.interpretive_line(line):
+            return ""
+        if prediction.find_reply_issues(line, analysis, facts, history):
+            return ""
+        if verify.verify_response(line, facts, {"grounding_text": json.dumps(analysis, default=str),
+                                               "citations_provided": False})["ok"]:
+            return line.strip()
+    except Exception:
+        log.exception("Optional four-pillar interpretation unavailable")
+    return ""
+
+
 def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, route=None, routing_seconds=0.0):
     t = text.lower()
     history = _conversation_history(conv)
@@ -2534,27 +2575,11 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     correction = bool(settings.DECIDER_ENABLED and active_domain and language.topic_correction(t))
     reuse_period = None
     domain_only = False
-    pending = None
     # Older two-stage router, used only when the structured turn router
     # was unavailable.
     if route is None and (unclear_topic or possible_event or correction) and not (
             varga or social or statement_only or (factual and not correction)):
         routing_started = time.monotonic()
-        # When a domain guess and a window already exist, run the timing engine
-        # while the understanding call is on the wire; the result is used only
-        # if routing keeps that domain+window.
-        guess_domain = domain or active_domain
-        guess_window = period or (prior_window if selected_prior_window else None)
-        guess_event = event or active_event or None
-        if guess_domain and guess_window:
-            try:
-                profile.milestones; profile.predictions; profile.calibrations
-                pending = (guess_domain, guess_window, guess_event,
-                           _POOL.submit(_precision_analysis, facts, birth, guess_domain,
-                                        *guess_window, profile, question=focus,
-                                        event=guess_event))
-            except Exception:
-                pending = None
         legacy = providers.route_topic(history, allow_external=_external_ok(profile),
                                        prior_domain=active_domain, prior_event=active_event.get("event_type"),
                                        has_period=selected_prior_window, use_fallback=bool(unclear_topic or possible_event))
@@ -2683,15 +2708,10 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         # An accepted domain-only correction must survive the engine's event
         # inference even if the original message names the rejected event.
         question_text = f"{domain} outlook" if domain_only else focus
-        if (pending is not None and domain == pending[0] and window == pending[1]
-                and (event or {}).get("event_type") == (pending[2] or {}).get("event_type")):
-            try:
-                analysis, _prec = pending[3].result()
-            except Exception:
-                log.exception("speculative analysis failed; recomputing")
-                analysis, _prec = _precision_analysis(facts, birth, domain, *window, profile, question=question_text, event=event)
-        else:
-            analysis, _prec = _precision_analysis(facts, birth, domain, *window, profile, question=question_text, event=event)
+        # Wait for the resolved event and window. A speculative run for a guessed
+        # topic could duplicate this work or compute an entirely different forecast.
+        analysis, _prec = _precision_analysis(facts, birth, domain, *window, profile,
+                                              question=question_text, event=event)
         analysis["period_requested"] = not default_used
         if default_used:
             analysis["default_window"] = True
@@ -2815,12 +2835,26 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     if statement_only or (route is not None and route.is_statement):
         notes.append("The latest message states a fact about the user's life; take it as true and respond to it "
                      "naturally.")
+    # Only a completed four-pillar prediction is eligible. Search once, then
+    # reuse the same passages for any edits to the prose.
+    book_context = ""
+    if (analysis and analysis.get("pillars") and settings.LLM_PROVIDER != "offline"
+            and _external_ok(profile) and not providers._health_relevant(history, analysis)):
+        book_context = book_library.prompt_context(analysis)
+    detail = ""
     if analysis and (analysis.get("decision") or {}).get("disposition") == "event_indicated":
         reply, provider = prediction.issued_reading(analysis), "computed"
+        if book_context:
+            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds)
+            if detail:
+                reply += "\n\n" + detail
     else:
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
-                                          remembered=remembered, domain=domain)
+                                          remembered=remembered, domain=domain, book_context=book_context)
+        if book_context and (provider == "offline" or not reply.strip()):
+            reply = providers.offline_response(history, facts, analysis)
+            provider = "computed"
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
     if on_delta and provider != "computed":
         for chunk in _reply_chunks(reply):
@@ -2834,6 +2868,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                    **({"vimshottari_lookup": {"lord": lord, "accident": False}} if referenced else {}),
                    **({"reading_domain": domain} if domain else {}),
                    **({"retrospective": retro["data"]} if retro else {}),
+                   **({"book_context_used": True} if detail or (book_context and provider != "computed") else {}),
                    **({"analysis": analysis, "requested_window": [d.isoformat() for d in window]} if analysis else {}),
                    **({"classical": career_audit} if career_audit else {}),
                    **({"career_match": prior["career_match"], "pending_domain": "career"}

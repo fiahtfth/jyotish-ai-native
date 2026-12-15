@@ -35,6 +35,21 @@ cd frontend && npm install && npm run build && npm run start -- --port 3000
 
 Open http://localhost:3000 — create an account, enter birth details (place autocomplete is offline), chat.
 
+### Book retrieval for four-pillar chat
+
+Off in production. It only runs on the four-pillar engine, production uses the default `core` engine, and the index is neither committed nor copied into the Docker image. Several books are modern translations, so confirm their licensing before sending excerpts to AI providers.
+
+To try it locally, set `JYOTISH_ENGINE=pillars` and leave `JYOTISH_CONVERGENCE_V2=false` in the backend environment. Without an engine override the application defaults to `core`. Build the private SQLite FTS5 index from the project root with Python 3.11+, Poppler and Tesseract installed.
+
+```bash
+cd backend
+.venv/bin/python scripts/index_astrology_books.py "$HOME/Downloads/Astrology Books"
+```
+
+Use `--tessdata PATH` with English, Hindi and Sanskrit language data for multilingual scans. Reuse the complete library folder on each run. The indexer removes entries for PDFs absent from that folder. The PDFs and `backend/data/astrology_books.db` stay outside version control.
+
+After the four-pillar decision, the chat service searches by topic, event and available method evidence. With consent, the configured model receives matching excerpts for interpretation. Only the original engine supplies the decision and timing. Health questions skip retrieval. If no passage matches, the existing reading path handles the question. The optional `book_context_used` message flag records when a reply used the additional context. It does not measure prediction accuracy.
+
 ### Environment
 
 | Var | Default | Purpose |
