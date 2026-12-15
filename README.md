@@ -37,7 +37,7 @@ Open http://localhost:3000 — create an account, enter birth details (place aut
 
 ### Book retrieval for four-pillar chat
 
-Off in production. It only runs on the four-pillar engine, production uses the default `core` engine, and the index is neither committed nor copied into the Docker image. Several books are modern translations, so confirm their licensing before sending excerpts to AI providers.
+Off in production. It only runs on the four-pillar engine, production uses the default `core` engine, and the index is neither committed nor copied into the Docker image.
 
 To try it locally, set `JYOTISH_ENGINE=pillars` and leave `JYOTISH_CONVERGENCE_V2=false` in the backend environment. Without an engine override the application defaults to `core`. Build the private SQLite FTS5 index from the project root with Python 3.11+, Poppler and Tesseract installed.
 
@@ -49,6 +49,12 @@ cd backend
 Use `--tessdata PATH` with English, Hindi and Sanskrit language data for multilingual scans. Reuse the complete library folder on each run. The indexer removes entries for PDFs absent from that folder. The PDFs and `backend/data/astrology_books.db` stay outside version control.
 
 After the four-pillar decision, the chat service searches by topic, event and available method evidence. With consent, the configured model receives matching excerpts for interpretation. Only the original engine supplies the decision and timing. Health questions skip retrieval. If no passage matches, the existing reading path handles the question. The optional `book_context_used` message flag records when a reply used the additional context. It does not measure prediction accuracy.
+
+### Palmistry
+
+Optional palm scanning in chat (the hand button by the input). The photo is resized, stripped of metadata and sent once to Google (Gemini) for the reading; it is never stored. The written reading is kept on the birth profile and woven into later chart readings as tentative, interpretive context — never as planetary facts. Palm impressions are excluded from health answers. The first scan per profile is free, re-scans cost credits. A compatibility reading compares two scanned palms with the ashtakoota as the primary frame.
+
+Production runs vision-only. The vendored CV pipeline (`backend/app/astro/palm`, line tracing and measurements) needs the 53 MB weights checkpoint (gitignored) and the `.venv-palm` sidecar (mediapipe has no Python 3.13 wheels); neither exists on Render, so it degrades gracefully to the vision reading without annotated overlay or measurements. To enable it locally, create `backend/.venv-palm` with Python 3.11/3.12, `pip install mediapipe torch opencv-contrib-python pillow scikit-image`, and place `checkpoint_aug_epoch70.pth` under `backend/app/astro/palm/weights/`.
 
 ### Environment
 
