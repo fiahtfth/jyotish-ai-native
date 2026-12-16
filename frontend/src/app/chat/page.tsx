@@ -5,7 +5,7 @@ import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
-import { api, apiExtra, ApiError, clearToken, errMsg, streamSend, token, type Me, type Msg, type ProfileItem } from "@/lib/api";
+import { api, apiExtra, ApiError, clearToken, errMsg, streamSend, StreamBroken, token, type Me, type Msg, type ProfileItem } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
 import { saveFile } from "@/lib/native";
@@ -33,6 +33,11 @@ export default function Chat() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [adding, setAdding] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [view, setView] = useState<"home" | "consult" | "readings">("consult");
+  const [palmRequest, setPalmRequest] = useState(0);
+  const [palmError, setPalmError] = useState("");
+  const [palmPending, setPalmPending] = useState(false);
+  const [retry, setRetry] = useState<{id: string; text: string; profile?: number; language: string} | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -67,7 +72,7 @@ export default function Chat() {
         if (disposed || version !== loadVersion.current || sending.current) return;
         const profileId = account.active_profile_id;
         if (loadedProfile.current !== profileId) {
-          setAdding(false); setLoading(true); setInput(""); setMsgs([]); setQuotaNotice("");
+          setAdding(false); setLoading(true); setInput(""); setMsgs([]); setQuotaNotice(""); setRetry(null); setPalmError("");
           settings.current?.close();
           loadedProfile.current = profileId;
         }
@@ -90,16 +95,18 @@ export default function Chat() {
     return () => { disposed = true; window.removeEventListener("focus", onFocus); };
   }, [router]);
 
-  useEffect(() => { if (msgs.length || busy) endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live, adding]);
+  useEffect(() => { if (msgs.length || busy) endRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }); }, [msgs, busy, live, adding, view]);
 
   function toggleDark() {
     localStorage.setItem("jyotish_dark", dark ? "0" : "1");
     darkSubs.forEach(cb => cb());
   }
 
-  async function send(text: string) {
+  async function send(text: string, retryId?: string) {
     text = text.trim();
     if (!text || !me?.has_profile || sending.current || loading || chatError || me.ai_terms_required) return;
+    const id = retryId || Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    setRetry(null);
     sending.current = true;
     ++loadVersion.current;
     setInput(""); setBusy(true); setChatError(""); setQuotaNotice("");
@@ -107,7 +114,7 @@ export default function Chat() {
     setMsgs(m => [...m, { id: optimisticId, role: "user", content: text, kind: "text", meta: {}, created_at: "" }]);
     try {
       setLive("");
-      const result = await streamSend(text, d => setLive(l => (l ?? "") + d), me?.active_profile_id);
+      const result = await streamSend(text, d => setLive(l => (l ?? "") + d), me?.active_profile_id, id);
       const added = result.messages;
       setCreditsRemaining(result.creditsRemaining);
       setMsgs(m => {
@@ -123,9 +130,14 @@ export default function Chat() {
         if (e.message.includes("midnight UTC")) setCreditsRemaining(0);
         setQuotaNotice(e.message);
       } else {
-        // A failed fetch may still have reached the server. Never automatically
-        // POST the same turn again; let the user reload the saved conversation.
-        setChatError(errMsg(e) || t("somethingWrong"));
+        setMsgs(m => m.filter(x => x.id !== optimisticId));
+        setInput(text);
+        if (e instanceof StreamBroken || e instanceof TypeError) {
+          setRetry({ id, text, profile: me.active_profile_id, language: lang });
+          setQuotaNotice(t("transportRetry"));
+        } else {
+          setChatError(errMsg(e) || t("somethingWrong"));
+        }
       }
     } finally {
       setLive(null); setBusy(false); sending.current = false;
@@ -233,6 +245,31 @@ export default function Chat() {
     setAdding(true);
   }
 
+  function draft(text: string) {
+    setView("consult");
+    settings.current?.close();
+    setRetry(null);
+    setInput(text);
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+
+  async function changePalm(remove: boolean) {
+    if (!active || palmPending || (remove && !confirm(t("palmRemoveConfirm")))) return;
+    setPalmPending(true);
+    setPalmError("");
+    try {
+      const result = remove ? await apiExtra.deletePalm(active.id)
+        : await apiExtra.setPalmUse(active.id, active.palm_enabled === false);
+      setMe(current => current && { ...current, profiles: current.profiles?.map(p =>
+        p.id === active.id ? { ...p, ...result } : p) });
+      if (remove) {
+        const history = await api.history(active.id);
+        setMsgs(Array.isArray(history) ? history : history.messages || []);
+      }
+    } catch (e) { setPalmError(errMsg(e)); }
+    finally { setPalmPending(false); }
+  }
+
   const setup = me && !me.ai_terms_required && !chatError && (!me.has_profile || adding);
   const price = me?.question_cost;
   const resetTime = new Date();
@@ -260,7 +297,7 @@ export default function Chat() {
         if (e.target === e.currentTarget) settings.current?.close();
       }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
         <div className="p-4 text-sm">
-          <div className="flex items-center justify-between gap-2 px-3 pb-3">
+          <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card px-3 pb-3">
             <div className="min-w-0">
               <h2 className="font-serif-astro text-xl">{t("accountSettings")}</h2>
               <p className="truncate text-muted">{me?.email}</p>
@@ -333,13 +370,66 @@ export default function Chat() {
         </div>
       )}
 
+      {me?.has_profile && !setup && <nav aria-label={t("navMain")} className="grid shrink-0 grid-cols-4 border-b border-bord bg-card px-1 text-center text-sm">
+        {([["home", "navHome"], ["consult", "navConsult"], ["readings", "navReadings"]] as const).map(([target, key]) =>
+          <button key={target} onClick={() => { setPalmRequest(0); setView(target); }} aria-current={view === target ? "page" : undefined}
+            className={"min-h-11 rounded-lg px-0.5 " + (view === target ? "font-semibold text-accent bg-accentsoft" : "text-muted")}>
+            {t(key)}
+          </button>)}
+        <button className="min-h-11 rounded-lg px-0.5 text-muted" aria-haspopup="dialog"
+          onClick={() => settings.current?.showModal()}>{t("navProfile")}</button>
+      </nav>}
+      {me?.has_profile && !setup && view === "home" && (
+        <main className="min-h-0 flex-1 overflow-y-auto p-4">
+          <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
+            note={balanceNote} onChoose={busy || me.ai_terms_required ? undefined : draft} />
+          <button className={action} onClick={() => setView("readings")}>{t("navReadings")}</button>
+        </main>
+      )}
+      {me?.active_profile_id && !setup && view === "readings" && (
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
+          <h1 className="mb-2 font-serif-astro text-2xl">{t("navReadings")}</h1>
+          <p className="mb-4 text-sm text-muted">{t("forName", { name: subject })}</p>
+          <div className="space-y-3">
+            <section className="rounded-2xl border border-bord bg-card p-3">
+              <h2 className="font-semibold">{t("readingKundali")}</h2>
+              <button className={action} disabled={busy} onClick={() => draft(t("readingKundaliPrompt"))}>{t("readingAskChart")}</button>
+            </section>
+            <section className="rounded-2xl border border-bord bg-card p-3">
+              <h2 className="font-semibold">{t("palmScan")}</h2>
+              <p className="text-sm text-muted">{t(active?.has_palm ? active.palm_enabled === false ? "palmPaused" : "palmSaved" : "palmNeedScan")}</p>
+              <button className={action} disabled={busy || palmPending || !!me.ai_terms_required || me.ai_processing_enabled === false}
+                onClick={() => { setView("consult"); setPalmRequest(x => x + 1); }}>{t(active?.has_palm ? "palmReplace" : "palmScanTab")}</button>
+              {active?.has_palm && <div className="flex flex-wrap gap-2">
+                <button className={action} disabled={palmPending} onClick={() => changePalm(false)}>
+                  {t(active.palm_enabled === false ? "palmEnable" : "palmDisable")}</button>
+                <button className={action} disabled={palmPending} onClick={() => changePalm(true)}>{t("palmRemove")}</button>
+              </div>}
+              {palmError && <p role="alert" className="mt-2 text-sm">{palmError}</p>}
+            </section>
+            <section className="rounded-2xl border border-bord bg-card">
+              <Numerology key={me.active_profile_id} id={me.active_profile_id} profiles={me.profiles || []} disabled={busy} />
+            </section>
+            <section className="rounded-2xl border border-bord bg-card p-3">
+              <h2 className="font-semibold">{t("readingCombined")}</h2>
+              <p className="text-sm text-muted">{t(active?.has_palm && active.palm_enabled !== false ? "combinedWithPalm" : "combinedWithoutPalm")}</p>
+              <button className={action} disabled={busy || !!me.ai_terms_required} onClick={() => draft(t("combinedPrompt"))}>{t("readingAskCombined")}</button>
+            </section>
+            <section className="rounded-2xl border border-bord bg-card p-3">
+              <h2 className="font-semibold">{t("readingCompatibility")}</h2>
+              <button className={action} disabled={busy} onClick={() => draft(t("readingCompatPrompt"))}>{t("readingAskCompatibility")}</button>
+            </section>
+            <section className="rounded-2xl border border-bord bg-card"><ForecastHistory key={me.active_profile_id} /></section>
+          </div>
+        </main>
+      )}
       {setup && me ? <BirthConversation key={me.id} accountName={me.display_name.trim()}
-        family={adding} cancel={() => setAdding(false)} /> : <>
+        family={adding} cancel={() => setAdding(false)} /> : view === "consult" && <>
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
         {!loading && !chatError && me && !msgs.length && (
           <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
-            note={price ? t("creditPrice", { count: String(price) }) + " " + balanceNote : ""}
+            note={balanceNote}
             onChoose={other || busy || me.ai_terms_required || input.trim() ? undefined : text => {
               setInput(text);
               composer.current?.focus();
@@ -457,7 +547,7 @@ export default function Chat() {
           </div>
         ) : busy && (
           <div className="flex"><div className="bg-card border border-bord rounded-2xl rounded-bl-sm px-4 py-3 text-muted text-sm">
-            <span className="animate-pulse">{t("thinking")}</span>
+            <span className="motion-safe:animate-pulse" role="status">{t("thinking")}</span>
           </div></div>
         )}
         {quotaNotice && (
@@ -490,8 +580,16 @@ export default function Chat() {
         </div>
       )}
       <div className="composer p-3">
+        {price != null && remaining != null && <p className="mb-1 px-1 text-xs text-muted">
+          {t("readingAllowance", { count: String(remaining) })} · {t("readingCost", { count: String(price) })} · {t("lookupFree")}
+        </p>}
+        {retry && retry.profile === me?.active_profile_id && retry.language === lang && input.trim() === retry.text && (
+          <button className="mb-1 min-h-11 px-2 text-sm text-accent underline" disabled={busy} onClick={() => send(retry.text, retry.id)}>
+            {t("retryTurn")}
+          </button>
+        )}
         <div className="flex gap-2">
-          {me?.active_profile_id && <PalmScan profileId={me.active_profile_id} profiles={me.profiles}
+          {me?.active_profile_id && <PalmScan key={me.active_profile_id} openRequest={palmRequest} price={price} profileId={me.active_profile_id} profiles={me.profiles}
             disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || me.ai_processing_enabled === false}
             onDone={result => {
               // the traced overlay is returned once for immediate display; it is
@@ -519,12 +617,12 @@ export default function Chat() {
               setQuotaNotice("");
             }}
             onError={message => setQuotaNotice(message)} />}
-          <input ref={composer} value={input} onChange={e => setInput(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); } }}
+          <input ref={composer} value={input} onChange={e => { setInput(e.target.value); setRetry(null); }}
+            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (!retry || retry.language !== lang || retry.text !== input.trim()) void send(input); } }}
             aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}
             placeholder={t("askPh")}
             className="flex-1 min-w-0 border border-bord rounded-full px-4 py-2.5 bg-transparent text-[15px] outline-none focus:border-accent" />
-          <button onClick={() => send(input)} disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || !input.trim()}
+          <button onClick={() => send(input)} disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || (retry?.language === lang && retry.text === input.trim()) || !input.trim()}
             aria-label={t("send")} title={t("send")} className="send bg-accent text-white rounded-full size-11 shrink-0">
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         </div>

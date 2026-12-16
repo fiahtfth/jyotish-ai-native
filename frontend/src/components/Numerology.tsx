@@ -118,8 +118,12 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
         {line(hi ? "वर्ष" : "Year", report.cycles.year)}{line(hi ? "महीना" : "Month", report.cycles.month)}{line(hi ? "दिन" : "Day", report.cycles.day)}
       </section>
       <section><h4 className="font-semibold">Lo Shu</h4>
-        <div className="grid grid-cols-3 gap-1 my-2">{report.grid.flat().map((cell, i) =>
-          <div key={i} className="rounded-lg p-2 text-center text-accent bg-accentsoft break-all">{cell || "—"}</div>)}</div>
+        <table aria-label="Lo Shu" className="my-2 w-full table-fixed border-separate border-spacing-1">
+          <tbody>{report.grid.map((row, r) => <tr key={r}>{row.map((cell, col) =>
+            <td key={col} className="rounded-lg p-2 text-center text-accent bg-accentsoft break-all">
+              {cell || <><span aria-hidden="true">—</span><span className="sr-only">{hi ? "खाली" : "Empty"}</span></>}
+            </td>)}</tr>)}</tbody>
+        </table>
         <p>{hi ? "अनुपस्थित" : "Missing"} · {report.missing.join(", ") || "—"}</p>
         <p>{hi ? "दोहराए गए" : "Repeated"} · {counts(report.repeated)}</p>
       </section>
@@ -138,6 +142,11 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
           <p>{report.name.chaldean.root === report.target ? (hi ? "लक्ष्य पहले से मिलता है।" : "Your spelling already matches.")
             : (hi ? "एक बदलाव से मेल नहीं मिला।" : "No match from a single letter repetition or removal of a double letter.")}</p>}
       </details>}
+      <details><summary className="cursor-pointer text-accent">{hi ? "मास्टर अंक और कर्म ऋण" : "Master numbers and karmic debt"}</summary>
+        <p className="mt-2 text-sm text-muted">{hi
+          ? "ये अंक कम करने के दौरान दिखने वाले पारंपरिक नाम हैं। इनसे आपके चरित्र या भविष्य का फैसला नहीं होता।"
+          : "These are traditional labels for numbers that appear during reduction. They describe symbolic themes and do not determine character or future events."}</p>
+      </details>
       {!hi && <details><summary className="cursor-pointer text-accent">How to read these numbers</summary>
         {report.notes.map(note => <p key={note} className="mt-2">{note}</p>)}</details>}
       <p className="text-xs text-muted">{hi ? "ये प्रतीकात्मक संकेत हैं। नाम बदलना ज़रूरी नहीं है।" : "These are symbolic themes. Spelling changes are optional and cannot guarantee results."}</p>

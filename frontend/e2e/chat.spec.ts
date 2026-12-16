@@ -22,19 +22,33 @@ test("shows a history failure and offers recovery", async ({ page }) => {
   await expect(page.getByPlaceholder(/ask anything/i)).toBeDisabled();
 });
 
-test("a broken stream never resends the turn", async ({ page }) => {
+test("a broken stream retries only on request with the same turn ID", async ({ page }) => {
   await page.route("**/api/chat/history", route => route.fulfill({ json: [message(1, "assistant", "Welcome")] }));
-  let streamCalls = 0;
+  const turnIds: string[] = [];
   let sendCalls = 0;
-  await page.route("**/api/chat/stream", route => { streamCalls++; return route.abort("failed"); });
+  await page.route("**/api/chat/stream", route => {
+    turnIds.push(route.request().postDataJSON().turn_id);
+    if (turnIds.length === 1) return route.abort("failed");
+    return route.fulfill({ contentType: "text/event-stream", body:
+      `data: ${JSON.stringify({ type: "done", messages: [message(2, "user", "Tell me about my Moon"), message(3, "assistant", "Saved reply")] })}
+
+`,
+    });
+  });
   await page.route("**/api/chat/send", route => { sendCalls++; return route.fulfill({ json: [] }); });
   await page.goto("/chat");
   await expect(page.getByText("Welcome", { exact: true })).toBeVisible();
   await page.getByPlaceholder(/ask anything/i).fill("Tell me about my Moon");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Reload conversation" })).toBeVisible();
-  expect(streamCalls).toBe(1);
+  const retry = page.getByRole("button", { name: "Retry this question" });
+  await expect(retry).toBeVisible();
+  expect(turnIds).toHaveLength(1);
   expect(sendCalls).toBe(0);
+  await retry.click();
+  await expect(page.getByText("Saved reply", { exact: true })).toBeVisible();
+  expect(turnIds).toHaveLength(2);
+  expect(turnIds[0]).toBeTruthy();
+  expect(turnIds[1]).toBe(turnIds[0]);
   await expect(page.getByText("Tell me about my Moon", { exact: true })).toHaveCount(1);
 });
 

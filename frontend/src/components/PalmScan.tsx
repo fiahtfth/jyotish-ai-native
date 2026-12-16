@@ -9,10 +9,12 @@ import { useI18n } from "@/lib/i18n";
 // file picker stays as fallback and for devices without camera access.
 const GUIDE_RATIO = 0.78; // width/height of the palm guide frame
 
-export default function PalmScan({ profileId, profiles, disabled, onDone, onCompatDone, onError }: {
+export default function PalmScan({ profileId, profiles, disabled, openRequest, price, onDone, onCompatDone, onError }: {
   profileId: number;
   profiles?: ProfileItem[];
   disabled?: boolean;
+  openRequest?: number;
+  price?: number;
   onDone: (result: PalmResult) => void;
   onCompatDone?: (result: PalmCompatResult) => void;
   onError: (message: string) => void;
@@ -20,10 +22,15 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
   const { t, lang } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const captureInput = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const request = useRef(0);
+  const lastOpen = useRef(0);
+  const previewUrl = useRef("");
   const stream = useRef<MediaStream | null>(null);
   const [mode, setMode] = useState<"scan" | "compat">("scan");
-  const [camera, setCamera] = useState<"off" | "starting" | "live" | "denied">("off");
+  const [camera, setCamera] = useState<"off" | "starting" | "live">("off");
+  const [cameraIssue, setCameraIssue] = useState<"permission" | "missing" | "busy" | "unsupported" | "other" | null>(null);
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [preview, setPreview] = useState("");
   const [hand, setHand] = useState<"right" | "left">("right");
@@ -34,13 +41,24 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
   const [compatB, setCompatB] = useState<number>(0);
 
   function stopCamera() {
+    request.current++;
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     setCamera("off");
   }
 
   // the stream must never outlive the dialog
-  useEffect(() => () => stopCamera(), []);
+  useEffect(() => () => {
+    request.current++;
+    stream.current?.getTracks().forEach(track => track.stop());
+    if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+  }, []);
+
+  useEffect(() => {
+    if (!openRequest || openRequest === lastOpen.current) return;
+    lastOpen.current = openRequest;
+    if (!disabled && !dialog.current?.open) dialog.current?.showModal();
+  }, [openRequest, disabled]);
 
   // the video element only exists once camera === "live", so the stream is
   // attached here after it mounts — attaching in startCamera races the render
@@ -53,18 +71,36 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
   }, [camera]);
 
   async function startCamera() {
-    if (!navigator.mediaDevices?.getUserMedia) { setCamera("denied"); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { setCameraIssue("unsupported"); return; }
+    const attempt = ++request.current;
+    setCameraIssue(null);
     setCamera("starting");
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
       });
+      if (attempt !== request.current || !dialog.current?.open) {
+        media.getTracks().forEach(track => track.stop());
+        return;
+      }
       stream.current = media;
       setCamera("live");
-    } catch {
-      setCamera("denied");
+    } catch (err) {
+      if (attempt !== request.current) return;
+      const name = err instanceof DOMException ? err.name : "";
+      setCamera("off");
+      setCameraIssue(name === "NotAllowedError" || name === "SecurityError" ? "permission"
+        : name === "NotFoundError" || name === "OverconstrainedError" ? "missing"
+        : name === "NotReadableError" || name === "AbortError" ? "busy" : "other");
     }
+  }
+
+  function displayPhoto(file: Blob | null) {
+    if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+    previewUrl.current = file ? URL.createObjectURL(file) : "";
+    setPreview(previewUrl.current);
+    setPhoto(file);
   }
 
   function pick(file: File | null) {
@@ -73,10 +109,10 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
       setError(t("palmBadType"));
       return;
     }
+    stopCamera();
     setError("");
-    setPhoto(file);
-    if (preview) URL.revokeObjectURL(preview);
-    setPreview(URL.createObjectURL(file));
+    setCameraIssue(null);
+    displayPhoto(file);
   }
 
   function capture() {
@@ -90,25 +126,21 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
     canvas.width = Math.round(cw); canvas.height = Math.round(ch);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    // the viewfinder is mirrored for the user; unmirror the capture
-    ctx.translate(canvas.width, 0);
-    ctx.scale(-1, 1);
+    // Copy the sensor image directly. The rear viewfinder uses the same orientation.
     ctx.drawImage(v, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, canvas.width, canvas.height);
+    const attempt = request.current;
     canvas.toBlob(blob => {
-      if (!blob) return;
+      if (!blob || attempt !== request.current || !dialog.current?.open) return;
       stopCamera();
       setError("");
-      setPhoto(blob);
-      if (preview) URL.revokeObjectURL(preview);
-      setPreview(URL.createObjectURL(blob));
+      displayPhoto(blob);
     }, "image/jpeg", 0.92);
   }
 
   function reset() {
     stopCamera();
-    setPhoto(null);
-    if (preview) URL.revokeObjectURL(preview);
-    setPreview("");
+    displayPhoto(null);
+    setCameraIssue(null);
     setFocus("");
     setError("");
   }
@@ -154,9 +186,19 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
     } finally { setBusy(false); }
   }
 
-  const scanned = (profiles ?? []).filter(p => p.has_palm);
+  const permitted = (profiles ?? []).filter(p => p.relation === "self" || p.permission_confirmed);
+  const scanned = permitted.filter(p => p.has_palm && p.palm_enabled !== false);
+  const profile = permitted.find(p => p.id === profileId);
+  const firstScan = !(profile?.palm_scan_used ?? profile?.has_palm);
+  const cameraMessages = {
+    permission: t("cameraPermission"),
+    missing: t("cameraMissing"),
+    busy: t("cameraBusy"),
+    unsupported: t("cameraUnsupported"),
+    other: t("palmNoCamera"),
+  };
   const profileLabel = (p: ProfileItem) =>
-    (p.display_name.trim() || (p.relation === "self" ? t("selfLabel") : p.relation)) + (p.has_palm ? "" : " — " + t("palmNeedScan"));
+    (p.display_name.trim() || (p.relation === "self" ? t("selfLabel") : p.relation)) + (p.palm_enabled === false ? " · " + t("palmPaused") : p.has_palm ? "" : " · " + t("palmNeedScan"));
   const compatReady = compatA && compatB && compatA !== compatB
     && scanned.some(p => p.id === compatA) && scanned.some(p => p.id === compatB);
 
@@ -170,21 +212,22 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
         <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-13 4l-3-6a1.6 1.6 0 0 1 3-1l2 3m1 2q1-4 6-4"/>
       </svg>
     </button>
-    <dialog ref={dialog} aria-label={t("palmScan")} onClick={e => {
-      if (e.target === e.currentTarget) { dialog.current?.close(); reset(); }
-    }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
+    <dialog ref={dialog} aria-label={t("palmScan")} onClose={reset} onCancel={e => { if (busy) e.preventDefault(); }}
+      onClick={e => {
+        if (!busy && e.target === e.currentTarget) dialog.current?.close();
+      }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
       <div className="p-4">
-        <div className="flex items-center justify-between gap-2 pb-2">
+        <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card pb-2">
           <h2 className="font-serif-astro text-xl">{t("palmScan")}</h2>
           <button className="size-10 text-xl" aria-label={t("dismiss")} disabled={busy}
-            onClick={() => { dialog.current?.close(); reset(); }}>×</button>
+            onClick={() => dialog.current?.close()}>×</button>
         </div>
-        {(profiles ?? []).length > 1 && (
-          <div className="flex gap-2 pb-3 text-sm" role="tablist">
-            <button role="tab" aria-selected={mode === "scan"} onClick={() => setMode("scan")}
+        {permitted.length > 1 && (
+          <div className="flex gap-2 pb-3 text-sm" role="group" aria-label={t("palmScan")}>
+            <button aria-pressed={mode === "scan"} onClick={() => setMode("scan")}
               className={"flex-1 rounded-lg border px-2 py-1.5 " + (mode === "scan" ? "border-accent bg-accentsoft text-accent" : "border-bord text-muted")}>
               {t("palmScanTab")}</button>
-            <button role="tab" aria-selected={mode === "compat"} onClick={() => setMode("compat")}
+            <button aria-pressed={mode === "compat"} onClick={() => { stopCamera(); setMode("compat"); }}
               className={"flex-1 rounded-lg border px-2 py-1.5 " + (mode === "compat" ? "border-accent bg-accentsoft text-accent" : "border-bord text-muted")}>
               {t("palmCompatTab")}</button>
           </div>
@@ -197,7 +240,7 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
                 <div key={key} className="pb-2">
                   <div className="pb-1 text-sm text-muted">{label}</div>
                   <div className="flex flex-wrap gap-1.5">
-                    {(profiles ?? []).map(p => (
+                    {permitted.map(p => (
                       <button key={p.id} aria-pressed={value === p.id} disabled={busy}
                         onClick={() => setter(value === p.id ? 0 : p.id)}
                         className={"rounded-lg border px-2.5 py-1.5 text-sm disabled:opacity-50 "
@@ -211,6 +254,7 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
               ))}
             {compatA > 0 && compatA === compatB && <p className="pb-1 text-sm text-red-500">{t("palmTwoPeople")}</p>}
             {error && <p role="alert" className="pt-1 text-sm text-red-500">{error}</p>}
+            {price != null && <p className="text-sm text-muted">{t("readingCost", { count: String(price) })}</p>}
             <button onClick={submitCompat} disabled={!compatReady || busy}
               className="mt-2 w-full rounded-xl bg-[#a5551b] px-4 py-3 font-medium text-white disabled:opacity-40 dark:bg-[#e5a45b] dark:text-[#2b1809]">
               {busy ? t("palmCompatReading") : t("palmCompatRead")}
@@ -221,7 +265,7 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
 
         {camera === "live" ? (
           <div className={frame}>
-            <video ref={video} playsInline muted className="w-full -scale-x-100" />
+            <video ref={video} playsInline muted className="w-full" />
             {/* hand-placement guide: palm-shaped frame the user fits their hand into */}
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="flex items-center justify-center rounded-[45%] border-2 border-dashed border-white/80 bg-white/5"
@@ -239,7 +283,7 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
           <div className="flex h-40 w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-bord text-muted">
             <span className="text-3xl">✋</span>
             <div className="flex gap-2">
-              {camera !== "denied" && (
+              {cameraIssue !== "unsupported" && (
                 <button onClick={startCamera} disabled={busy || camera === "starting"}
                   className="rounded-xl border border-bord px-3 py-2 text-sm text-accent hover:border-accent disabled:opacity-50">
                   {camera === "starting" ? "…" : t("palmUseCamera")}
@@ -250,15 +294,15 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
                 {t("palmTakePhoto")}
               </button>
             </div>
-            {camera === "denied" && <span className="px-4 text-center text-xs">{t("palmNoCamera")}</span>}
+            {cameraIssue && <span role="status" className="px-4 text-center text-xs">{cameraMessages[cameraIssue]}</span>}
           </div>
         )}
         <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp"
           className="hidden" onChange={e => { pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
         {photo && !busy && camera !== "live" && (
           <div className="mt-2 flex gap-4 text-sm">
-            {camera !== "denied" && (
-              <button onClick={() => { setPhoto(null); setPreview(""); startCamera(); }}
+            {cameraIssue !== "unsupported" && (
+              <button onClick={startCamera} disabled={camera === "starting"}
                 className="text-accent underline">{t("palmRetakeCamera")}</button>
             )}
             <button onClick={() => fileInput.current?.click()}
@@ -266,12 +310,16 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
           </div>
         )}
 
+        {cameraIssue && <button onClick={() => captureInput.current?.click()} className="mt-2 min-h-11 text-sm text-accent underline">{t("cameraDevice")}</button>}
+        <input ref={captureInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+          className="hidden" onChange={e => { pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+        {preview && cameraIssue && <p role="status" className="mt-2 text-sm">{cameraMessages[cameraIssue]}</p>}
         <div className="mt-3">
           <div className="pb-1.5 text-sm text-muted">{t("palmWhichHand")}</div>
           <div className="flex gap-2">
             <button aria-pressed={hand === "right"} disabled={busy} onClick={() => setHand("right")}
               className={choice + (hand === "right" ? "border-accent bg-accentsoft text-accent" : "border-bord")}>
-              {lang === "hi" ? "दायाँ (प्रधान)" : "Right (dominant)"}</button>
+              {lang === "hi" ? "दायाँ" : "Right"}</button>
             <button aria-pressed={hand === "left"} disabled={busy} onClick={() => setHand("left")}
               className={choice + (hand === "left" ? "border-accent bg-accentsoft text-accent" : "border-bord")}>
               {lang === "hi" ? "बायाँ" : "Left"}</button>
@@ -282,9 +330,10 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
           placeholder={t("palmFocusPh")} aria-label={t("palmFocusPh")}
           className="mt-3 w-full rounded-xl border border-bord bg-transparent px-3 py-2.5 text-sm outline-none focus:border-accent" />
         {error && <p role="alert" className="pt-2 text-sm text-red-500">{error}</p>}
-        <button onClick={submit} disabled={!photo || busy}
+        <p className="pt-3 text-sm text-muted">{firstScan ? t("palmFirstFree") : price != null ? t("readingCost", { count: String(price) }) : ""}</p>
+        <button onClick={submit} disabled={!photo || busy || camera !== "off"}
           className="mt-3 w-full rounded-xl bg-[#a5551b] px-4 py-3 font-medium text-white disabled:opacity-40 dark:bg-[#e5a45b] dark:text-[#2b1809]">
-          {busy ? t("palmReading") : t("palmRead")}
+          {busy ? t("palmReading") : profile?.has_palm ? t("palmReplace") : t("palmRead")}
         </button>
         <p className="pt-2 text-xs text-muted">{t("palmPhotoNote")}</p>
         </>}

@@ -33,9 +33,9 @@ function ResetForm() {
       ) : (
         <>
           <input value={pw} onChange={e => setPw(e.target.value)} type="password" required autoComplete="new-password"
-            placeholder={t("newPassword")} className={inp} />
+            aria-label={t("newPassword")} placeholder={t("newPassword")} className={inp} />
           <input value={pw2} onChange={e => setPw2(e.target.value)} type="password" required autoComplete="new-password"
-            placeholder={t("confirmPassword")} className={inp} />
+            aria-label={t("confirmPassword")} placeholder={t("confirmPassword")} className={inp} />
           {err && <div className="text-red-500 text-sm" role="alert">{err}</div>}
           <button disabled={busy} className="w-full bg-accent text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {busy ? "…" : t("setPassword")}

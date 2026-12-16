@@ -19,8 +19,7 @@ export default function Login() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Password reset needs outgoing email; the link is hidden while the server has none.
-  const [canReset, setCanReset] = useState(true);
+  const [canReset, setCanReset] = useState<boolean | null>(null);
 
   useEffect(() => { if (token()) router.replace("/chat"); }, [router]);
   useEffect(() => { api.health().then(h => setCanReset(h.features?.email !== false)).catch(() => {}); }, []);
@@ -59,9 +58,9 @@ export default function Login() {
             <input value={name} onChange={e => setName(e.target.value)} aria-label={t("yourName")} placeholder={t("yourName")} required
               className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
           )}
-          <input value={email} onChange={e => setEmail(e.target.value)} type="email" aria-label={t("email")} placeholder={t("email")} required
+          <input value={email} onChange={e => setEmail(e.target.value)} type="email" autoComplete="email" aria-label={t("email")} placeholder={t("email")} required
             className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
-          <input value={password} onChange={e => setPassword(e.target.value)} type="password" aria-label={t("password")} placeholder={t("password")} required
+          <input value={password} onChange={e => setPassword(e.target.value)} type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} aria-label={t("password")} placeholder={t("password")} required
             className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
           {mode === "register" && (
             <ServiceAgreement checked={agreed} onChange={setAgreed} />
@@ -77,8 +76,8 @@ export default function Login() {
             className="w-full bg-accent text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {busy ? "…" : mode === "login" ? t("signIn") : t("createAccount")}
           </button>
-          {mode === "login" && canReset && (
-            <div className="text-center text-xs"><Link href="/forgot" className="underline text-muted">{t("forgotLink")}</Link></div>
+          {mode === "login" && (
+            <div className="text-center text-xs text-muted">{canReset === false ? <p>{t("recoveryUnavailable")} <Link className="underline" href="/privacy">{t("privacy")}</Link></p> : <Link href="/forgot" className="underline">{t("forgotLink")}</Link>}</div>
           )}
         </form>
         <div className="text-center text-xs text-muted mt-6">

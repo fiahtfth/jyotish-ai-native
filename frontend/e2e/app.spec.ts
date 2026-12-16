@@ -41,7 +41,7 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   const profiles = page.getByText("Family profiles", { exact: true });
   await page.waitForURL(/\/chat/);
   await expect(page.getByText(/Namaste, E2E Tester/)).toBeVisible();
-  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   const box = page.getByPlaceholder(/ask anything/i);
   await expect(page.getByText(/10 credits per reading/).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /voice|microphone|dictate/i })).toHaveCount(0);
