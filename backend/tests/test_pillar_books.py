@@ -112,3 +112,42 @@ def test_one_analysis_one_lookup_and_locked_decision(
     stored = client.get("/api/predictions", headers=h).json()["predictions"][0]
     assert stored["snapshot"]["analysis"]["decision"] == frozen[0]
     assert stored["snapshot"]["reply"] == out["content"]
+
+
+@pytest.mark.parametrize("with_books", [True, False])
+def test_saved_palm_refines_issued_event_without_retiming(library, monkeypatch, with_books):
+    import json
+    from app.db import BirthProfile, SessionLocal
+    monkeypatch.setattr(settings, "ENGINE", "pillars")
+    monkeypatch.setattr(chat, "_today_at", lambda birth: date(2026, 12, 15))
+    h = register_and_profile()
+    _open_calibrated(h)
+    pid = client.get("/api/auth/me", headers=h).json()["active_profile_id"]
+    with SessionLocal() as db:
+        db.get(BirthProfile, pid).palm_analysis = json.dumps(
+            {"hand": "left", "sections": {"head_line": "A long, clear line."}})
+        db.commit()
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(providers, "_classify", lambda *a, **kw: "")
+    if not with_books:
+        monkeypatch.setattr(books, "prompt_context", lambda a: "")
+    original = chat._precision_analysis
+    def issued(*args, **kwargs):
+        analysis, prec = original(*args, **kwargs)
+        analysis["decision"].update(disposition="event_indicated", reasons=[],
+                                    window={"start": "2027-03-03", "end": "2027-03-10"})
+        return analysis, prec
+    monkeypatch.setattr(chat, "_precision_analysis", issued)
+    line = ("Your palm’s head line suggests patience as responsibilities grow."
+            if with_books else "Your palm guarantees a promotion in November.")
+    model = Mock(return_value=(line, "gemini"))
+    monkeypatch.setattr(providers, "generate", model)
+    out = send("Will I get a promotion in my career in 2027?", h)[-1]
+    model.assert_called_once()
+    prompt = model.call_args.kwargs
+    assert "long, clear line" in prompt["palm_context"]
+    assert bool(prompt["book_context"]) == with_books
+    analysis = out["meta"]["analysis"]
+    assert analysis["decision"]["window"]["start"] == "2027-03-03"
+    assert out["content"] == prediction.issued_reading(analysis) + ("\n\n" + line if with_books else "")
+    assert bool(out["meta"].get("book_context_used")) == with_books

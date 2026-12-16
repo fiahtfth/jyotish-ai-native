@@ -438,6 +438,7 @@ def palmistry_reading(image: UploadFile = File(...),
                                         focus or "", measurements=measurements,
                                         overlay_bytes=overlay_bytes, quality=quality,
                                         hand_geometry=hand_geometry,
+                                        chart_context=orchestrator.palm_chart_context(profile, focus or ""),
                                         language=language or "")
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))

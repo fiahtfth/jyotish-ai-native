@@ -423,3 +423,76 @@ def test_compatibility_prompt_carries_both_analyses_and_kundli(two_palms, monkey
     assert seen["b"]["sections"]["summary"] == "A steady, patient nature."
     # the kundli frame is present because both profiles have exact birth times
     assert "Ashtakoota" in seen["kundli_note"]
+
+
+def test_scan_uses_cached_chart_and_keeps_palm_evidence_separate(palm_user, monkeypatch):
+    h, pid = palm_user
+    seen = []
+    def scan(*args, **kwargs):
+        seen.append(kwargs["chart_context"])
+        return {**READING, "reading": "Your chart and head line suggest patience."}
+    monkeypatch.setattr(providers, "palm_reading", scan)
+    monkeypatch.setattr(api_extra.orchestrator.engine, "compute",
+                        lambda *a, **kw: pytest.fail("scan recalculated chart"))
+    body = _scan(h, pid, focus="Career direction").json()
+    assert "chart and head line" in body["reading"]
+    assert seen[0]["placements"]["Sun"]["house"]
+    assert set(seen[0]) == {"placements", "time_precision"}
+    assert "chart" not in _profile(pid).palm_analysis
+    assert _scan(h, pid, focus="What about my health?").status_code == 200
+    assert seen[1] == {}
+
+
+def test_palm_chart_rejects_stale_cache_and_uncertain_houses(palm_user):
+    _, pid = palm_user
+    profile = _profile(pid)
+    chat = api_extra.orchestrator
+    profile.birth_time_precision = "unknown"
+    assert chat.palm_chart_context(profile, "") == {}
+    profile.calc_fingerprint = chat.birth_fingerprint(chat.birth_input(profile))
+    placements = chat.palm_chart_context(profile, "")["placements"]
+    assert "Moon" not in placements
+    assert all(set(entry) == {"sign"} for entry in placements.values())
+    profile.year = 2020
+    profile.calc_fingerprint = chat.birth_fingerprint(chat.birth_input(profile))
+    assert chat.palm_chart_context(profile, "") == {}
+
+
+def test_unclear_palm_features_and_derived_summary_are_excluded():
+    block = providers.palm_prompt_block({"sections": {
+        "head_line": "Clear and straight.", "fate_line": "Faint and hard to trace.",
+        "mounts": "चित्र धुंधला है", "summary": "Derived claim."}})
+    assert "Clear and straight" in block
+    assert all(key not in block for key in ('"fate_line"', '"mounts"', 'Derived claim'))
+
+
+def test_saved_palm_does_not_cross_profiles(two_palms):
+    h, pid, other = two_palms
+    with SessionLocal() as db:
+        person = db.get(BirthProfile, pid)
+        partner = db.get(BirthProfile, other)
+        partner.palm_analysis = json.dumps({"sections": {"head_line": "Partner only."}})
+        assert "Partner only." not in api_extra.orchestrator._palm_context(person)
+        assert "Partner only." in api_extra.orchestrator._palm_context(partner)
+        assert "patient nature" not in api_extra.orchestrator._palm_context(partner)
+
+
+def test_vision_receives_only_supplied_chart_and_returns_one_reading(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(settings, "LLM_EXTERNAL_CONSENT", True)
+    seen = []
+    def respond(*args, **kwargs):
+        seen.append(kwargs["json"]["system_instruction"]["parts"][0]["text"])
+        data = json.dumps({"reading": "The chart and palm suggest careful planning.",
+                           "head_line": "Clear and straight."})
+        payload = {"candidates": [{"content": {"parts": [{"text": data}]}}]}
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+    monkeypatch.setattr(providers.httpx, "post", respond)
+    result = providers.palm_reading(b"photo", "image/jpeg", "right", "Career",
+                                    chart_context={"placements": {"Saturn": {"sign": "Capricorn"}}})
+    assert "Capricorn" in seen[0] and "palm alone" in seen[0]
+    assert "chart and palm" in result["reading"]
+    assert "chart" not in str(result["sections"])
+    providers.palm_reading(b"photo", "image/jpeg", "right", "")
+    assert "KUNDALI" not in seen[1]

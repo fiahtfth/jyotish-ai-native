@@ -161,7 +161,7 @@ const en = {
   // palmistry
   palmScan: "Palm reading",
   palmGuide: "Photograph your open palm in good light — fingers slightly apart, the whole palm visible and in focus.",
-  palmPhotoNote: "The photo is sent to Google (Gemini) once for the reading and is never stored. Only the written reading is kept.",
+  palmPhotoNote: "Google Gemini receives your photo once and, when available, details from this Kundali. We keep only the written reading to personalise future answers.",
   palmBadType: "Use a JPEG, PNG or WebP photo.",
   palmUseCamera: "Use camera",
   palmCapture: "Capture",
@@ -531,7 +531,7 @@ const hi: Record<Key, string> = {
   // palmistry
   palmScan: "हस्तरेखा पठन",
   palmGuide: "अच्छी रोशनी में अपनी खुली हथेली की फ़ोटो लें — उंगलियाँ हल्की खुलीं, पूरी हथेली साफ़ दिखे।",
-  palmPhotoNote: "फ़ोटो केवल रीडिंग के लिए एक बार Google (Gemini) को भेजी जाती है और कभी संग्रहीत नहीं होती। केवल लिखित रीडिंग रखी जाती है।",
+  palmPhotoNote: "Google Gemini को फ़ोटो एक बार और उपलब्ध होने पर इस कुंडली के संकेत भेजे जाते हैं। आगे के उत्तरों के लिए हम केवल लिखित रीडिंग रखते हैं।",
   palmBadType: "JPEG, PNG या WebP फ़ोटो लें।",
   palmUseCamera: "कैमरा खोलें",
   palmCapture: "फ़ोटो लें",

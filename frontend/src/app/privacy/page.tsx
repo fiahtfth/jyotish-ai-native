@@ -70,7 +70,7 @@ export default function Privacy() {
 
         <h2 className="text-xl font-semibold">{t("privAI")}</h2>
         <p>{t("aiDisclosure")} External AI replies are included in the service terms accepted at signup.</p>
-        <p>To write a reply, your date and place of birth (and current city, if set), a summary of your chart, and the text of your recent chat messages are sent to Google (Gemini), Groq and/or OpenRouter, depending on which are configured. When you scan your palm, the photo itself is sent to Google (Gemini) for that reading. These providers may process data on servers outside India. We send what is needed for the reply and do not send your email or password.</p>
+        <p>To write a reply, your date and place of birth (and current city, if set), a summary of your chart, and the text of your recent chat messages are sent to Google (Gemini), Groq and/or OpenRouter, depending on which are configured. When you scan your palm, Google (Gemini) receives the photo and, when available, selected chart placements for a combined reading. Later replies may use the written palm observations for that profile without sending the photo again. These providers may process data on servers outside India. We send what is needed for the reply and do not send your email or password.</p>
         <p>You can withdraw consent for AI processing at any time without deleting your account. Chat then gives computed chart facts only, and nothing is sent to these providers.</p>
         <AiConsent />
 

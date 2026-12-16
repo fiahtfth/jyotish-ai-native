@@ -1730,7 +1730,7 @@ def _last_user_text(history) -> str:
 
 
 def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered, allow_external,
-                       book_context=""):
+                       book_context="", palm_context=""):
     """Replies are concise unless the user asked for detail: one rewrite pass
     when the model ran long anyway."""
     if provider == "offline" or _LONG_READING.search(_last_user_text(history)):
@@ -1744,7 +1744,7 @@ def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, 
              "source attribution and one relevant chart clue. Keep the personal detail that matters. "
              "Remove repetition and unnecessary terminology."],
             allow_external=allow_external, context_note=context_note, consultation_memory=remembered,
-            **_generate_extras(book_context=book_context or None))
+            **_generate_extras(book_context=book_context or None, palm_context=palm_context or None))
     except Exception:
         log.exception("shorten pass failed")
         return reply
@@ -1813,7 +1813,7 @@ def _consultation_prose(reply, question):
 
 
 def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                        allow_external, book_context=""):
+                        allow_external, book_context="", palm_context=""):
     """A gist reply shows no calculation detail. One rewrite pass when the
     model leaks it anyway; sentence-drop scrub when no model is reachable."""
     question = _last_user_text(history)
@@ -1835,7 +1835,7 @@ def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note,
              "rest), no gate or pillar labels. A human astrologer would say 'Saturn is strong in your "
              "chart', not cite the measurement."],
             allow_external=allow_external, context_note=context_note,
-            consultation_memory=remembered, **_generate_extras(book_context=book_context or None))
+            consultation_memory=remembered, **_generate_extras(book_context=book_context or None, palm_context=palm_context or None))
         if prov != "offline" and cleaner and cleaner.strip():
             return cleaner
     except Exception:
@@ -1854,10 +1854,33 @@ def _generate_extras(**wanted) -> dict:
     return {k: v for k, v in wanted.items() if (accepts_kwargs or k in params) and v is not None}
 
 
+def palm_chart_context(profile, focus: str) -> dict:
+    """Only the active profile's cached natal placements, without birth or identity data."""
+    if (not profile.chart_json or is_minor(profile) or detect_domain(focus) == "health"
+            or providers._health_relevant([{"role": "user", "content": focus}], None)):
+        return {}
+    try:
+        if profile.calc_fingerprint != birth_fingerprint(birth_input(profile)):
+            return {}
+        facts = json.loads(profile.chart_json)
+        exact = profile.birth_time_precision == "exact"
+        # A placeholder birth time cannot support houses or a fast-moving Moon.
+        placements = {}
+        for name, planet in facts["planets"].items():
+            if not exact and name == "Moon":
+                continue
+            placements[name] = {"sign": planet["sign_name"]}
+            if exact:
+                placements[name]["house"] = planet["house"]
+        return {"placements": placements, "time_precision": profile.birth_time_precision} if placements else {}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {}
+
+
 def _palm_context(profile) -> str:
     """Assembled palmistry prompt block when this profile has a stored palm scan."""
     raw = getattr(profile, "palm_analysis", None)
-    if not raw:
+    if not raw or is_minor(profile):
         return ""
     try:
         data = json.loads(raw)
@@ -1900,8 +1923,10 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         context_note += (" Separate aptitude from actual selection, extreme wealth or high office. "
                          "State that the specific achievement cannot be established. Give one supporting "
                          "factor and the strongest actual limitation. Avoid flattery.")
+    palm_context = ("" if domain == "health" or providers._health_relevant(history, analysis)
+                    else _palm_context(profile))
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
-                             palm_context=_palm_context(profile) or None)
+                             palm_context=palm_context or None)
     reply, provider = providers.generate(
         history, facts=facts, analysis=analysis, context_note=context_note,
         # Wait for verification before sending any part of a reading to the client.
@@ -1910,9 +1935,9 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     if constrain and analysis and analysis.get("decision") and provider != "offline":
         reply = prediction.constrain_reply(reply, analysis, facts, history)
     reply = _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                               _external_ok(profile), book_context)
+                               _external_ok(profile), book_context, palm_context)
     reply = _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                                _external_ok(profile), book_context)
+                                _external_ok(profile), book_context, palm_context)
     if provider != "offline":
         reply = _consultation_prose(reply, _last_user_text(history))
         grounding = _grounding(facts, analysis, history, context_note, remembered, domain, birth, today)
@@ -2536,18 +2561,22 @@ def _pillar_books(profile, analysis, history):
     return ""
 
 
-def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds):
+def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm_context=""):
     """An optional qualification of an already issued forecast. No chart or digest rebuild."""
     note = (_context_prefix(profile) + "The event and its dates are already rendered. Write only one "
             "short sentence explaining a specific condition or limitation of that outlook in everyday "
             "language. Use the supplied pillar evidence. No dates, new outcomes, guarantees, advice, "
-            "or citations. Return SKIP if the excerpts do not clarify this particular forecast.")
+            "or citations. Return SKIP if the evidence does not clarify this particular forecast.")
+    if palm_context:
+        note += (" When relevant, connect one visible palm feature to the chart outlook in that same "
+                 "sentence. Name the palm feature and explain the practical overlap or tension. "
+                 "The palm cannot confirm an event, change confidence or supply timing.")
     try:
         # The evidence is already in analysis. Giving generate() raw chart facts here
         # would also run its general chart digest (including fresh transit lookups).
         line, provider = providers.generate(
             history, analysis=analysis, context_note=note, book_context=book_context,
-            allow_external=_external_ok(profile), routing_seconds=routing_seconds)
+            **_generate_extras(palm_context=palm_context or None), allow_external=_external_ok(profile), routing_seconds=routing_seconds)
         if provider == "offline" or not forecast_reply.interpretive_line(line):
             return ""
         if prediction.find_reply_issues(line, analysis, facts, history):
@@ -2899,8 +2928,12 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     detail = ""
     if analysis and (analysis.get("decision") or {}).get("disposition") == "event_indicated":
         reply, provider = prediction.issued_reading(analysis), "computed"
-        if book_context:
-            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds)
+        palm = ""
+        if (settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
+                and not providers._health_relevant(history, analysis)):
+            palm = _palm_context(profile)
+        if book_context or palm:
+            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm)
             if detail:
                 reply += "\n\n" + detail
     else:
@@ -2923,7 +2956,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                    **({"vimshottari_lookup": {"lord": lord, "accident": False}} if referenced else {}),
                    **({"reading_domain": domain} if domain else {}),
                    **({"retrospective": retro["data"]} if retro else {}),
-                   **({"book_context_used": True} if detail or (book_context and provider != "computed") else {}),
+                   **({"book_context_used": True} if book_context and (detail or provider != "computed") else {}),
                    **({"analysis": analysis, "requested_window": [d.isoformat() for d in window]} if analysis else {}),
                    **({"classical": career_audit} if career_audit else {}),
                    **({"career_match": prior["career_match"], "pending_domain": "career"}
