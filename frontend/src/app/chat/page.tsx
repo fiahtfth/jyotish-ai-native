@@ -4,6 +4,7 @@ import ReadingWelcome from "@/components/ReadingWelcome";
 import LanguagePicker from "@/components/LanguagePicker";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
 import { api, apiExtra, ApiError, clearToken, errMsg, streamSend, StreamBroken, token, type Me, type Msg, type ProfileItem } from "@/lib/api";
 import type { ChartData } from "@/components/Chart";
@@ -293,40 +294,40 @@ export default function Chat() {
   const balanceNote = remaining !== null ? (lang === "hi"
     ? remaining + " रीडिंग शेष। मुफ़्त क्रेडिट " + localTime + " पर फिर मिलेंगे।"
     : remaining + (remaining === 1 ? " reading" : " readings") + " available. Free credits refresh at " + localTime + " local time.") : "";
-  const action = "mt-2 block rounded-xl border border-bord px-4 py-2 text-accent hover:bg-bgsoft disabled:opacity-50";
+  const action = "chat-action mt-2 block rounded-xl px-4 py-2 text-sm disabled:opacity-50";
   const promptDisabled = busy || loading || !!chatError || !!me?.ai_terms_required;
   const palmDisabled = promptDisabled || me?.ai_processing_enabled === false;
-  const group = "rounded-xl border border-bord";
-  const groupLabel = "cursor-pointer px-3 py-3 font-medium";
   const row = "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left hover:bg-bgsoft disabled:opacity-50";
   return (
     <div className="consultation h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
-      <header className="flex items-center justify-between gap-3 px-5 py-3 border-b border-bord">
-        <div className="min-w-0 mr-auto">
-          <div className="font-serif-astro text-xl leading-tight">{t("appName")}</div>
-          {me?.has_profile && !adding && <div className="text-sm text-muted truncate">{t("forName", { name: active && other ? label(active) : subject })}</div>}
+      <header className="chat-masthead flex items-center gap-3">
+        <Image src="/jyotish-mark.webp" alt="" width={40} height={40} unoptimized className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="font-serif-astro">{t("appName")}</div>
+          {me?.has_profile && !adding && <div className="chat-subject text-xs truncate">{t("forName", { name: active && other ? label(active) : subject })}</div>}
         </div>
         <button aria-label={t("accountSettings")} aria-haspopup="dialog" onClick={() => settings.current?.showModal()}
-          className="size-11 shrink-0 rounded-full bg-accentsoft text-accent font-semibold">
+          className="chat-profile size-11 shrink-0 rounded-full font-semibold">
           {(me?.display_name || me?.email || "•")[0].toUpperCase()}
         </button>
       </header>
       <dialog ref={settings} aria-label={t(editingBirth ? "editBirth" : "accountSettings")} onClose={() => setEditingBirth(false)} onClick={e => {
         if (e.target === e.currentTarget) settings.current?.close();
-      }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
-        <div className="p-4 text-sm">
-          <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card px-3 pb-3">
-            <div className="min-w-0">
-              <h2 className="font-serif-astro text-xl">{t(editingBirth ? "editBirth" : "accountSettings")}</h2>
-              <p className="truncate text-muted">{me?.email}</p>
-            </div>
-            <button className="size-10 shrink-0 text-xl" aria-label={t("dismiss")} onClick={() => settings.current?.close()}>×</button>
+      }} className="consultation-dialog">
+        <div className="dialog-heading">
+          <div className="min-w-0">
+            <h2 className="font-serif-astro">{t(editingBirth ? "editBirth" : "accountSettings")}</h2>
+            <p className="mt-1 truncate text-sm text-muted">{me?.email}</p>
           </div>
+          <button type="button" className="dialog-close" aria-label={t("dismiss")}
+            onClick={() => settings.current?.close()}>×</button>
+        </div>
+        <div className="p-4 text-sm">
           {editingBirth ? <BirthDetails onDone={finishBirthEdit} /> : <>
           <div className="space-y-2">
           {me?.has_profile && !adding && <>
-            <details className={group} name="account-group">
-              <summary className={groupLabel}>{t("menuProfiles")}</summary>
+            <details className="menu-group" name="account-group">
+              <summary className="menu-summary">{t("menuProfiles")}</summary>
               <div className="px-2 pb-2">
                 {me.profiles?.map(p => <button key={p.id} className={row} aria-pressed={p.is_active}
                   disabled={busy || (p.is_active && (p.relation === "self" || p.permission_confirmed))}
@@ -337,12 +338,12 @@ export default function Chat() {
                 <button onClick={() => setEditingBirth(true)} disabled={busy} className={row}>{t("editBirth")}</button>
               </div>
             </details>
-            <details className={group} name="account-group">
-              <summary className={groupLabel}>{t("menuReadingTools")}</summary>
+            <details className="menu-group" name="account-group">
+              <summary className="menu-summary">{t("menuReadingTools")}</summary>
               <div className="px-2 pb-2">
                 {me.active_profile_id && <>
                   <details key={`palmistry-${me.active_profile_id}`}>
-                    <summary className="cursor-pointer p-3">{t("menuPalmistry")}</summary>
+                    <summary className="menu-summary">{t("menuPalmistry")}</summary>
                     <div className="px-2 pb-2">
                       <button type="button" className={row} disabled={palmDisabled || palmPending}
                         onClick={() => {
@@ -365,8 +366,8 @@ export default function Chat() {
               </div>
             </details>
           </>}
-          {me && <details className={group} name="account-group">
-            <summary className={groupLabel}>{t("menuCredits")}</summary>
+          {me && <details className="menu-group" name="account-group">
+            <summary className="menu-summary">{t("menuCredits")}</summary>
             <div className="px-2 pb-2">
               {creditsRemaining !== null && <div className="rounded-xl bg-bgsoft p-3">
                 <p className="font-medium">{t("creditsLeft", { count: String(creditsRemaining) })}</p>
@@ -387,8 +388,8 @@ export default function Chat() {
               </>}
             </div>
           </details>}
-          <details className={group} name="account-group">
-            <summary className={groupLabel}>{t("menuPreferences")}</summary>
+          <details className="menu-group" name="account-group">
+            <summary className="menu-summary">{t("menuPreferences")}</summary>
             <div className="px-2 pb-2">
               <button onClick={toggleDark} className={row} aria-pressed={dark}>
                 {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
@@ -396,8 +397,8 @@ export default function Chat() {
               <LanguagePicker disabled={busy} />
             </div>
           </details>
-          <details className={group} name="account-group">
-            <summary className={groupLabel}>{t("privacyData")}</summary>
+          <details className="menu-group" name="account-group">
+            <summary className="menu-summary">{t("privacyData")}</summary>
             <div className="pl-3">
               <button onClick={downloadData} className={row}>{t("download")}</button>
               <button onClick={toggleAi} className={row}>
@@ -418,13 +419,13 @@ export default function Chat() {
       {me?.active_profile_id && !setup && <dialog ref={numerologyDialog} aria-label={t("numerologyTitle")}
         onClose={e => { if (!e.currentTarget.open) setNumerologyOpen(false); }}
         onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
-        className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
+        className="consultation-dialog">
+        <div className="dialog-heading">
+          <h2 className="font-serif-astro">{t("numerologyTitle")}</h2>
+          <button type="button" className="dialog-close" aria-label={t("dismiss")}
+            onClick={() => numerologyDialog.current?.close()}>×</button>
+        </div>
         <div className="p-4 text-sm">
-          <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card pb-2">
-            <h2 className="font-serif-astro text-xl">{t("numerologyTitle")}</h2>
-            <button type="button" className="size-10 shrink-0 text-xl" aria-label={t("dismiss")}
-              onClick={() => numerologyDialog.current?.close()}>×</button>
-          </div>
           {numerologyOpen && <Numerology key={me.active_profile_id} id={me.active_profile_id}
             profiles={me.profiles || []} disabled={busy} />}
         </div>
@@ -442,7 +443,7 @@ export default function Chat() {
 
       {setup && me ? <BirthConversation key={me.id} accountName={me.display_name.trim()}
         family={adding} cancel={() => setAdding(false)} /> : <>
-      <main className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
+      <main className="chat-thread flex-1 min-h-0 overflow-y-auto space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
         {!loading && !chatError && me && !msgs.length && (
           <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
@@ -457,9 +458,8 @@ export default function Chat() {
           const mine = m.role === "user";
           return (
             <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-              <div className="min-w-0 max-w-[85%]">
-              <div className={`chat-message rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap
-                ${mine ? "bg-accent text-white rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
+              <div className="min-w-0 max-w-[91%]">
+              <div className={`chat-message whitespace-pre-wrap ${mine ? "chat-message--mine" : "chat-message--reply"}`}>
                 {/* calculations stay internal; shown only when the user explicitly asked for details */}
                 {audit && m.meta.expanded && <ClassicalEvidence audit={audit} expanded />}
                 {m.meta.notice && <div className="mb-2 text-xs text-muted">{m.meta.notice}</div>}
@@ -562,12 +562,12 @@ export default function Chat() {
         })}
         {busy && live ? (
           <div className="flex justify-start">
-            <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
+            <div className="chat-message chat-message--reply max-w-[91%] whitespace-pre-wrap">
               {live}
             </div>
           </div>
         ) : busy && (
-          <div className="flex"><div className="bg-card border border-bord rounded-2xl rounded-bl-sm px-4 py-3 text-muted text-sm">
+          <div className="flex"><div className="chat-message chat-message--reply text-muted">
             <span className="motion-safe:animate-pulse" role="status">{t("thinking")}</span>
           </div></div>
         )}
@@ -600,16 +600,16 @@ export default function Chat() {
           </button>
         </div>
       )}
-      <div className="composer p-3">
-        {price != null && remaining != null && <p className="mb-1 px-1 text-xs text-muted">
-          {t("readingAllowance", { count: String(remaining) })} · {t("readingCost", { count: String(price) })} · {t("lookupFree")}
+      <div className="composer">
+        {price != null && remaining != null && <p className="composer-meta">
+          <strong>{t("readingAllowance", { count: String(remaining) })}</strong> · {t("readingCost", { count: String(price) })} · {t("lookupFree")}
         </p>}
         {retry && retry.profile === me?.active_profile_id && retry.language === lang && input.trim() === retry.text && (
           <button className="mb-1 min-h-11 px-2 text-sm text-accent underline" disabled={busy} onClick={() => send(retry.text, retry.id)}>
             {t("retryTurn")}
           </button>
         )}
-        <div className="flex gap-2">
+        <div className="composer-bar">
           {me?.active_profile_id && <PalmScan key={me.active_profile_id} price={price} profileId={me.active_profile_id} profiles={me.profiles}
             triggerRef={palmTrigger} disabled={palmDisabled}
             onDone={result => {
@@ -641,7 +641,7 @@ export default function Chat() {
           {me?.active_profile_id && <button type="button"
             onClick={openNumerology} disabled={promptDisabled} aria-haspopup="dialog"
             aria-label={t("numerologyTitle")} title={t("numerologyTitle")}
-            className="size-11 shrink-0 rounded-full border border-bord bg-card text-accent hover:bg-bgsoft disabled:opacity-50">
+            className="composer-tool composer-tool--numerology">
             <svg aria-hidden="true" className="mx-auto" width="21" height="21" viewBox="0 0 24 24"
               fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="4" />
@@ -652,9 +652,9 @@ export default function Chat() {
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (!retry || retry.language !== lang || retry.text !== input.trim()) void send(input); } }}
             aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}
             placeholder={t("askPh")}
-            className="flex-1 min-w-0 border border-bord rounded-full px-4 py-2.5 bg-transparent text-[15px] outline-none focus:border-accent" />
+            className="composer-input flex-1 min-w-0 bg-transparent" />
           <button onClick={() => send(input)} disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || (retry?.language === lang && retry.text === input.trim()) || !input.trim()}
-            aria-label={t("send")} title={t("send")} className="send bg-accent text-white rounded-full size-11 shrink-0">
+            aria-label={t("send")} title={t("send")} className="send bg-accent text-white size-11 shrink-0">
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         </div>
       </div>

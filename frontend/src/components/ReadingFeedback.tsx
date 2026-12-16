@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api, type Msg, type PredictionsResponse } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
-const chip = "rounded-lg border border-bord px-2.5 py-2 text-xs hover:bg-bgsoft aria-pressed:bg-bgsoft aria-pressed:text-accent disabled:opacity-60";
+const chip = "rounded-full border border-bord bg-card px-3 py-2 text-xs hover:bg-bgsoft aria-pressed:bg-bgsoft aria-pressed:text-accent disabled:opacity-60";
 const reasons = [
   ["Wrong question", "सवाल गलत समझा"], ["Wrong person", "गलत व्यक्ति"],
   ["Chart error", "कुंडली की गलती"], ["Incomplete", "अधूरा"],

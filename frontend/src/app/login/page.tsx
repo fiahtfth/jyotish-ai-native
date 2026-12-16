@@ -3,6 +3,7 @@ import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import ServiceAgreement from "@/components/ServiceAgreement";
 import { api, errMsg, setToken, token } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -42,7 +43,8 @@ export default function Login() {
       <div className="w-full max-w-sm">
         <div className="text-center">
           <div className="dawn" aria-hidden="true" />
-          <h1 className="text-4xl font-serif-astro mb-2">{t("appName")}</h1>
+          <Image src="/jyotish-mark.webp" alt="" width={60} height={60} unoptimized className="sign-in-mark" />
+          <h1 className="text-5xl font-serif-astro mb-2">{t("appName")}</h1>
           <div className="text-muted text-sm">{t("tagline1")}<br/>{t("tagline2")}</div>
         </div>
         <form onSubmit={submit} className="p-6 space-y-4">

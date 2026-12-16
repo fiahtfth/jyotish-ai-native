@@ -23,16 +23,19 @@ export default function ReadingWelcome({ greeting, prompt, note, onChoose }: {
 }) {
   const { lang } = useI18n();
   return <section className="welcome">
-    <div className="dawn" aria-hidden="true" />
-    <h1 className="font-serif-astro">{greeting}</h1>
-    <p>{prompt}</p>
-    {onChoose && <div className="grid gap-2 my-5">
+    <div className="welcome-intro">
+      <h1 className="font-serif-astro">{greeting}</h1>
+      <p>{prompt}</p>
+    </div>
+    {onChoose && <div className="welcome-prompts">
       {starters.map(item => <button key={item.en} onClick={() => onChoose(item[lang])}>
-        <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" fill="none" aria-hidden="true"><path d={item.icon}/></svg>
-        {item[lang]}
-        <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true"><path d="M3 13 13 3H4m9 0v9"/></svg>
+        <span className="welcome-prompt-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" fill="none"><path d={item.icon}/></svg>
+        </span>
+        <span>{item[lang]}</span>
+        <svg className="welcome-prompt-arrow" width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true"><path d="M3 13 13 3H4m9 0v9"/></svg>
       </button>)}
     </div>}
-    {note && <p className="text-xs leading-relaxed mt-4 text-muted">{note}</p>}
+    {note && <p className="welcome-note text-xs leading-relaxed">{note}</p>}
   </section>;
 }

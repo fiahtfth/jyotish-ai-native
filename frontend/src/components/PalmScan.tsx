@@ -9,6 +9,14 @@ import { useI18n } from "@/lib/i18n";
 // file picker stays as fallback and for devices without camera access.
 const GUIDE_RATIO = 0.78; // width/height of the palm guide frame
 
+function PalmIcon({ size }: { size: number }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-13 4l-3-6a1.6 1.6 0 0 1 3-1l2 3m1 2q1-4 6-4"/>
+    </svg>
+  );
+}
+
 export default function PalmScan({ profileId, profiles, disabled, price, triggerRef, onDone, onCompatDone, onError }: {
   profileId: number;
   profiles?: ProfileItem[];
@@ -195,7 +203,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
   const compatReady = compatA && compatB && compatA !== compatB
     && scanned.some(p => p.id === compatA) && scanned.some(p => p.id === compatB);
 
-  const choice = "flex-1 rounded-xl border px-3 py-2.5 text-sm ";
+  const choice = "min-h-11 flex-1 rounded-xl border px-3 py-2.5 text-sm ";
   const frame = "relative w-full overflow-hidden rounded-2xl border border-bord bg-black";
   return (<>
     <button ref={triggerRef} aria-label={t("palmScan")} title={t("palmScan")} disabled={disabled}
@@ -203,21 +211,19 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
         setMode("scan");
         dialog.current?.showModal();
       }}
-      className="size-11 shrink-0 rounded-full border border-bord grid place-items-center text-accent disabled:opacity-40">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-13 4l-3-6a1.6 1.6 0 0 1 3-1l2 3m1 2q1-4 6-4"/>
-      </svg>
+      className="composer-tool">
+      <PalmIcon size={22} />
     </button>
     <dialog ref={dialog} aria-label={t("palmScan")} onClose={reset} onCancel={e => { if (busy) e.preventDefault(); }}
       onClick={e => {
         if (!busy && e.target === e.currentTarget) dialog.current?.close();
-      }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
+      }} className="consultation-dialog">
+      <div className="dialog-heading">
+        <h2 className="font-serif-astro">{t("palmScan")}</h2>
+        <button type="button" className="dialog-close disabled:opacity-50" aria-label={t("dismiss")} disabled={busy}
+          onClick={() => dialog.current?.close()}>×</button>
+      </div>
       <div className="p-4">
-        <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card pb-2">
-          <h2 className="font-serif-astro text-xl">{t("palmScan")}</h2>
-          <button className="size-10 text-xl" aria-label={t("dismiss")} disabled={busy}
-            onClick={() => dialog.current?.close()}>×</button>
-        </div>
         {permitted.length > 1 && (
           <div className="flex gap-2 pb-3 text-sm" role="group" aria-label={t("palmScan")}>
             <button aria-pressed={mode === "scan"} onClick={() => setMode("scan")}
@@ -252,7 +258,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
             {error && <p role="alert" className="pt-1 text-sm text-red-500">{error}</p>}
             {price != null && <p className="text-sm text-muted">{t("readingCost", { count: String(price) })}</p>}
             <button onClick={submitCompat} disabled={!compatReady || busy}
-              className="mt-2 w-full rounded-xl bg-[#a5551b] px-4 py-3 font-medium text-white disabled:opacity-40 dark:bg-[#e5a45b] dark:text-[#2b1809]">
+              className="mt-2 w-full rounded-xl bg-accent px-4 py-3 font-medium text-white disabled:opacity-50">
               {busy ? t("palmCompatReading") : t("palmCompatRead")}
             </button>
           </div>
@@ -266,7 +272,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="flex items-center justify-center rounded-[45%] border-2 border-dashed border-white/80 bg-white/5"
                 style={{ width: "72%", aspectRatio: String(GUIDE_RATIO) }}>
-                <span className="text-6xl opacity-40">✋</span>
+                <span className="text-white/65"><PalmIcon size={64} /></span>
               </div>
             </div>
             <button onClick={capture}
@@ -276,17 +282,17 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
         ) : preview ? (
           <img src={preview} alt={t("palmPreview")} className="w-full rounded-2xl border border-bord object-cover max-h-64" />
         ) : (
-          <div className="flex h-40 w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-bord text-muted">
-            <span className="text-3xl">✋</span>
-            <div className="flex gap-2">
+          <div className="palm-capture-picker flex flex-col items-center justify-center gap-3 px-2 py-4 text-muted">
+            <span className="palm-capture-icon"><PalmIcon size={24} /></span>
+            <div className="flex w-full gap-2">
               {cameraIssue !== "unsupported" && (
                 <button onClick={startCamera} disabled={busy || camera === "starting"}
-                  className="rounded-xl border border-bord px-3 py-2 text-sm text-accent hover:border-accent disabled:opacity-50">
+                  className="min-h-11 min-w-0 flex-1 rounded-xl bg-accentsoft px-2 py-2 text-sm font-medium text-accent disabled:opacity-50">
                   {camera === "starting" ? "…" : t("palmUseCamera")}
                 </button>
               )}
               <button onClick={() => fileInput.current?.click()} disabled={busy}
-                className="rounded-xl border border-bord px-3 py-2 text-sm text-accent hover:border-accent">
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-bord bg-card px-2 py-2 text-sm font-medium text-accent hover:border-accent">
                 {t("palmTakePhoto")}
               </button>
             </div>
@@ -322,13 +328,15 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
           </div>
           <p className="pt-1.5 text-xs text-muted">{t("palmHandNote")}</p>
         </div>
-        <input value={focus} onChange={e => setFocus(e.target.value)} maxLength={500} disabled={busy}
-          placeholder={t("palmFocusPh")} aria-label={t("palmFocusPh")}
-          className="mt-3 w-full rounded-xl border border-bord bg-transparent px-3 py-2.5 text-sm outline-none focus:border-accent" />
+        <label className="mt-3 block text-sm text-muted">
+          {t("palmFocusPh")}
+          <input value={focus} onChange={e => setFocus(e.target.value)} maxLength={500} disabled={busy}
+            className="mt-1 min-h-11 w-full rounded-xl border border-bord bg-transparent px-3 py-2.5 text-base text-fg" />
+        </label>
         {error && <p role="alert" className="pt-2 text-sm text-red-500">{error}</p>}
         <p className="pt-3 text-sm text-muted">{firstScan ? t("palmFirstFree") : price != null ? t("readingCost", { count: String(price) }) : ""}</p>
         <button onClick={submit} disabled={!photo || busy || camera !== "off"}
-          className="mt-3 w-full rounded-xl bg-[#a5551b] px-4 py-3 font-medium text-white disabled:opacity-40 dark:bg-[#e5a45b] dark:text-[#2b1809]">
+          className="mt-3 w-full rounded-xl bg-accent px-4 py-3 font-medium text-white disabled:opacity-50">
           {busy ? t("palmReading") : profile?.has_palm ? t("palmReplace") : t("palmRead")}
         </button>
         <p className="pt-2 text-xs text-muted">{t("palmPhotoNote")}</p>
