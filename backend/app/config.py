@@ -89,7 +89,7 @@ class Settings:
     # Chat credits: free credits are granted per UTC day and do not roll over;
     # paid credits never expire. A successful question costs 10 credits.
     QUESTION_COST_CREDITS: int = int(os.environ.get("JYOTISH_QUESTION_COST", "10"))
-    DAILY_FREE_CREDITS: int = int(os.environ.get("JYOTISH_DAILY_FREE_CREDITS", "30"))
+    DAILY_FREE_CREDITS: int = int(os.environ.get("JYOTISH_DAILY_FREE_CREDITS", "50"))
     # Material birth-profile changes (each triggers a full chart recompute)
     PROFILE_RATE_LIMIT_PER_MIN: int = int(os.environ.get("JYOTISH_PROFILE_RATE_LIMIT", "10"))
     GEO_RATE_LIMIT_PER_MIN: int = int(os.environ.get("JYOTISH_GEO_RATE_LIMIT", "60"))

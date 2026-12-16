@@ -278,3 +278,13 @@ def test_social_and_recall_do_not_charge_but_year_outlook_does(credits):
     for message in ("hello", "thanks", "What do you remember about me?"):
         assert _post(message, h).headers["x-credits-remaining"] == "30"
     assert _post("How will 2027 be for me?", h).headers["x-credits-remaining"] == "20"
+
+
+def test_fifty_daily_credits_cover_five_questions(monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 50)
+    h = register_and_profile()
+    for remaining in (40, 30, 20, 10, 0):
+        response = _post("What is my Moon sign?", h)
+        assert response.status_code == 200
+        assert int(response.headers["x-credits-remaining"]) == remaining
+    assert _post("What is my Moon sign?", h).status_code == 429

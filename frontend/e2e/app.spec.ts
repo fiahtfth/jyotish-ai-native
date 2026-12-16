@@ -57,7 +57,7 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   expect((await download).suggestedFilename()).toBe("kundli.pdf");
   expect(await (await download).failure()).toBeNull();
   await settings.click();
-  await expect(page.getByText("30 credits left today")).toBeVisible();
+  await expect(page.getByText("50 credits left today")).toBeVisible();
   await profiles.click();
   await page.getByRole("button", { name: "Add a profile" }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
