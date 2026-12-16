@@ -84,7 +84,7 @@ test("camera permission error leaves the gallery available", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Choose from gallery" })).toBeEnabled();
 });
 
-test("menu and composer reading shortcuts keep the same chat and use no credits until sent", async ({ page }) => {
+test("Reading Tools keeps palm capture and numerology in the same chat", async ({ page }) => {
   const submissions: string[] = [];
   await page.route("**/api/chat/stream", route => {
     submissions.push(route.request().postDataJSON().text);
@@ -99,14 +99,19 @@ test("menu and composer reading shortcuts keep the same chat and use no credits 
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
   await page.getByRole("button", { name: "Account settings" }).click();
   const menu = page.getByRole("dialog", { name: "Account settings" });
-  await menu.getByText("Reading tools and history", { exact: true }).click();
-  await expect(menu.getByText("Numerology", { exact: true }).filter({ visible: true })).toBeVisible();
-  await expect(menu.getByText("Forecast outcomes", { exact: true }).filter({ visible: true })).toBeVisible();
-  await menu.getByText("Ask Jyotish", { exact: true }).click();
-  await menu.getByRole("button", { name: "Draft a combined question" }).click();
+  await expect(menu.getByText("Ask Jyotish", { exact: true })).toHaveCount(0);
+  await menu.getByText("Reading Tools", { exact: true }).click();
+  await expect(menu.getByText("Numerology", { exact: true })).toBeVisible();
+  await expect(menu.getByText("Forecast outcomes", { exact: true })).toHaveCount(0);
+  await menu.getByText("Palmistry", { exact: true }).click();
+  await expect(menu.getByRole("button", { name: "Replace palm reading" })).toHaveCount(0);
+  await menu.getByRole("button", { name: "Share palm photo" }).click();
+  await expect(menu).toHaveCount(0);
+  const capture = page.getByRole("dialog", { name: "Palm reading" });
+  await expect(capture.getByRole("button", { name: "Choose from gallery" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(capture).toHaveCount(0);
   const input = page.getByPlaceholder("Ask anything…");
-  await expect(input).toHaveValue(/tell me about my career strengths/);
-  await expect(input).toBeFocused();
   expect(submissions).toEqual([]);
 
   const palm = page.getByRole("button", { name: "Palm reading", exact: true });

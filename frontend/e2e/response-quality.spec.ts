@@ -17,11 +17,9 @@ test("ratings, historical checks and outcomes stay separate on mobile", async ({
   await page.addInitScript(value => localStorage.setItem("jyotish_token", value), token);
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/chat");
-  const settings = page.getByRole("button", { name: "Account settings" });
-  await settings.click();
-  await page.getByText("Ask Jyotish", { exact: true }).click();
-  await page.getByRole("button", { name: "Check past events" }).click();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const input = page.getByPlaceholder("Ask anything…");
+  await input.fill("Kundli verification");
+  await input.press("Enter");
   const submit = page.getByRole("button", { name: "Save final responses" });
   await expect(submit).toBeVisible();
   for (const select of await page.getByRole("combobox").all()) await select.selectOption("miss");
@@ -33,8 +31,9 @@ test("ratings, historical checks and outcomes stay separate on mobile", async ({
   await page.reload();
   await expect(page.getByText("Responses saved")).toBeVisible();
   await expect(page.getByRole("button", { name: "Needs work", pressed: true })).toBeVisible();
-  await settings.click();
-  await page.getByText("Reading tools and history", { exact: true }).click();
-  await page.getByText("Forecast outcomes").click();
-  await expect(page.getByText(/0 hits.*0 misses/)).toBeVisible();
+  const outcomes = await request.get("/api/predictions", {
+    headers: { authorization: "Bearer " + token },
+  });
+  expect(outcomes.ok()).toBeTruthy();
+  expect((await outcomes.json()).scorecard).toMatchObject({ hits: 0, misses: 0 });
 });

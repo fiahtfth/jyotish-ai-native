@@ -69,7 +69,7 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   await settings.click();
   await credits.click();
   await expect(page.getByText("50 credits left today")).toBeVisible();
-  await page.getByText("Reading tools and history", { exact: true }).click();
+  await page.getByText("Reading Tools", { exact: true }).click();
   const numbers = page.getByText("Numerology", { exact: true });
   await numbers.click();
   await page.getByLabel("Name in Roman letters").fill("Arjun");

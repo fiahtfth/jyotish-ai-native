@@ -1,5 +1,5 @@
 "use client";
-import { ReadingFeedback, ForecastHistory } from "@/components/ReadingFeedback";
+import { ReadingFeedback } from "@/components/ReadingFeedback";
 import ReadingWelcome from "@/components/ReadingWelcome";
 import LanguagePicker from "@/components/LanguagePicker";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -321,15 +321,6 @@ export default function Chat() {
           <div className="space-y-2">
           {me?.has_profile && !adding && <>
             <details className={group} name="account-group">
-              <summary className={groupLabel}>{t("menuChatTopics")}</summary>
-              <div className="px-2 pb-2">
-                <button className={row} disabled={promptDisabled} onClick={() => draft(t("readingKundaliPrompt"))}>{t("readingAskChart")}</button>
-                <button className={row} disabled={promptDisabled} onClick={() => draft(t("combinedPrompt"))}>{t("readingAskCombined")}</button>
-                <button className={row} disabled={promptDisabled} onClick={() => draft(t("readingCompatPrompt"))}>{t("readingAskCompatibility")}</button>
-                <button className={row} disabled={promptDisabled} onClick={() => draft(lang === "hi" ? "कुंडली सत्यापन" : "Kundli verification")}>{t("menuPastEvents")}</button>
-              </div>
-            </details>
-            <details className={group} name="account-group">
               <summary className={groupLabel}>{t("menuProfiles")}</summary>
               <div className="px-2 pb-2">
                 {me.profiles?.map(p => <button key={p.id} className={row} aria-pressed={p.is_active}
@@ -344,18 +335,28 @@ export default function Chat() {
             <details className={group} name="account-group">
               <summary className={groupLabel}>{t("menuReadingTools")}</summary>
               <div className="px-2 pb-2">
-                {active?.has_palm && <section className="border-b border-bord px-1 py-2">
-                  <h3 className="font-medium">{t("palmScan")}</h3>
-                  <p className="text-muted">{t(active.palm_enabled === false ? "palmPaused" : "palmSaved")}</p>
-                  <button className={row} disabled={busy || palmPending} onClick={() => changePalm(false)}>
-                    {t(active.palm_enabled === false ? "palmEnable" : "palmDisable")}
-                  </button>
-                  <button className={row} disabled={busy || palmPending} onClick={() => changePalm(true)}>{t("palmRemove")}</button>
-                  {palmError && <p role="alert" className="px-3 py-2">{palmError}</p>}
-                </section>}
-                {me.active_profile_id && <Numerology key={`numerology-${me.active_profile_id}`} id={me.active_profile_id}
-                  profiles={me.profiles || []} disabled={busy} />}
-                <ForecastHistory key={`forecasts-${me.active_profile_id}`} />
+                {me.active_profile_id && <>
+                  <details key={`palmistry-${me.active_profile_id}`}>
+                    <summary className="cursor-pointer p-3">{t("menuPalmistry")}</summary>
+                    <div className="px-2 pb-2">
+                      <button type="button" className={row} disabled={palmDisabled || palmPending}
+                        onClick={() => {
+                          settings.current?.close();
+                          palmTrigger.current?.click();
+                        }}>{t(active?.has_palm ? "palmReplace" : "palmSharePhoto")}</button>
+                      {active?.has_palm && <>
+                        <p className="px-3 text-muted">{t(active.palm_enabled === false ? "palmPaused" : "palmSaved")}</p>
+                        <button className={row} disabled={busy || palmPending} onClick={() => changePalm(false)}>
+                          {t(active.palm_enabled === false ? "palmEnable" : "palmDisable")}
+                        </button>
+                        <button className={row} disabled={busy || palmPending} onClick={() => changePalm(true)}>{t("palmRemove")}</button>
+                        {palmError && <p role="alert" className="px-3 py-2">{palmError}</p>}
+                      </>}
+                    </div>
+                  </details>
+                  <Numerology key={`numerology-${me.active_profile_id}`} id={me.active_profile_id}
+                    profiles={me.profiles || []} disabled={busy} />
+                </>}
               </div>
             </details>
           </>}
