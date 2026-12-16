@@ -38,10 +38,10 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
 
   const settings = page.getByRole("button", { name: "Account settings" });
   const privacy = page.getByText("Privacy and data", { exact: true });
-  const profiles = page.getByText("Family profiles", { exact: true });
+  const profiles = page.getByText("Birth profiles", { exact: true });
   await page.waitForURL(/\/chat/);
   await expect(page.getByText(/Namaste, E2E Tester/)).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
   const box = page.getByPlaceholder(/ask anything/i);
   await expect(page.getByText(/10 credits per reading/).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /voice|microphone|dictate/i })).toHaveCount(0);
@@ -56,8 +56,20 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   await page.getByRole("button", { name: "Download PDF" }).click();
   expect((await download).suggestedFilename()).toBe("kundli.pdf");
   expect(await (await download).failure()).toBeNull();
+  const credits = page.getByText("Credits and coupons", { exact: true });
   await settings.click();
+  await profiles.click();
+  await page.getByRole("button", { name: "Edit birth details" }).click();
+  const birth = page.getByRole("dialog", { name: "Edit birth details" });
+  await expect(birth.getByPlaceholder("What should we call you?")).toHaveValue("E2E Tester");
+  await birth.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(birth).toHaveCount(0);
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(answer).toBeVisible();
+  await settings.click();
+  await credits.click();
   await expect(page.getByText("50 credits left today")).toBeVisible();
+  await page.getByText("Reading tools and history", { exact: true }).click();
   const numbers = page.getByText("Numerology", { exact: true });
   await numbers.click();
   await page.getByLabel("Name in Roman letters").fill("Arjun");
@@ -69,8 +81,8 @@ test("register, birth details, chat, sign out/in, privacy, delete", async ({ pag
   expect((await request).postData()).not.toContain("9876543210");
   await expect(page.getByText("45 → 9", { exact: true })).toBeVisible();
   await expect(page.getByText("Lo Shu", { exact: true })).toBeVisible();
+  await credits.click();
   await expect(page.getByText("50 credits left today")).toBeVisible();
-  await numbers.click();
   await profiles.click();
   await page.getByRole("button", { name: "Add a profile" }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();

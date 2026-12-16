@@ -9,11 +9,10 @@ import { useI18n } from "@/lib/i18n";
 // file picker stays as fallback and for devices without camera access.
 const GUIDE_RATIO = 0.78; // width/height of the palm guide frame
 
-export default function PalmScan({ profileId, profiles, disabled, openRequest, price, onDone, onCompatDone, onError }: {
+export default function PalmScan({ profileId, profiles, disabled, price, onDone, onCompatDone, onError }: {
   profileId: number;
   profiles?: ProfileItem[];
   disabled?: boolean;
-  openRequest?: number;
   price?: number;
   onDone: (result: PalmResult) => void;
   onCompatDone?: (result: PalmCompatResult) => void;
@@ -25,7 +24,6 @@ export default function PalmScan({ profileId, profiles, disabled, openRequest, p
   const captureInput = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const request = useRef(0);
-  const lastOpen = useRef(0);
   const previewUrl = useRef("");
   const stream = useRef<MediaStream | null>(null);
   const [mode, setMode] = useState<"scan" | "compat">("scan");
@@ -53,12 +51,6 @@ export default function PalmScan({ profileId, profiles, disabled, openRequest, p
     stream.current?.getTracks().forEach(track => track.stop());
     if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
   }, []);
-
-  useEffect(() => {
-    if (!openRequest || openRequest === lastOpen.current) return;
-    lastOpen.current = openRequest;
-    if (!disabled && !dialog.current?.open) dialog.current?.showModal();
-  }, [openRequest, disabled]);
 
   // the video element only exists once camera === "live", so the stream is
   // attached here after it mounts — attaching in startCamera races the render

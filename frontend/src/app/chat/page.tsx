@@ -2,7 +2,7 @@
 import { ReadingFeedback, ForecastHistory } from "@/components/ReadingFeedback";
 import ReadingWelcome from "@/components/ReadingWelcome";
 import LanguagePicker from "@/components/LanguagePicker";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import ClassicalEvidence from "@/components/ClassicalEvidence";
 import { api, apiExtra, ApiError, clearToken, errMsg, streamSend, StreamBroken, token, type Me, type Msg, type ProfileItem } from "@/lib/api";
@@ -13,6 +13,7 @@ import NorthChart from "@/components/Chart";
 import Numerology from "@/components/Numerology";
 import RedeemCoupon from "@/components/RedeemCoupon";
 import GiftCredits from "@/components/GiftCredits";
+import BirthDetails from "@/components/BirthDetails";
 import BirthConversation from "@/components/BirthConversation";
 import ServiceAgreement from "@/components/ServiceAgreement";
 import PalmScan from "@/components/PalmScan";
@@ -32,9 +33,9 @@ export default function Chat() {
   const { t, lang } = useI18n();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [adding, setAdding] = useState(false);
+  const [editingBirth, setEditingBirth] = useState(false);
+  const [reload, setReload] = useState(0);
   const [downloading, setDownloading] = useState(false);
-  const [view, setView] = useState<"home" | "consult" | "readings">("consult");
-  const [palmRequest, setPalmRequest] = useState(0);
   const [palmError, setPalmError] = useState("");
   const [palmPending, setPalmPending] = useState(false);
   const [retry, setRetry] = useState<{id: string; text: string; profile?: number; language: string} | null>(null);
@@ -93,9 +94,9 @@ export default function Chat() {
     const onFocus = () => { if (token()) void load(); else router.replace("/login"); };
     window.addEventListener("focus", onFocus);
     return () => { disposed = true; window.removeEventListener("focus", onFocus); };
-  }, [router]);
+  }, [router, reload]);
 
-  useEffect(() => { if (msgs.length || busy) endRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }); }, [msgs, busy, live, adding, view]);
+  useEffect(() => { if (msgs.length || busy) endRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }); }, [msgs, busy, live, adding]);
 
   function toggleDark() {
     localStorage.setItem("jyotish_dark", dark ? "0" : "1");
@@ -245,10 +246,17 @@ export default function Chat() {
     setAdding(true);
   }
 
-  function draft(text: string) {
-    setView("consult");
+  const finishBirthEdit = useCallback(() => {
     settings.current?.close();
+    setLoading(true);
+    setInput("");
     setRetry(null);
+    setReload(current => current + 1);
+  }, []);
+
+  function draft(text: string) {
+    settings.current?.close();
+    if (retry?.text !== text || retry.language !== lang) setRetry(null);
     setInput(text);
     requestAnimationFrame(() => composer.current?.focus());
   }
@@ -280,6 +288,9 @@ export default function Chat() {
     ? remaining + " रीडिंग शेष। मुफ़्त क्रेडिट " + localTime + " पर फिर मिलेंगे।"
     : remaining + (remaining === 1 ? " reading" : " readings") + " available. Free credits refresh at " + localTime + " local time.") : "";
   const action = "mt-2 block rounded-xl border border-bord px-4 py-2 text-accent hover:bg-bgsoft disabled:opacity-50";
+  const promptDisabled = busy || loading || !!chatError || !!me?.ai_terms_required;
+  const group = "rounded-xl border border-bord";
+  const groupLabel = "cursor-pointer px-3 py-3 font-medium";
   const row = "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left hover:bg-bgsoft disabled:opacity-50";
   return (
     <div className="consultation h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
@@ -293,61 +304,92 @@ export default function Chat() {
           {(me?.display_name || me?.email || "•")[0].toUpperCase()}
         </button>
       </header>
-      <dialog ref={settings} aria-label={t("accountSettings")} onClick={e => {
+      <dialog ref={settings} aria-label={t(editingBirth ? "editBirth" : "accountSettings")} onClose={() => setEditingBirth(false)} onClick={e => {
         if (e.target === e.currentTarget) settings.current?.close();
       }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
         <div className="p-4 text-sm">
           <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card px-3 pb-3">
             <div className="min-w-0">
-              <h2 className="font-serif-astro text-xl">{t("accountSettings")}</h2>
+              <h2 className="font-serif-astro text-xl">{t(editingBirth ? "editBirth" : "accountSettings")}</h2>
               <p className="truncate text-muted">{me?.email}</p>
             </div>
             <button className="size-10 shrink-0 text-xl" aria-label={t("dismiss")} onClick={() => settings.current?.close()}>×</button>
           </div>
-          {creditsRemaining !== null && <div className="rounded-xl bg-bgsoft p-3 mb-2">
-            <p className="font-medium">{t("creditsLeft", { count: String(creditsRemaining) })}</p>
-            {!!me?.carryover_credits && creditsRemaining > 0 && <p className="text-muted">
-              {Math.min(me.carryover_credits, creditsRemaining)} {lang === "hi" ? "क्रेडिट की अवधि समाप्त नहीं होगी।" : "of these credits never expire."}
-            </p>}
-            <p className="text-muted">{balanceNote}</p>
-            {me?.question_cost && <p className="text-muted">{t("creditPrice", { count: String(me.question_cost) })}</p>}
-          </div>}
-          {me && <RedeemCoupon key={me.id} disabled={busy} onBalance={(total, carryover) => {
-            setCreditsRemaining(total);
-            setMe(current => current && { ...current, carryover_credits: carryover });
-            setQuotaNotice("");
-          }} />}
-          {me?.is_admin && <>
-            <GiftCredits key={me.id} price={price} />
-            <a className={row} href="/admin/quality">{lang === "hi" ? "रीडिंग गुणवत्ता" : "Reading quality"}</a>
-          </>}
+          {editingBirth ? <BirthDetails onDone={finishBirthEdit} /> : <>
+          <div className="space-y-2">
           {me?.has_profile && !adding && <>
-          <details>
-            <summary className="p-3 cursor-pointer">{t("family")}</summary>
-            <div className="pl-3">
-              {me?.profiles?.map(p => <button key={p.id} className={row} aria-pressed={p.is_active}
-                disabled={busy || (p.is_active && (p.relation === "self" || p.permission_confirmed))}
-                onClick={() => selectProfile(p)}>
-                <span className="break-all">{label(p)}</span>{p.is_active && <span>✓</span>}
-              </button>)}
-              <button onClick={addFamily} disabled={busy} className={row + " text-accent"}>{t("addProfile")}</button>
+            <details className={group} name="account-group">
+              <summary className={groupLabel}>{t("menuChatTopics")}</summary>
+              <div className="px-2 pb-2">
+                <button className={row} disabled={promptDisabled} onClick={() => draft(t("readingKundaliPrompt"))}>{t("readingAskChart")}</button>
+                <button className={row} disabled={promptDisabled} onClick={() => draft(t("combinedPrompt"))}>{t("readingAskCombined")}</button>
+                <button className={row} disabled={promptDisabled} onClick={() => draft(t("readingCompatPrompt"))}>{t("readingAskCompatibility")}</button>
+                <button className={row} disabled={promptDisabled} onClick={() => draft(lang === "hi" ? "कुंडली सत्यापन" : "Kundli verification")}>{t("menuPastEvents")}</button>
+              </div>
+            </details>
+            <details className={group} name="account-group">
+              <summary className={groupLabel}>{t("menuProfiles")}</summary>
+              <div className="px-2 pb-2">
+                {me.profiles?.map(p => <button key={p.id} className={row} aria-pressed={p.is_active}
+                  disabled={busy || (p.is_active && (p.relation === "self" || p.permission_confirmed))}
+                  onClick={() => selectProfile(p)}>
+                  <span className="break-all">{label(p)}</span>{p.is_active && <span>✓</span>}
+                </button>)}
+                <button onClick={addFamily} disabled={busy} className={row + " text-accent"}>{t("addProfile")}</button>
+                <button onClick={() => setEditingBirth(true)} disabled={busy} className={row}>{t("editBirth")}</button>
+              </div>
+            </details>
+            <details className={group} name="account-group">
+              <summary className={groupLabel}>{t("menuReadingTools")}</summary>
+              <div className="px-2 pb-2">
+                {active?.has_palm && <section className="border-b border-bord px-1 py-2">
+                  <h3 className="font-medium">{t("palmScan")}</h3>
+                  <p className="text-muted">{t(active.palm_enabled === false ? "palmPaused" : "palmSaved")}</p>
+                  <button className={row} disabled={busy || palmPending} onClick={() => changePalm(false)}>
+                    {t(active.palm_enabled === false ? "palmEnable" : "palmDisable")}
+                  </button>
+                  <button className={row} disabled={busy || palmPending} onClick={() => changePalm(true)}>{t("palmRemove")}</button>
+                  {palmError && <p role="alert" className="px-3 py-2">{palmError}</p>}
+                </section>}
+                {me.active_profile_id && <Numerology key={`numerology-${me.active_profile_id}`} id={me.active_profile_id}
+                  profiles={me.profiles || []} disabled={busy} />}
+                <ForecastHistory key={`forecasts-${me.active_profile_id}`} />
+              </div>
+            </details>
+          </>}
+          {me && <details className={group} name="account-group">
+            <summary className={groupLabel}>{t("menuCredits")}</summary>
+            <div className="px-2 pb-2">
+              {creditsRemaining !== null && <div className="rounded-xl bg-bgsoft p-3">
+                <p className="font-medium">{t("creditsLeft", { count: String(creditsRemaining) })}</p>
+                {!!me.carryover_credits && creditsRemaining > 0 && <p className="text-muted">
+                  {Math.min(me.carryover_credits, creditsRemaining)} {lang === "hi" ? "क्रेडिट की अवधि समाप्त नहीं होगी।" : "of these credits never expire."}
+                </p>}
+                <p className="text-muted">{balanceNote}</p>
+                {price && <p className="text-muted">{t("creditPrice", { count: String(price) })}</p>}
+              </div>}
+              <RedeemCoupon key={me.id} disabled={busy} onBalance={(total, carryover) => {
+                setCreditsRemaining(total);
+                setMe(current => current && { ...current, carryover_credits: carryover });
+                setQuotaNotice("");
+              }} />
+              {me.is_admin && <>
+                <GiftCredits key={me.id} price={price} />
+                <a className={row} href="/admin/quality">{lang === "hi" ? "रीडिंग गुणवत्ता" : "Reading quality"}</a>
+              </>}
+            </div>
+          </details>}
+          <details className={group} name="account-group">
+            <summary className={groupLabel}>{t("menuPreferences")}</summary>
+            <div className="px-2 pb-2">
+              <button onClick={toggleDark} className={row} aria-pressed={dark}>
+                {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
+              </button>
+              <LanguagePicker disabled={busy} />
             </div>
           </details>
-          {me.active_profile_id && <Numerology key={me.active_profile_id} id={me.active_profile_id}
-            profiles={me.profiles || []} disabled={busy} />}
-          <ForecastHistory key={me.active_profile_id} />
-          <button className={row} disabled={busy} onClick={() => {
-            settings.current?.close();
-            setInput(lang === "hi" ? "कुंडली सत्यापन" : "Kundli verification");
-          }}>{lang === "hi" ? "पिछली घटनाओं से मिलान" : "Check past events"}</button>
-          <a href="/birth" className={row}>{t("editBirth")}</a>
-          </>}
-          <button onClick={toggleDark} className={row} aria-pressed={dark}>
-            {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
-          </button>
-          <LanguagePicker disabled={busy} />
-          <details>
-            <summary className="p-3 cursor-pointer">{t("privacyData")}</summary>
+          <details className={group} name="account-group">
+            <summary className={groupLabel}>{t("privacyData")}</summary>
             <div className="pl-3">
               <button onClick={downloadData} className={row}>{t("download")}</button>
               <button onClick={toggleAi} className={row}>
@@ -359,7 +401,9 @@ export default function Chat() {
               <button disabled={busy} onClick={deleteAccount} className={row + " text-red-600 dark:text-red-300"}>{t("deleteAccount")}</button>
             </div>
           </details>
+          </div>
           <button onClick={() => { clearToken(); router.replace("/login"); }} className={row + " mt-2 border-t border-bord"}>{t("signOut")}</button>
+          </>}
         </div>
       </dialog>
 
@@ -373,62 +417,9 @@ export default function Chat() {
         </div>
       )}
 
-      {me?.has_profile && !setup && <nav aria-label={t("navMain")} className="grid shrink-0 grid-cols-4 border-b border-bord bg-card px-1 text-center text-sm">
-        {([["home", "navHome"], ["consult", "navConsult"], ["readings", "navReadings"]] as const).map(([target, key]) =>
-          <button key={target} onClick={() => { setPalmRequest(0); setView(target); }} aria-current={view === target ? "page" : undefined}
-            className={"min-h-11 rounded-lg px-0.5 " + (view === target ? "font-semibold text-accent bg-accentsoft" : "text-muted")}>
-            {t(key)}
-          </button>)}
-        <button className="min-h-11 rounded-lg px-0.5 text-muted" aria-haspopup="dialog"
-          onClick={() => settings.current?.showModal()}>{t("navProfile")}</button>
-      </nav>}
-      {me?.has_profile && !setup && view === "home" && (
-        <main className="min-h-0 flex-1 overflow-y-auto p-4">
-          <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
-            note={balanceNote} onChoose={busy || me.ai_terms_required ? undefined : draft} />
-          <button className={action} onClick={() => setView("readings")}>{t("navReadings")}</button>
-        </main>
-      )}
-      {me?.active_profile_id && !setup && view === "readings" && (
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
-          <h1 className="mb-2 font-serif-astro text-2xl">{t("navReadings")}</h1>
-          <p className="mb-4 text-sm text-muted">{t("forName", { name: subject })}</p>
-          <div className="space-y-3">
-            <section className="rounded-2xl border border-bord bg-card p-3">
-              <h2 className="font-semibold">{t("readingKundali")}</h2>
-              <button className={action} disabled={busy} onClick={() => draft(t("readingKundaliPrompt"))}>{t("readingAskChart")}</button>
-            </section>
-            <section className="rounded-2xl border border-bord bg-card p-3">
-              <h2 className="font-semibold">{t("palmScan")}</h2>
-              <p className="text-sm text-muted">{t(active?.has_palm ? active.palm_enabled === false ? "palmPaused" : "palmSaved" : "palmNeedScan")}</p>
-              <button className={action} disabled={busy || palmPending || !!me.ai_terms_required || me.ai_processing_enabled === false}
-                onClick={() => { setView("consult"); setPalmRequest(x => x + 1); }}>{t(active?.has_palm ? "palmReplace" : "palmScanTab")}</button>
-              {active?.has_palm && <div className="flex flex-wrap gap-2">
-                <button className={action} disabled={palmPending} onClick={() => changePalm(false)}>
-                  {t(active.palm_enabled === false ? "palmEnable" : "palmDisable")}</button>
-                <button className={action} disabled={palmPending} onClick={() => changePalm(true)}>{t("palmRemove")}</button>
-              </div>}
-              {palmError && <p role="alert" className="mt-2 text-sm">{palmError}</p>}
-            </section>
-            <section className="rounded-2xl border border-bord bg-card">
-              <Numerology key={me.active_profile_id} id={me.active_profile_id} profiles={me.profiles || []} disabled={busy} />
-            </section>
-            <section className="rounded-2xl border border-bord bg-card p-3">
-              <h2 className="font-semibold">{t("readingCombined")}</h2>
-              <p className="text-sm text-muted">{t(active?.has_palm && active.palm_enabled !== false ? "combinedWithPalm" : "combinedWithoutPalm")}</p>
-              <button className={action} disabled={busy || !!me.ai_terms_required} onClick={() => draft(t("combinedPrompt"))}>{t("readingAskCombined")}</button>
-            </section>
-            <section className="rounded-2xl border border-bord bg-card p-3">
-              <h2 className="font-semibold">{t("readingCompatibility")}</h2>
-              <button className={action} disabled={busy} onClick={() => draft(t("readingCompatPrompt"))}>{t("readingAskCompatibility")}</button>
-            </section>
-            <section className="rounded-2xl border border-bord bg-card"><ForecastHistory key={me.active_profile_id} /></section>
-          </div>
-        </main>
-      )}
       {setup && me ? <BirthConversation key={me.id} accountName={me.display_name.trim()}
-        family={adding} cancel={() => setAdding(false)} /> : view === "consult" && <>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
+        family={adding} cancel={() => setAdding(false)} /> : <>
+      <main className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
         {!loading && !chatError && me && !msgs.length && (
           <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
@@ -561,7 +552,7 @@ export default function Chat() {
           </div>
         )}
         <div ref={endRef} />
-      </div>
+      </main>
 
       {me?.ai_terms_required && (
         <section className="border-t border-bord bg-card px-4 py-4 space-y-3" aria-label={t("updatedTerms")}>
@@ -592,7 +583,7 @@ export default function Chat() {
           </button>
         )}
         <div className="flex gap-2">
-          {me?.active_profile_id && <PalmScan key={me.active_profile_id} openRequest={palmRequest} price={price} profileId={me.active_profile_id} profiles={me.profiles}
+          {me?.active_profile_id && <PalmScan key={me.active_profile_id} price={price} profileId={me.active_profile_id} profiles={me.profiles}
             disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || me.ai_processing_enabled === false}
             onDone={result => {
               // the traced overlay is returned once for immediate display; it is
@@ -620,6 +611,16 @@ export default function Chat() {
               setQuotaNotice("");
             }}
             onError={message => setQuotaNotice(message)} />}
+          {me?.active_profile_id && <button type="button"
+            onClick={() => draft(t("menuNumerologyPrompt"))} disabled={promptDisabled}
+            aria-label={t("menuAskNumerology")} title={t("menuAskNumerology")}
+            className="size-11 shrink-0 rounded-full border border-bord bg-card text-accent hover:bg-bgsoft disabled:opacity-50">
+            <svg aria-hidden="true" className="mx-auto" width="21" height="21" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <path d="M9 3v18m6-18v18M3 9h18M3 15h18" />
+            </svg>
+          </button>}
           <input ref={composer} value={input} onChange={e => { setInput(e.target.value); setRetry(null); }}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (!retry || retry.language !== lang || retry.text !== input.trim()) void send(input); } }}
             aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}

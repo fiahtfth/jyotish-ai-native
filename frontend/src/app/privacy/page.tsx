@@ -84,7 +84,7 @@ export default function Privacy() {
         <ul className="list-disc pl-6 space-y-1">
           <li>Download everything we hold about you: Account settings → Privacy and data → “Download my data”.</li>
           <li>Ask “What do you remember about me?” to see key details saved from your current conversation. Deleting a conversation clears those notes with the messages. Birth details, saved milestones and saved palm observations remain.</li>
-          <li>Use Readings → Palm reading to pause use of saved palm observations or remove the saved reading. Previous interpretations may still appear in chat history or saved forecast records.</li>
+          <li>Use Account settings → Reading tools and history to pause use of saved palm observations or remove the saved reading. Previous interpretations may still appear in chat history or saved forecast records.</li>
           <li>Withdraw consent for AI processing without deleting your account: the button above, or Account settings → Privacy and data → “Withdraw AI consent”.</li>
           <li>Delete your account: Account settings → Privacy and data → “Delete account”.</li>
           <li>For complaints or anything else, contact the grievance officer: {GRIEVANCE}.</li>

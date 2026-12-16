@@ -261,6 +261,7 @@ test("admin reviews a credit gift and can retry a lost receipt without a second 
   });
   await page.reload();
   await settings.click();
+  await page.getByText("Credits and coupons", { exact: true }).click();
   await page.getByText("Gift credits", { exact: true }).click();
   await page.getByLabel(/registered email/).fill(recipient.email);
   await page.getByLabel(/Credits to gift/).fill("50");
@@ -285,6 +286,7 @@ test("a non-admin can apply a gift coupon from settings", async ({ page }) => {
   });
   await page.goto("/chat");
   await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByText("Credits and coupons", { exact: true }).click();
   await page.getByText("Redeem coupon", { exact: true }).click();
   await page.getByLabel("Coupon code").fill("TEST-ONLY");
   await page.getByRole("button", { name: "Redeem credits" }).click();

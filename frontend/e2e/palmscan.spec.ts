@@ -58,19 +58,44 @@ test("camera permission error leaves the gallery available", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Choose from gallery" })).toBeEnabled();
 });
 
-test("opening readings and drafting a combined question use no credits", async ({ page }) => {
-  let sends = 0;
-  await page.route("**/api/chat/stream", route => { sends++; return route.abort("failed"); });
+test("menu and composer reading shortcuts keep the same chat and use no credits until sent", async ({ page }) => {
+  const submissions: string[] = [];
+  await page.route("**/api/chat/stream", route => {
+    submissions.push(route.request().postDataJSON().text);
+    return route.fulfill({ contentType: "text/event-stream", body:
+      'data: {"type":"done","messages":[{"id":2,"role":"assistant","content":"Your Mulank is 6.","kind":"text","meta":{},"created_at":""}],"credits_remaining":50}\n\n',
+    });
+  });
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/chat");
-  await page.getByRole("button", { name: "Readings", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Readings" })).toBeVisible();
-  await expect(page.getByRole("main").getByText("Numerology", { exact: true })).toBeVisible();
-  await expect(page.getByRole("main").getByText("Forecast outcomes", { exact: true })).toBeVisible();
+  const chat = page.getByRole("main");
+  await expect(chat.getByText("Welcome", { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Account settings" }).click();
+  const menu = page.getByRole("dialog", { name: "Account settings" });
+  await menu.getByText("Reading tools and history", { exact: true }).click();
+  await expect(menu.getByText("Numerology", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(menu.getByText("Forecast outcomes", { exact: true }).filter({ visible: true })).toBeVisible();
+  await menu.getByText("Ask Jyotish", { exact: true }).click();
+  await menu.getByRole("button", { name: "Draft a combined question" }).click();
+  const input = page.getByPlaceholder("Ask anything…");
+  await expect(input).toHaveValue(/tell me about my career strengths/);
+  await expect(input).toBeFocused();
+  expect(submissions).toEqual([]);
+
+  const palm = page.getByRole("button", { name: "Palm reading", exact: true });
+  const numerology = page.getByRole("button", { name: "Ask about numerology", exact: true });
+  await expect(palm).toBeVisible();
+  await expect(numerology).toBeVisible();
+  await numerology.click();
+  await expect(input).toHaveValue("Numerology report");
+  await expect(input).toBeFocused();
+  expect(submissions).toEqual([]);
+  await input.press("Enter");
+  await expect(chat.getByText("Your Mulank is 6.")).toBeVisible();
+  expect(submissions).toEqual(["Numerology report"]);
+  await expect(page).toHaveURL(/\/chat$/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  await page.getByRole("button", { name: "Draft a combined question" }).click();
-  await expect(page.getByPlaceholder("Ask anything…")).toHaveValue(/tell me about my career strengths/);
-  expect(sends).toBe(0);
 });
 
 test("capture keeps asymmetric camera markings on the correct side and escape releases the stream", async ({ page }) => {

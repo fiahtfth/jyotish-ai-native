@@ -17,17 +17,24 @@ test("the menu fixes the response language across reloads and mixed input", asyn
   await page.addInitScript(value => localStorage.setItem("jyotish_token", value), token);
   await page.goto("/chat");
   const settings = page.locator('button[aria-haspopup="dialog"]').first();
+  const preferences = page.locator("summary").filter({ hasText: /^(Preferences|पसंद)$/ });
+  const openPreferences = async () => {
+    await settings.click();
+    if (!(await preferences.evaluate(el => el.parentElement?.hasAttribute("open")))) {
+      await preferences.click();
+    }
+  };
   for (const [label, lang, question, answer] of [
     ["Hinglish", "hinglish", "Show my D9 chart", "Ye rahi D9"],
     ["हिन्दी", "hi", "Show my D9 chart", "यह रही D9"],
     ["English", "en", "मेरी नवांश कुंडली दिखाओ", "D9 chart with"],
   ]) {
     const choice = page.getByRole("button", { name: label, exact: true });
-    await settings.click();
+    await openPreferences();
     await choice.click();
     await page.keyboard.press("Escape");
     await page.reload();
-    await settings.click();
+    await openPreferences();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     const input = page.locator("textarea,input[placeholder]").filter({ visible: true }).last();
