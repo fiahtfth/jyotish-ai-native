@@ -71,6 +71,8 @@ _FRAME = re.compile(r"\b(?:D[- ]?\d{1,2}|navamsha|navamsa|dasamsa|dashamsha|sapt
                     r"(?:bhava )?chalit|chandra lagna|moon chart|from (?:the |your )?moon)\b", re.I)
 _NEGATED = re.compile(r"\b(?:not|never|nahi|nahin)\b|नहीं|नही", re.I)
 _HOUSE_CLAIMS = (
+    re.compile(rf"(?:the\s+)?(?P<ordinal>{_ORDINAL})\s+(?:house|bhava)\s+"
+               rf"(?:contains?|holds?|houses?)\s+(?P<planets>{_GROUP})", re.I),
     re.compile(rf"(?P<planets>{_GROUP})\s+(?:(?:is|are|was|were|sit(?:s)?|stands?|lies?|placed|posited)\s+)*"
                rf"(?:in|occup(?:ies|y))\s+(?:the\s+)?(?P<ordinal>{_ORDINAL})\s+(?:house|bhava)\b", re.I),
     re.compile(rf"(?P<planets>{_GROUP})\s+(?P<ordinal>{_ORDINAL})\s+(?:ghar|house|bhav|bhava|घर|भाव)\s+"
@@ -96,10 +98,12 @@ def _house_positions(text):
                 right = re.split(r"[;:]|\b(?:but|while|whereas)\b", sentence[match.end():], flags=re.I)[0]
                 if re.match(r"\s+(?:नहीं|नही|nahi\b|nahin\b)", right, re.I):
                     continue
-                frames = _FRAME.findall(left + " " + right)
-                if len({frame.casefold() for frame in frames}) > 1:
-                    continue
-                frame = frames[0].casefold() if frames else "d1"
+                # An explicit frame after a conjunction starts the next assertion.
+                right = re.split(r"\b(?:and|or)\s+(?:in\s+)?(?=" + _FRAME.pattern + ")", right,
+                                 maxsplit=1, flags=re.I)[0]
+                preceding, following = _FRAME.findall(left), _FRAME.findall(right)
+                frames = following or preceding
+                frame = (frames[0] if following else frames[-1]).casefold() if frames else "d1"
                 house = _ordinal_number(match["ordinal"])
                 for planet in re.findall(_PLANETS, match["planets"], re.I):
                     yield _PLANET_ALIASES[planet.casefold()], house, frame

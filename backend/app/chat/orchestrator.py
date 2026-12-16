@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..astro import number_library, palm_library
+from ..astro import number_library, numerology, palm_library
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
@@ -1903,10 +1903,37 @@ _THREE_METHODS = re.compile(
     r"(?:agree|concur|अंक).{0,30}(?:all three|तीनों)", re.I)
 
 
+_AGREEMENT = re.compile(r"\b(?:agree|agrees|concur|converge|both suggest|both point|shared theme|"
+                        r"same conclusion|corroborate)\b|सहमत|साझा संकेत", re.I)
+_COMPARISON_METHODS = {
+    "chart": re.compile(r"kund[al]+i|(?:birth |natal )?chart|कुंडली", re.I),
+    "palm": re.compile(r"palm|head line|heart line|हस्तरेखा|हथेली", re.I),
+    "numbers": re.compile(r"numerolog|birth numbers|mulank|bhagyank|जन्म अंक|अंक ज्योतिष", re.I),
+}
+
+
 def _comparison_issues(reply, result):
-    if _THREE_METHODS.search(reply) and not any(len(rows) == 3 for rows in result.agreement.values()):
-        return ["Describe each available method without claiming agreement across all three."]
+    available = [(numerology.THEMES[theme], {item.method for item in rows})
+                 for theme, rows in result.agreement.items()]
+    for sentence, _ in verify.split_sentences(reply):
+        if re.search(r"\b(?:do not agree|does not agree|cannot agree|no shared theme)\b", sentence, re.I):
+            continue
+        methods = {method for method, pattern in _COMPARISON_METHODS.items() if pattern.search(sentence)}
+        if _THREE_METHODS.search(sentence):
+            methods = set(_COMPARISON_METHODS)
+        elif len(methods) < 2 or not _AGREEMENT.search(sentence):
+            continue
+        if not any(methods <= shared and any(label.casefold() in sentence.casefold() for label in labels)
+                   for labels, shared in available):
+            return ["Use only the supported shared theme and name its contributing methods."]
     return []
+
+
+def _requested_grid(text, profile, today):
+    request = number_requests.classify(text)
+    if request.combined and request.fields == ("grid",):
+        return number_requests.resolve(request, profile, today)
+    return None
 
 
 def _number_context(profile, today, domain, history, analysis, palm, facts=None):
@@ -1914,7 +1941,7 @@ def _number_context(profile, today, domain, history, analysis, palm, facts=None)
             or providers._health_relevant(history, analysis)):
         return ""
     question = _last_user_text(history)
-    explicit = re.search(r"numerolog|mulank|bhagyank|ank jyotish|अंक ज्योतिष|मूलांक|भाग्यांक", question, re.I)
+    explicit = number_requests.classify(question).combined
     if not (domain or analysis or explicit):
         return ""
     # Prefer the resolved forecast window over a year mentioned in passing.
@@ -1926,6 +1953,9 @@ def _number_context(profile, today, domain, history, analysis, palm, facts=None)
     on = date(int(year), 1, 1) if year.isdigit() and int(year) else today
     context = number_library.context(profile, on, domain, palm=bool(palm), include_cycle=len(years) <= 1)
     if context:
+        if grid := _requested_grid(question, profile, today):
+            context += ("\nRequested Lo Shu facts " + json.dumps(grid.facts, ensure_ascii=False)
+                        + ". Explain only these grid facts. The application will show the calculated grid.")
         context += concurrence.prompt(concurrence.for_profile(profile, facts, domain))
     return context
 
@@ -2517,8 +2547,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     # The role matcher runs only for explicitly listed roles or offers, or
     # while a comparison it started is waiting for an answer.
     # Comparing interpretive traditions isn't a shortlist of occupations.
-    comparing_methods = (re.search(r"numerolog|ank jyotish|अंक ज्योतिष", text, re.I)
-                         and re.search(r"kund[al]+i|palm|chart|कुंडली|हस्तरेखा", text, re.I))
+    comparing_methods = number_requests.classify(text).combined
     career_reply = not comparing_methods and career.starts_match(text)
     career_data = prior.get("career_match")
     if career_reply and "career_match" not in prior:
@@ -3029,6 +3058,9 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                 and "incomplete_fallback" not in (providers.turn_trace.get() or {}).get("checks", [])):
             reply = providers.offline_response(history, facts, analysis)
             provider = "computed"
+    if domain != "health" and not is_minor(profile) and not providers._health_relevant(history, analysis):
+        if grid := _requested_grid(text, profile, today):
+            reply = grid.text + "\n\n" + reply
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
     if on_delta and provider != "computed":
         for chunk in _reply_chunks(reply):

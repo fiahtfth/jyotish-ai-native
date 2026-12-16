@@ -53,3 +53,38 @@ def test_abstention_coverage_is_not_outcome_accuracy():
     assert stats["recorded_assessments"] == 14
     assert stats["issued_share_of_recorded_assessments"] == 0
     assert stats["outcome_counts"] == {}
+
+
+def test_verifier_handles_inverse_and_mixed_frame_claims():
+    from app.astro.verify import _house_positions
+
+    assert list(_house_positions("The tenth house contains Saturn.")) == [("Saturn", 10, "d1")]
+    assert set(_house_positions("In D1, Saturn sits in the tenth house and in D9 Venus is in the fourth house.")) == {
+        ("Saturn", 10, "d1"), ("Venus", 4, "d9"),
+    }
+
+
+def test_named_methods_cannot_claim_unsupported_agreement():
+    from app.chat.concurrence import Comparison, Evidence
+    from app.chat.orchestrator import _comparison_issues
+
+    text = "Kundali, palmistry and numerology agree on leadership."
+    chart = Evidence("chart", "D1.Mars.house.10", 1)
+    numbers = Evidence("numbers", "mulank", 1)
+    assert _comparison_issues(text, Comparison((chart, numbers), {1: (chart, numbers)}))
+    palm = Evidence("palm", "palm.fate_line", 1)
+    shared = Comparison((chart, palm, numbers), {1: (chart, palm, numbers)})
+    assert _comparison_issues(text, shared)
+    assert not _comparison_issues("Kundali, palmistry and numerology agree on initiative.", shared)
+    assert not _comparison_issues("The chart and birth numbers agree on initiative.",
+                                  Comparison((chart, numbers), {1: (chart, numbers)}))
+
+
+def test_combined_question_delivers_requested_grid():
+    headers = register_and_profile()
+    result = client.post("/api/chat/send", json={
+        "text": "Compare my Lo Shu grid with my Kundali for career", "language": "en",
+    }, headers=headers)
+    assert result.status_code == 200
+    text = result.json()[-1]["content"]
+    assert "Lo Shu" in text and "Missing" in text and "Repeated" in text and "99" in text
