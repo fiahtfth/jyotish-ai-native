@@ -85,13 +85,8 @@ test("camera permission error leaves the gallery available", async ({ page }) =>
 });
 
 test("Reading Tools keeps palm capture and numerology in the same chat", async ({ page }) => {
-  const submissions: string[] = [];
-  await page.route("**/api/chat/stream", route => {
-    submissions.push(route.request().postDataJSON().text);
-    return route.fulfill({ contentType: "text/event-stream", body:
-      'data: {"type":"done","messages":[{"id":2,"role":"assistant","content":"Your Mulank is 6.","kind":"text","meta":{},"created_at":""}],"credits_remaining":50}\n\n',
-    });
-  });
+  let submissions = 0;
+  await page.route("**/api/chat/stream", route => { submissions++; return route.abort(); });
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/chat");
   const chat = page.getByRole("main");
@@ -112,19 +107,24 @@ test("Reading Tools keeps palm capture and numerology in the same chat", async (
   await page.keyboard.press("Escape");
   await expect(capture).toHaveCount(0);
   const input = page.getByPlaceholder("Ask anything…");
-  expect(submissions).toEqual([]);
-
+  await input.fill("What does next year look like?");
   const palm = page.getByRole("button", { name: "Palm reading", exact: true });
-  const numerology = page.getByRole("button", { name: "Ask about numerology", exact: true });
+  const numerology = page.getByRole("button", { name: "Numerology", exact: true });
   await expect(palm).toBeVisible();
-  await expect(numerology).toBeVisible();
   await numerology.click();
-  await expect(input).toHaveValue("Numerology report");
-  await expect(input).toBeFocused();
-  expect(submissions).toEqual([]);
-  await input.press("Enter");
-  await expect(chat.getByText("Your Mulank is 6.")).toBeVisible();
-  expect(submissions).toEqual(["Numerology report"]);
+  const numbers = page.getByRole("dialog", { name: "Numerology", exact: true });
+  await expect(numbers.getByLabel("Name in Roman letters")).toBeVisible();
+  await numbers.getByText("Date, mobile, business & compatibility").click();
+  await expect(numbers.getByLabel("Mobile number")).toBeVisible();
+  await numbers.getByLabel("Name in Roman letters").fill("Arjun");
+  await page.keyboard.press("Escape");
+  await expect(numbers).toHaveCount(0);
+  await expect(input).toHaveValue("What does next year look like?");
+  expect(submissions).toBe(0);
+  await numerology.click();
+  await expect(numbers.getByLabel("Name in Roman letters")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(chat.getByText("Welcome", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/chat$/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

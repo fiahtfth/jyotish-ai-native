@@ -24,7 +24,6 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
   const { lang } = useI18n();
   const hi = lang === "hi";
   const [report, setReport] = useState<NumberReport>();
-  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const output = useRef<HTMLDivElement>(null);
@@ -76,13 +75,8 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
     </section>;
   }
   const cmp = report?.compatibility;
-  return <details className="open:bg-bgsoft rounded-xl" onToggle={e => {
-    if (e.target !== e.currentTarget) return;
-    setExpanded(e.currentTarget.open);
-    if (!e.currentTarget.open) { setReport(undefined); setError(""); }
-  }}>
-    <summary className="cursor-pointer p-3">{hi ? "अंक ज्योतिष" : "Numerology"}</summary>
-    {expanded && <form onSubmit={calculate} onChange={() => setReport(undefined)} autoComplete="off" className="px-3 pb-4">
+  return <>
+    <form onSubmit={calculate} onChange={() => setReport(undefined)} autoComplete="off" className="pb-4">
       <p className="mb-3 text-muted">{hi ? "प्रोफ़ाइल की जन्मतिथि से गणना मुफ़्त है।" : "Uses the saved birth date. No credits needed."}</p>
       <fieldset disabled={busy || disabled} className="min-w-0 space-y-3">
         <label className="block">{hi ? "नाम अंग्रेज़ी में" : "Name in Roman letters"}
@@ -107,8 +101,8 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
         <button className="w-full rounded-xl py-3 bg-accent text-white disabled:opacity-50">{busy ? "…" : hi ? "गणना करें" : "Calculate numbers"}</button>
       </fieldset>
       {error && <p role="alert" className="mt-2">{error}</p>}
-    </form>}
-    {expanded && report && <div ref={output} tabIndex={-1} className="rounded-xl bg-card border border-bord p-3 space-y-4">
+    </form>
+    {report && <div ref={output} tabIndex={-1} className="rounded-xl bg-card border border-bord p-3 space-y-4">
       <section><h3 className="font-serif-astro text-xl">{hi ? "जन्म अंक" : "Birth numbers"}</h3>
         {line(base("mulank"), report.mulank)}{line(base("bhagyank"), report.bhagyank)}
       </section>
@@ -151,5 +145,5 @@ export default function Numerology({ id, profiles, disabled }: { id: number; pro
         {report.notes.map(note => <p key={note} className="mt-2">{note}</p>)}</details>}
       <p className="text-xs text-muted">{hi ? "ये प्रतीकात्मक संकेत हैं। नाम बदलना ज़रूरी नहीं है।" : "These are symbolic themes. Spelling changes are optional and cannot guarantee results."}</p>
     </div>}
-  </details>;
+  </>;
 }

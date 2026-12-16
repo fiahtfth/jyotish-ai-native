@@ -34,6 +34,7 @@ export default function Chat() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [adding, setAdding] = useState(false);
   const [editingBirth, setEditingBirth] = useState(false);
+  const [numerologyOpen, setNumerologyOpen] = useState(false);
   const [reload, setReload] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [palmError, setPalmError] = useState("");
@@ -44,6 +45,7 @@ export default function Chat() {
   const [loading, setLoading] = useState(true);
   const dark = useSyncExternalStore(subscribeDark, getDark, getDarkServer);
   const settings = useRef<HTMLDialogElement>(null);
+  const numerologyDialog = useRef<HTMLDialogElement>(null);
   const loadedProfile = useRef<number | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [live, setLive] = useState<string | null>(null);
@@ -76,6 +78,8 @@ export default function Chat() {
         if (loadedProfile.current !== profileId) {
           setAdding(false); setLoading(true); setInput(""); setMsgs([]); setQuotaNotice(""); setRetry(null); setPalmError("");
           settings.current?.close();
+          numerologyDialog.current?.close();
+          setNumerologyOpen(false);
           loadedProfile.current = profileId;
         }
         setMe(account);
@@ -255,11 +259,12 @@ export default function Chat() {
     setReload(current => current + 1);
   }, []);
 
-  function draft(text: string) {
+  function openNumerology() {
+    const dialog = numerologyDialog.current;
+    if (!dialog || dialog.open) return;
     settings.current?.close();
-    if (retry?.text !== text || retry.language !== lang) setRetry(null);
-    setInput(text);
-    requestAnimationFrame(() => composer.current?.focus());
+    dialog.showModal();
+    setNumerologyOpen(true);
   }
 
   async function changePalm(remove: boolean) {
@@ -354,8 +359,8 @@ export default function Chat() {
                       </>}
                     </div>
                   </details>
-                  <Numerology key={`numerology-${me.active_profile_id}`} id={me.active_profile_id}
-                    profiles={me.profiles || []} disabled={busy} />
+                  <button type="button" className={row} disabled={promptDisabled} aria-haspopup="dialog"
+                    onClick={openNumerology}>{t("numerologyTitle")}</button>
                 </>}
               </div>
             </details>
@@ -409,6 +414,21 @@ export default function Chat() {
           </>}
         </div>
       </dialog>
+
+      {me?.active_profile_id && !setup && <dialog ref={numerologyDialog} aria-label={t("numerologyTitle")}
+        onClose={e => { if (!e.currentTarget.open) setNumerologyOpen(false); }}
+        onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+        className="m-auto w-[calc(100%_-_2rem)] max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">
+        <div className="p-4 text-sm">
+          <div className="sticky -top-4 z-10 flex items-center justify-between gap-2 bg-card pb-2">
+            <h2 className="font-serif-astro text-xl">{t("numerologyTitle")}</h2>
+            <button type="button" className="size-10 shrink-0 text-xl" aria-label={t("dismiss")}
+              onClick={() => numerologyDialog.current?.close()}>×</button>
+          </div>
+          {numerologyOpen && <Numerology key={me.active_profile_id} id={me.active_profile_id}
+            profiles={me.profiles || []} disabled={busy} />}
+        </div>
+      </dialog>}
 
       {me && me.email_verified === false && me.email_delivery !== false && !bannerOff && (
         <div className="flex items-center justify-between gap-2 px-4 py-1.5 text-xs bg-accentsoft text-accent" role="status">
@@ -619,8 +639,8 @@ export default function Chat() {
             }}
             onError={message => setQuotaNotice(message)} />}
           {me?.active_profile_id && <button type="button"
-            onClick={() => draft(t("menuNumerologyPrompt"))} disabled={promptDisabled}
-            aria-label={t("menuAskNumerology")} title={t("menuAskNumerology")}
+            onClick={openNumerology} disabled={promptDisabled} aria-haspopup="dialog"
+            aria-label={t("numerologyTitle")} title={t("numerologyTitle")}
             className="size-11 shrink-0 rounded-full border border-bord bg-card text-accent hover:bg-bgsoft disabled:opacity-50">
             <svg aria-hidden="true" className="mx-auto" width="21" height="21" viewBox="0 0 24 24"
               fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
