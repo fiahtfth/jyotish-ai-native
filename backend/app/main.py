@@ -58,9 +58,10 @@ if os.environ.get("SENTRY_DSN"):
 async def lifespan(_app: FastAPI):
     init_db()
     if settings.ENGINE == "pillars":
-        from .astro import book_store
+        from .astro import book_store, number_library
         from .db import engine_db
         _app.state.books_ready = book_store.restore(engine_db)
+        _app.state.numerology_books_ready = book_store.restore(engine_db, number_library)
     engine.compute  # warm import
     yield
 
@@ -1472,6 +1473,7 @@ def admin_feedback(limit: int = Query(default=100, ge=1, le=500),
 def health():
     status = {"ok": True, "llm_provider": settings.LLM_PROVIDER,
               "engine": settings.ENGINE, "books_ready": getattr(app.state, "books_ready", False),
+              "numerology_books_ready": getattr(app.state, "numerology_books_ready", False),
               "features": {"kp": settings.KP_ENABLED,
                            "email": bool(settings.SMTP_HOST),
                            "palmistry": settings.LLM_PROVIDER == "gemini"

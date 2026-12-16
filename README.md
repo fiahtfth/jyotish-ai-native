@@ -69,7 +69,7 @@ cd backend
 .venv/bin/python scripts/index_numerology.py "$HOME/Downloads/Numerology Books"
 ```
 
-The script reuses local text files and downloads missing editions from Project Gutenberg or the Internet Archive. It records their URLs and SHA-256 hashes. Check line ranges when an edition changes. To extend the library, add an accessible edition to `SOURCES`, review the relevant passages, add tagged summaries to `NOTES` and rebuild. Keep the texts and database out of Git and Docker. A deployment without this private index uses the portable catalogue.
+The script reuses local text files and downloads missing editions from Project Gutenberg or the Internet Archive. It records their URLs and SHA-256 hashes. Check line ranges when an edition changes. To extend the library, add an accessible edition to `SOURCES`, review the relevant passages, add tagged summaries to `NOTES` and rebuild. Keep the texts and database out of Git and Docker. For a release, verify the rebuilt SHA-256, update `NUMBER_DIGEST` in `book_store.py` if it changed, then run `scripts/publish_book_index.py --numerology` with the intended PostgreSQL database configured. Check `numerology_books_ready` at `/api/health`. A deployment without this private index uses the portable catalogue.
 
 ### Palmistry
 

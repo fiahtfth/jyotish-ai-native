@@ -128,3 +128,40 @@ def test_fulltext_requires_reviewed_spans(monkeypatch, tmp_path):
     assert "arbitrary" not in str(hits) and "unreviewed" not in str(hits)
     index.write_bytes(b"damaged")
     assert lib.retrieve(["relationship"])[0]["source"] == "westcott"
+
+
+def test_private_libraries_remain_independent(monkeypatch, tmp_path):
+    import gzip
+    import hashlib
+    import sqlite3
+    from unittest.mock import MagicMock
+    from app.astro import book_store as store, book_library
+
+    payloads = {}
+    monkeypatch.setattr(store, "_cache", {})
+    for library, digest in [(book_library, "DIGEST"), (lib, "NUMBER_DIGEST")]:
+        path = tmp_path / digest
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE VIRTUAL TABLE passages USING fts5(body)")
+            db.execute("INSERT INTO passages VALUES ('number dasha')")
+            db.execute("CREATE TABLE books(title)")
+            db.execute("INSERT INTO books VALUES (?)", (digest,))
+            db.execute("CREATE TABLE sources(source)")
+            db.executemany("INSERT INTO sources VALUES (?)", [(k,) for k in lib.SOURCES])
+        raw = path.read_bytes()
+        signature = hashlib.sha256(raw).hexdigest()
+        monkeypatch.setattr(store, digest, signature)
+        monkeypatch.setattr(library, "INDEX", path)
+        payloads[signature] = gzip.compress(raw)
+    engine = MagicMock()
+    engine.dialect.name = "postgresql"
+    conn = engine.connect.return_value.__enter__.return_value
+    conn.execute.side_effect = lambda sql, args=None: [(payloads[args["digest"]],)] if args else []
+    assert store.restore(engine)
+    first = book_library.INDEX
+    assert store.restore(engine, lib)
+    assert first == book_library.INDEX and store.ready(first)
+    assert store.ready(lib.INDEX, lib) and not store.ready(first, lib)
+    payloads[store.NUMBER_DIGEST] = gzip.compress(b"invalid")
+    assert not store.restore(engine, lib)
+    assert store.ready(first) and store.ready(lib.INDEX, lib)
