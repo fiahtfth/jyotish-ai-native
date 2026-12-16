@@ -28,7 +28,7 @@ from .astro import palm as palm_cv
 from .astro import vimshottari as native_vimshottari
 from .astro.engine import BirthInput, _rasi_positions, apply, calc_lock, dasha_year_days, engine
 from .auth import current_user
-from .chat import orchestrator
+from .chat import number_requests, orchestrator, palm_controls
 from .db import BirthProfile, SynthesisCache, User, get_db
 from .llm import providers
 
@@ -368,6 +368,21 @@ def personality_synthesize(body: PersonalitySynthesisIn,
 PALM_SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
 
 
+class PalmPreference(BaseModel):
+    enabled: bool
+
+
+@router.patch("/api/palmistry/saved/{profile_id}")
+def set_palm_use(profile_id: int, body: PalmPreference,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return palm_controls.update_saved(db, _usable_profile(db, user, profile_id), enabled=body.enabled)
+
+
+@router.delete("/api/palmistry/saved/{profile_id}")
+def remove_saved_palm(profile_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return palm_controls.update_saved(db, _usable_profile(db, user, profile_id), delete=True)
+
+
 def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: str,
                         result: dict, quality: dict, free_scan: bool) -> list:
     """Persist the analysis on the profile (never the photo) and append the
@@ -423,6 +438,7 @@ def palmistry_reading(image: UploadFile = File(...),
         raise HTTPException(422, "Upload a non-empty palm photograph.")
     if focus and len(focus) > 2000:
         raise HTTPException(422, "Keep your palmistry question under 2000 characters.")
+    focus = number_requests.redact(focus or "")
     try:
         with Image.open(io.BytesIO(image_bytes)) as photo:
             if photo.format not in {"JPEG", "PNG", "WEBP"}:
@@ -462,7 +478,8 @@ def palmistry_reading(image: UploadFile = File(...),
         log.warning("palm CV analysis failed, using vision only: %s", exc)
     # The first scan per profile is free; re-scans cost a reading's credits.
     # Check before the expensive vision call, charge only after it succeeds.
-    free_scan = not profile.palm_analysis
+    revision = profile.palm_revision
+    free_scan = not palm_controls.status(profile)["palm_scan_used"]
     if not free_scan:
         _main()._check_question_credits(db, user.id)
     chart = orchestrator.palm_chart_context(profile, focus or "")
@@ -479,6 +496,12 @@ def palmistry_reading(image: UploadFile = File(...),
         raise HTTPException(502, str(exc))
     except httpx.HTTPError:
         raise HTTPException(502, "Palm reading failed — the model is unavailable right now.")
+    db.refresh(user)
+    if user.ai_withdrawn_at is not None or not user.llm_consent:
+        raise HTTPException(403, "AI processing is disabled.")
+    palm_controls.reserve_completed_scan(db, profile, revision)
+    if profile.relation != "self" and not profile.permission_confirmed_at:
+        raise HTTPException(409, "Confirm permission for this birth profile.")
     messages = _store_palm_reading(db, profile, hand or "", focus or "", result, quality, free_scan)
     if not free_scan:
         balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
@@ -508,7 +531,7 @@ class PalmCompatIn(BaseModel):
 
 
 def _palm_record(profile: BirthProfile) -> dict | None:
-    if not profile.palm_analysis:
+    if not profile.palm_analysis or not profile.palm_enabled:
         return None
     try:
         data = json.loads(profile.palm_analysis)

@@ -1,8 +1,5 @@
-"""Outgoing email. SMTP (STARTTLS) when JYOTISH_SMTP_HOST is set; otherwise the
-message is logged (dev mode). In prod without SMTP only a stub line is logged,
-because bodies contain single-use tokens."""
+"""Send account messages over SMTP with STARTTLS."""
 import logging
-import os
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -15,10 +12,7 @@ log = logging.getLogger(__name__)
 def send_email(to: str, subject: str, body: str) -> bool:
     """Best-effort send; never raises. Returns True if handed to SMTP."""
     if not settings.SMTP_HOST:
-        if os.environ.get("JYOTISH_ENV") == "prod":
-            log.warning("SMTP not configured; email %r to %s not sent", subject, to)
-        else:
-            log.info("[dev mail] to=%s subject=%s\n%s", to, subject, body)
+        log.warning("Email delivery is disabled")
         return False
     msg = EmailMessage()
     msg["From"] = settings.SMTP_FROM
@@ -33,5 +27,5 @@ def send_email(to: str, subject: str, body: str) -> bool:
             s.send_message(msg)
         return True
     except Exception as exc:  # network/auth errors must not break the request
-        log.error("email to %s failed: %s", to, type(exc).__name__)
+        log.error("Email delivery failed (%s)", type(exc).__name__)
         return False

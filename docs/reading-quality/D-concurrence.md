@@ -1,0 +1,11 @@
+# D · Evidence-based comparisons and conversational follow-ups
+
+**R2 · Own** new `backend/app/chat/concurrence.py`, `backend/app/chat/memory.py` and new `backend/tests/test_concurrence.py`. Cases D01–D07. Read `number_library.comparison` for the failure example. Lead removes the old call sites. E owns retrieval code.
+
+1. Use the saved decision and explicit supported facts from the chart, usable observed palm sections and B’s numeric roots. Each candidate theme carries method, profile scope, topic, evidence ID, direction, uncertainty and source version. Keep the raw photo, names and unrelated fields out of the comparison. A generated reply, advice or a retrieved book alone cannot serve as chart evidence.
+2. Build a small reviewed mapping for career, study and relationships. Map only facts that actually support a theme. Reject unclear, contradicted or negated palm observations. Keep written observations separate from the earlier combined interpretation to avoid counting a prior inference twice.
+3. Compare distinct methods for the same topic. Three-way agreement requires three usable supporting facts. Two methods can support a limited comparison. Mixed indicators should name the specific tension. Missing evidence means omit it, or explain the limitation if explicitly asked. Never change forecast disposition, dates, confidence, facts or registration.
+4. Preserve the user’s requested perspective and answer it first. Return one concise optional comparison. If the evidence does not support agreement, leave it out. Reuse the saved analysis on “why?” and surface a changed time window or corrected birth details if that explains a difference. No extra diagnostic model call.
+5. Scope memory to the active authorized profile and calculation fingerprint. Invalidate derived material after profile changes, revoked consent or palm removal. The lead connects G’s invalidation hooks in R3. Use language-appropriate phrasing, avoid rote fillers, generic dual traits and claims that symbolism proves a future event.
+
+**Acceptance.** Identical locked facts and verdict across chart-only, chart plus notes, chart plus notes and palm, and combined mode. No “all agree” from incidental words such as “take care.” Provide a compact evidence table to the lead for offline tests, never a public likelihood score.

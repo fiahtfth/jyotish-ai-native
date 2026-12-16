@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
-from sqlalchemy import func
+from sqlalchemy import func, text as sql_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
@@ -23,7 +23,7 @@ from .auth import (
     verify_password,
 )
 from . import reply_language
-from .chat import memory, orchestrator, safety, services, quality
+from .chat import memory, orchestrator, safety, services, quality, palm_controls, number_requests
 from .llm import providers
 from .config import settings
 from .palm_upload_limit import PalmUploadLimitMiddleware
@@ -175,6 +175,8 @@ def forgot_password(body: ForgotIn, request: Request, background: BackgroundTask
     ip_key = "ip:" + _client_ip(request)
     _throttle_check(ip_key)
     _throttle_record(ip_key)
+    if not settings.SMTP_HOST:
+        return {"ok": True}
     u = db.query(User).filter(User.email == body.email.lower()).first()
     if u:
         raw = issue_auth_token(db, u, "reset")
@@ -493,7 +495,7 @@ def _profile_item(p: BirthProfile, active_id: int | None) -> dict:
             "calibration_state": p.calibration_state or "pending",
             "predictions_allowed": bool(p.predictions_allowed),
             "permission_confirmed": bool(p.permission_confirmed_at),
-            "has_palm": bool(p.palm_analysis),
+            **palm_controls.status(p),
             "is_active": p.id == active_id}
 
 
@@ -885,7 +887,8 @@ def _replay(conv, turn_id):
 
 
 def _prepare_turn(db, conv, profile, body):
-    free = (orchestrator.is_prediction_followup_reply(conv, body.text)
+    request = number_requests.classify(body.text)
+    free = (request.free or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
             or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
@@ -897,24 +900,33 @@ def _prepare_turn(db, conv, profile, body):
 
 
 def _complete_turn(db, conv, profile, body, on_delta=None):
+    if body.turn_id and db.get_bind().dialect.name == "postgresql":
+        # Serialize only simultaneous copies of the same logical turn, not unrelated readings.
+        db.execute(sql_text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                   {"key": f"jyotish:chat:{conv.id}:{body.turn_id}"})
+        db.expire(conv, ["messages"])
     if previous := _replay(conv, body.turn_id):
         return previous
-    followup = orchestrator.is_prediction_followup_reply(conv, body.text)
+    request = number_requests.classify(body.text)
+    followup = orchestrator.is_prediction_followup_reply(conv, request.safe_text)
     trace = {}
+    started = time.monotonic()
     tracking = providers.turn_trace.set(trace)
     token = reply_language.selected.set(body.language)
+    chunks = [] if on_delta is not None else None
     try:
-        messages = orchestrator.handle_message(db, conv, profile, body.text, on_delta=on_delta)
+        messages = orchestrator.handle_message(db, conv, profile, body.text,
+                                               on_delta=chunks.append if chunks is not None else None,
+                                               number_request=request)
     finally:
         reply_language.selected.reset(token)
         providers.turn_trace.reset(tracking)
-    if trace:
-        answer = next((m for m in reversed(messages) if m.role == "assistant"), None)
-        if answer is not None:
-            meta = json.loads(answer.meta_json or "{}")
-            if "incomplete_fallback" in trace.get("checks", []):
-                meta["service_free"] = True
-            answer.meta_json = json.dumps({**meta, "quality": trace})
+    trace.pop("_deadline", None)
+    trace["elapsed_ms"] = round(1000 * (time.monotonic() - started))
+    trace["requested_method"] = "numerology" if request.route != "ordinary" else "unspecified"
+    answer = next((m for m in reversed(messages) if m.role == "assistant"), None)
+    if answer is not None and "incomplete_fallback" in trace.get("checks", []):
+        answer.meta_json = json.dumps({**json.loads(answer.meta_json or "{}"), "service_free": True})
     # The calculation is complete before taking the account lock. PostgreSQL
     # serializes debits here. On SQLite the message flush already holds a write lock.
     balance = (db.query(CreditBalance).filter_by(user_id=profile.user_id)
@@ -932,9 +944,16 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
             return previous
         for m in messages:
             m.meta_json = json.dumps({**json.loads(m.meta_json or "{}"), "turn_id": body.turn_id})
-    if not followup and not _nonbillable_reply(messages):
+    billable = not followup and not _nonbillable_reply(messages)
+    trace["charged"] = billable
+    if answer is not None:
+        answer.meta_json = json.dumps({**json.loads(answer.meta_json or "{}"), "quality": trace})
+    if billable:
         _charge_question_credits(db, balance.user_id)
     db.commit()
+    if on_delta is not None:
+        for chunk in chunks:
+            on_delta(chunk)
     return messages
 
 
@@ -958,8 +977,12 @@ def chat_send(body: ChatIn, response: Response, user: User = Depends(current_use
 def _save_user_message_after_failure(db: Session, conv_id: int | None, text: str):
     """A failed turn commits nothing, so keep the user's own message — the
     client shows it again on the next history load instead of losing it."""
-    if conv_id is None or orchestrator.numerology.lookup(text):
+    if conv_id is None:
         return
+    request = number_requests.classify(text)
+    if request.route != "ordinary":
+        return
+    text = request.safe_text
     try:
         db.rollback()
         conv = db.get(Conversation, conv_id)
@@ -1415,12 +1438,27 @@ def response_quality(admin: User = Depends(require_admin), db: Session = Depends
             .filter(Message.role == "assistant", Message.kind.in_(("text", "analysis")))
             .order_by(Message.id.desc()).limit(1000).all())
     categories = defaultdict(int)
+    durations = []
+    billed_incomplete = 0
+    purposes = defaultdict(int)
+    token_totals = defaultdict(int)
+    usage_count = 0
     for raw, vote, category in rows:
         if vote == -1:
             categories[category if category in quality.REASONS else "Other"] += 1
         meta = json.loads(raw or "{}")
         trace = meta.get("quality", {})
+        if isinstance(trace.get("elapsed_ms"), int):
+            durations.append(trace["elapsed_ms"])
+        billed_incomplete += int(bool(trace.get("charged") and "incomplete_fallback" in trace.get("checks", [])))
         for call in trace.get("attempts", []):
+            purposes[call.get("purpose") or "unknown"] += 1
+            usage = call.get("usage") or {}
+            if usage:
+                usage_count += 1
+                for key in ("input_tokens", "output_tokens", "total_tokens"):
+                    if type(usage.get(key)) is int:
+                        token_totals[key] += usage[key]
             t = totals[call["provider"]]
             t["attempts"] += 1
             t["failed"] += int(call["status"] != "ok")
@@ -1435,7 +1473,13 @@ def response_quality(admin: User = Depends(require_admin), db: Session = Depends
     for t in totals.values():
         duration = t.pop("ms")
         t["mean_attempt_ms"] = round(duration / t["attempts"]) if t["attempts"] else None
-    return {"sample": len(rows), "providers": dict(totals), "reasons": dict(categories)}
+    durations.sort()
+    percentiles = {f"p{percent}": durations[max(0, (percent * len(durations) + 99) // 100 - 1)]
+                   for percent in (50, 95)} if durations else {}
+    return {"sample": len(rows), "providers": dict(totals), "reasons": dict(categories),
+            "timed_sample": len(durations), "turn_duration_ms": percentiles,
+            "attempts_by_purpose": dict(purposes), "charged_incomplete": billed_incomplete,
+            "reported_tokens": dict(token_totals), "attempts_with_reported_usage": usage_count}
 
 
 @app.get("/api/admin/feedback")

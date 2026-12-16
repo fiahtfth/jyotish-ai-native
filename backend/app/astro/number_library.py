@@ -50,6 +50,8 @@ NOTES = [
     ("taylor",3784,3795,"business finance", "A business name and an individual's name can be examined separately. A numerical match cannot establish commercial success."),
     ("taylor",3999,4012,"compatibility", "Shared patterns can prompt discussion about home life. Avoid assumptions about marriage roles or changing a surname."),
     ("luck",3036,3052,"cycles", "A date can be compared to a personal root as a reflective exercise. It cannot establish an event date."),
+    ("kabala",1772,1786,"grid", "In a three-by-three magic square the full arrangement balances to fifteen along each row, column and diagonal. A birth digit grid records presence and repetition in those positions."),
+    ("taylor",475,480,"correction name", "One spelling can receive a different numerical interpretation from another spelling. This comparison can prompt reflection without changing a person's identity or recommending a legal name change."),
 ]
 # Contemporary conventions and product rules are kept separate from book claims.
 METHODS = {
@@ -60,6 +62,15 @@ METHODS = {
     "cycles": "Calendar cycles describe symbolic themes only. Never use them as a timing trigger.",
     "correction": "Spelling variants explore a chosen numerical target only. Never prescribe a name change.",
     "compatibility": "Compare shared roots and complementary digit sets. Do not calculate a relationship success percentage.",
+    "compound": "Show the original total and every reduction step. Compound values with the same root can have different intermediate totals. Apply the stated mapping consistently.",
+    "grid_repeat": "Repeated digits record a count. Reflect on the theme associated with that digit without assuming a stronger trait.",
+    "grid_missing": "An empty cell records that a digit is absent from the date. Its theme can be discussed as a prompt rather than a personal deficiency.",
+    "year": "Treat the personal year as a broad symbolic theme for a specified calendar year.",
+    "month": "The personal month is interpreted for one specified month. Keep it within the chosen personal year.",
+    "day": "The personal day is a daily reflection for the selected date. It cannot time or establish an event.",
+    "business": "Show the results for the supplied spellings under each requested alphabet. Commercial factors such as availability, clarity and pronunciation have a separate role.",
+    "name_pair": "Describe each spelling's result independently before comparing any shared roots. Similar totals imply neither an identity match nor a better business name.",
+
 }
 
 
@@ -76,9 +87,13 @@ def retrieve(keys, limit=6):
     """Return ranked book passages identified by source span, plus original method notes."""
     keys = tuple(dict.fromkeys(keys))
     hits = []
+    seen = set()
     for key in keys:
         for book, start, end, _, note in catalog().get(key, []):
-            hits.append({"source": book, "lines": [start, end], "text": note})
+            span = (book, start, end)
+            if span not in seen:
+                seen.add(span)
+                hits.append({"source": book, "lines": [start, end], "text": note})
         if key in METHODS:
             hits.append({"source": "method", "text": METHODS[key]})
         if len(hits) >= limit:
@@ -119,15 +134,49 @@ QUERIES = {"career": "birth number express", "relationship": "marriage harmony",
 @lru_cache(maxsize=64)
 def related_note(index_path, version, topic):
     # Cache by file version, never by a user identifier.
+    topics = {"relationship": {"relationship", "compatibility"},
+              "finance": {"finance", "business"}, "business": {"business", "name"}}
+    allowed = topics.get(topic, {topic})
     try:
         for source, first, last, _ in search_sources(QUERIES[topic], limit=20, index=index_path):
             for book, start, end, tags, text in NOTES:
                 if (source == book and first <= end and last >= start
-                        and not re.match(r"[rm]\d", tags) and not (topic == "career" and "correction" in tags)):
+                        and allowed.intersection(tags.split())):
                     return {"source": book, "lines": [start, end], "text": text}
     except (OSError, sqlite3.Error):
         pass
     return None
+
+
+def request_notes(fields, facts, limit=6):
+    """Rank method notes for the requested calculation before general symbolism."""
+    keys = []
+    for key in fields:
+        if key in {"year", "month", "day"}:
+            keys.extend((key, "cycles"))
+        elif key in {"business", "chaldean", "pythagorean", "compound", "mobile", "compatibility"}:
+            keys.append(key)
+        elif key == "grid":
+            keys.append("grid")
+            if facts.get("repeated"):
+                keys.append("grid_repeat")
+            if facts.get("missing"):
+                keys.append("grid_missing")
+        elif key == "variants":
+            keys.append("correction")
+        elif key == "master":
+            keys.extend(f"m{n}" for n in facts.get("master", []))
+        elif key == "debt":
+            keys.append("debt")
+    if len(facts.get("names", {})) > 1:
+        keys.append("name_pair")
+    for alias, row in facts.items():
+        if alias in {"mulank", "bhagyank", "year", "month", "day"} and row.get("root"):
+            keys.append("r" + str(row["root"]))
+    for pair in facts.get("names", {}).values():
+        for row in pair.values():
+            keys.append("r" + str(row["root"]))
+    return retrieve(keys, limit=limit)
 
 
 def context(profile, on, domain, palm=False, include_cycle=True):

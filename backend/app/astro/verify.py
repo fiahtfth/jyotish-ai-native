@@ -25,7 +25,7 @@ def _claims_planet_sign(text: str):
             text, re.I):
         # a divisional-chart claim ("in Capricorn navamsa") is checked against
         # that varga, not the D1 chart — skip it here
-        if re.search(r"^\s+(?:in\s+(?:the\s+)?)?(navamsa|dasamsa|dashamsha|saptamsa|hora|"
+        if re.search(r"^\s+(?:in\s+(?:the\s+)?)?(navamsa|navamsha|dasamsa|dashamsha|saptamsa|hora|"
                      r"chaturthamsa|dwadasamsa|rashi|d[- ]?\d+)\b",
                      text[m.end():], re.I):
             continue
@@ -42,11 +42,88 @@ def _claims_dasha(text: str):
     return out
 
 
+_PLANET_ALIASES = {p.casefold(): p for p in K.PLANET_NAMES.values()}
+for _planet, _aliases in zip(K.PLANET_NAMES.values(), (
+    "surya सूर्य", "chandra चंद्र चन्द्र", "mangal मंगल", "budh बुध",
+    "guru brihaspati गुरु बृहस्पति", "shukra शुक्र", "shani शनि", "राहु", "केतु",
+)):
+    _PLANET_ALIASES.update({alias: _planet for alias in _aliases.split()})
+_PLANETS = r"(?<!\w)(?:" + "|".join(_PLANET_ALIASES) + r")(?![\w\u0900-\u097f])"
+_GROUP = rf"{_PLANETS}(?:\s*(?:,\s*(?:and\s+)?|&\s*|and\s+|aur\s+|और\s+|तथा\s+){_PLANETS})*"
+_ORDINALS = {}
+for _number, _aliases in enumerate((
+    "first pehla pehle पहला पहले प्रथम",
+    "second doosra doosre dusra dusre दूसरा दूसरे द्वितीय",
+    "third teesra teesre तीसरा तीसरे तृतीय",
+    "fourth chautha chauthe चौथा चौथे चतुर्थ",
+    "fifth paanchva paanchve पांचवां पांचवें पाँचवाँ पाँचवें पंचम",
+    "sixth chhatha chhathe छठा छठे षष्ठ",
+    "seventh saatva saatve सातवां सातवें सप्तम",
+    "eighth aathva aathve आठवां आठवें अष्टम",
+    "ninth nauva nauve नौवां नौवें नवम",
+    "tenth dasva dasve दसवां दसवें दशम",
+    "eleventh gyarahva gyarahve ग्यारहवां ग्यारहवें एकादश",
+    "twelfth barahva barahve बारहवां बारहवें द्वादश",
+), 1):
+    _ORDINALS.update({alias: _number for alias in _aliases.split()})
+_ORDINAL = r"(?:\d{1,2}(?:st|nd|rd|th|वाँ|वां|वें)?|" + "|".join(_ORDINALS) + ")"
+_FRAME = re.compile(r"\b(?:D[- ]?\d{1,2}|navamsha|navamsa|dasamsa|dashamsha|saptamsa|"
+                    r"(?:bhava )?chalit|chandra lagna|moon chart|from (?:the |your )?moon)\b", re.I)
+_NEGATED = re.compile(r"\b(?:not|never|nahi|nahin)\b|नहीं|नही", re.I)
+_HOUSE_CLAIMS = (
+    re.compile(rf"(?P<planets>{_GROUP})\s+(?:(?:is|are|was|were|sit(?:s)?|stands?|lies?|placed|posited)\s+)*"
+               rf"(?:in|occup(?:ies|y))\s+(?:the\s+)?(?P<ordinal>{_ORDINAL})\s+(?:house|bhava)\b", re.I),
+    re.compile(rf"(?P<planets>{_GROUP})\s+(?P<ordinal>{_ORDINAL})\s+(?:ghar|house|bhav|bhava|घर|भाव)\s+"
+               rf"(?:में|mein|me)(?=\s|[।,.!?]|$)", re.I),
+)
+
+
+def _ordinal_number(term):
+    term = term.casefold()
+    return int(match[0]) if (match := re.match(r"\d+", term)) else _ORDINALS[term]
+
+
+def _house_positions(text):
+    """Return explicit affirmative placement claims and the stated chart frame."""
+    for sentence, _ in split_sentences(text):
+        if sentence.rstrip().endswith("?"):
+            continue
+        for pattern in _HOUSE_CLAIMS:
+            for match in pattern.finditer(sentence):
+                # Conjunctions inside the planet list belong to this assertion.
+                # Explicit contrast separates assertions in mixed-frame prose.
+                left = re.split(r"[;:]|\b(?:but|while|whereas)\b", sentence[:match.start()], flags=re.I)[-1]
+                right = re.split(r"[;:]|\b(?:but|while|whereas)\b", sentence[match.end():], flags=re.I)[0]
+                if re.match(r"\s+(?:नहीं|नही|nahi\b|nahin\b)", right, re.I):
+                    continue
+                frames = _FRAME.findall(left + " " + right)
+                if len({frame.casefold() for frame in frames}) > 1:
+                    continue
+                frame = frames[0].casefold() if frames else "d1"
+                house = _ordinal_number(match["ordinal"])
+                for planet in re.findall(_PLANETS, match["planets"], re.I):
+                    yield _PLANET_ALIASES[planet.casefold()], house, frame
+
+
 def _claims_house(text: str):
-    out = []
-    for m in re.finditer(rf"({_PLANET_PAT})\s+(?:is\s+)?(?:in|in the)\s+(\d+)(?:st|nd|rd|th)?\s+house", text, re.I):
-        out.append((m.group(1).title(), int(m.group(2))))
-    return out
+    return [(planet, house) for planet, house, frame in _house_positions(text) if frame in ("d1", "d-1", "d 1")]
+
+
+def _house_in_frame(facts, planet, frame):
+    if "chalit" in frame:
+        return (facts.get("bhava") or {}).get(planet)
+    if frame in ("d1", "d-1", "d 1"):
+        return (facts.get("planets") or {}).get(planet, {}).get("house")
+    if frame in ("moon chart", "chandra lagna") or frame.startswith("from "):
+        planets = facts.get("planets") or {}
+        moon = planets.get("Moon", {}).get("sign")
+        sign = planets.get(planet, {}).get("sign")
+        return (sign - moon) % 12 + 1 if isinstance(moon, int) and isinstance(sign, int) else None
+    chart = _VARGA_NAMES.get(frame, re.sub(r"[- ]", "", frame).upper())
+    positions = (facts.get("vargas") or {}).get(chart) or {}
+    lagna = positions.get("Lagna", {}).get("sign")
+    sign = positions.get(planet, {}).get("sign")
+    return (sign - lagna) % 12 + 1 if isinstance(lagna, int) and isinstance(sign, int) else None
 
 
 _KARAKA_TITLES = ("Atmakaraka", "Amatyakaraka", "Bhratrukaraka", "Matrukaraka", "Putrakaraka",
@@ -81,10 +158,10 @@ def _claims_node_retro(text: str):
     return [m.group(1).title() for rx in (_RETRO_A, _RETRO_B) for m in rx.finditer(text)]
 
 
-_NUMS = r"\d+(?:st|nd|rd|th)?(?:\s*(?:,|and|&)\s*\d+(?:st|nd|rd|th)?)*"
+_NUMS = rf"{_ORDINAL}(?:\s*(?:,|and|&)\s*{_ORDINAL})*"
 _LORD_A = re.compile(rf"\b({_PL7})\b\s+(?:is\s+)?(?:the\s+)?(?:lord(?:s)? of|rules?|ruler of|owns?)\s+"
                      rf"(?:your\s+|the\s+)?({_NUMS})\s*(?:house|bhava)", re.I)
-_LORD_B = re.compile(rf"\b(\d+)(?:st|nd|rd|th)?\s*(?:house\s+)?lord\s+(?:is|=|:)\s*({_PL7})\b", re.I)
+_LORD_B = re.compile(rf"\b({_ORDINAL})\s*(?:house\s+)?lord\s+(?:is|=|:)\s*({_PL7})\b", re.I)
 _LORD_SKIP = re.compile(r"from (?:the |your )?moon|moon chart|chandra|\bD\d+\b|navamsa|varga|"
                         r"from (?:the |your )?(?:arudha|AL|UL)", re.I)
 
@@ -95,10 +172,10 @@ def _claims_lordship(text: str):
         return []
     out = []
     for m in _LORD_A.finditer(text):
-        for n in re.findall(r"\d+", m.group(2)):
-            out.append((m.group(1).title(), int(n)))
+        for n in re.findall(_ORDINAL, m.group(2), re.I):
+            out.append((m.group(1).title(), _ordinal_number(n)))
     for m in _LORD_B.finditer(text):
-        out.append((m.group(2).title(), int(m.group(1))))
+        out.append((m.group(2).title(), _ordinal_number(m.group(1))))
     return out
 
 
@@ -128,7 +205,7 @@ def _structure_issues(text: str, facts: dict) -> list[str]:
     return list(dict.fromkeys(issues))
 
 
-_VARGA_NAMES = {"navamsa": "D9", "d9": "D9", "dasamsa": "D10", "dashamsha": "D10",
+_VARGA_NAMES = {"navamsa": "D9", "navamsha": "D9", "d9": "D9", "dasamsa": "D10", "dashamsha": "D10",
                 "d10": "D10", "d7": "D7", "saptamsa": "D7", "d2": "D2", "hora": "D2",
                 "d4": "D4", "chaturthamsa": "D4", "d12": "D12", "dwadasamsa": "D12",
                 "d24": "D24", "d6": "D6", "d1": "D1", "rashi": "D1"}
@@ -290,11 +367,29 @@ def verify_response(text: str, facts: dict, context: dict) -> dict:
             issues.append(f"claims {planet} in {sign}, chart has {actual}")
 
     # 2. Planet-in-house claims
-    for planet, house in _claims_house(text):
-        if planet in facts["planets"]:
-            actual = facts["planets"][planet]["house"]
-            if house != actual:
-                issues.append(f"claims {planet} in {house}th house, chart has {actual}th")
+    for planet, house, frame in _house_positions(text):
+        actual = _house_in_frame(facts, planet, frame)
+        if actual is not None and house != actual:
+            scope = "" if frame == "d1" else f" ({frame})"
+            issues.append(f"claims {planet} in {house}th house{scope}, chart has {actual}th")
+        elif actual is None and planet in facts.get("planets", {}):
+            issues.append(f"claims {planet} in {house}th house ({frame}), chart data unavailable")
+
+    for sentence, _ in split_sentences(text):
+        if _FRAME.search(sentence) or _NEGATED.search(sentence) or sentence.rstrip().endswith("?"):
+            continue
+        for match in re.finditer(
+            rf"(?P<planets>{_GROUP})\s+(?:(?:is|are)\s+)?(?P<dignity>exalted|debilitated|in (?:its |their )?own sign)\b",
+            sentence, re.I,
+        ):
+            label = match["dignity"].casefold()
+            if label.startswith("in "):
+                label = "own sign"
+            for alias in re.findall(_PLANETS, match["planets"], re.I):
+                planet = _PLANET_ALIASES[alias.casefold()]
+                known = facts.get("planets", {}).get(planet, {}).get("dignity")
+                if known is not None and label not in known:
+                    issues.append(f"claims {planet} is {label}, chart has {', '.join(known) or 'no such dignity'}")
 
     # 2b. Lordship claims — the chart's house lords are exact
     houses = facts.get("houses") or {}
@@ -349,7 +444,8 @@ def verify_response(text: str, facts: dict, context: dict) -> dict:
     #    else the facts); a value it was never shown is invented.
     issues.extend(_unsupported_claims(text, facts, _grounding(facts, context)))
 
-    return {"ok": not issues, "issues": issues, "warnings": warnings}
+    return {"ok": not issues, "issues": list(dict.fromkeys(issues)),
+            "issue_codes": ["unsupported_claim" for _ in dict.fromkeys(issues)], "warnings": warnings}
 
 
 _SENT_SPLIT = re.compile(r"((?<=[.!?])(?<!\b\d\.)(?<!\b\d\d\.)[ \t]+|\n+)")
@@ -403,10 +499,11 @@ def _issue_matcher(issue: str):
     if m:
         planet, sign = m.group(1).lower(), m.group(2).lower()
         return lambda s: any(p.lower() == planet and g.lower() == sign for p, g in _claims_planet_sign(s))
-    m = re.match(r"claims (\w+) in (\d+)th house", issue)
+    m = re.match(r"claims (\w+) in (\d+)th house(?: \(([^)]+)\))?", issue)
     if m:
-        planet, house = m.group(1).lower(), int(m.group(2))
-        return lambda s: any(p.lower() == planet and h == house for p, h in _claims_house(s))
+        planet, house, frame = m.group(1).lower(), int(m.group(2)), m.group(3) or "d1"
+        return lambda s: any(p.lower() == planet and h == house and f == frame
+                             for p, h, f in _house_positions(s))
     m = re.match(r"claims current dasha lord (\w+)", issue)
     if m:
         lord = m.group(1).lower()

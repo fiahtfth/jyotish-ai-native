@@ -5,10 +5,10 @@ Recording an outcome reuses POST /api/predictions/{id}/outcome (main.py).
 from datetime import date, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .auth import current_user
-from .astro import backtest
+from .astro import backtest, outcome_summary
 from .db import BirthProfile, PredictionRecord, User, get_db
 
 router = APIRouter()
@@ -50,6 +50,19 @@ def _require_admin(user: User = Depends(current_user)) -> User:
     if not main._is_admin(user):
         raise HTTPException(403, "not authorised")
     return user
+
+
+@router.get("/api/admin/forecast-coverage")
+def admin_forecast_coverage(days: int = Query(default=90, ge=1, le=366),
+                            admin: User = Depends(_require_admin), db: Session = Depends(get_db)):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    cutoff = now.replace(tzinfo=None) - timedelta(days=days)
+    rows = (db.query(PredictionRecord).options(selectinload(PredictionRecord.registration))
+            .filter(PredictionRecord.created_at >= cutoff).order_by(PredictionRecord.id).yield_per(500))
+    return {"since": cutoff.replace(tzinfo=timezone.utc).isoformat(),
+            **outcome_summary.summarize(rows, now.date())}
 
 
 @router.get("/api/admin/backtest")

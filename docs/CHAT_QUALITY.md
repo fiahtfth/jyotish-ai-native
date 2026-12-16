@@ -22,3 +22,11 @@ An administrator can read `GET /api/admin/response-quality`. The sample covers t
 - Feedback counts measure user reactions. Use the forecast scorecard for reported outcomes.
 
 With four-pillar chat configured and a local book index available, follow-up explanations reuse the saved analysis. A book passage can inform interpretation. It cannot change the recorded result. See the README for the index setup and deployment limits.
+
+## Administrator report
+
+Use **Reading quality** in Account settings. The response report samples up to 1,000 recent replies. P50 and P95 use replies with recorded total time. Purpose counts measure attempts and can exceed the number of replies. The forecast report counts recorded decisions from the last 90 days. Abstention categories can overlap. Pending, expired and unreported outcomes stay separate from recorded responses.
+
+For a controlled comparison, freeze a set of fictional charts and questions before generating any answers. Run the same inputs in four configurations, adding books, palm and numerology in sequence after the chart-only baseline. Capture the same decision digest fields for each mode. Shuffle answers and give reviewers opaque identifiers. Ask them to grade whether each answer is factual, complete, relevant, specific and supported by its evidence. Join the blinded ratings with the mode manifest and run `python backend/scripts/compare_reading_quality.py ratings.json`. The script reports paired cases only and flags any changed forecast decision. Use the separate prospective outcome process for event prediction evaluation.
+
+Test recovery with a fake SMTP transport during development. For a production test use a controlled inbox, validate delivery and complete a reset. Recovery requires the existing SMTP host, port, sender and optional authentication settings. The application never logs reset links or recipients.

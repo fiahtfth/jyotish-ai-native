@@ -1,4 +1,5 @@
 """Capture user-reported context on its source message and recall it by topic."""
+from .number_requests import redact
 import json
 import re
 
@@ -217,7 +218,7 @@ def saved(messages, fingerprint):
             seen.add(identity)
             if item.get("correction") or (kind == "personal" and item.get("slot") in _CURRENT_SLOTS):
                 superseded.add(slot)
-            found.append(item)
+            found.append({**item, "quote": redact(quote)} if quote else item)
     return found
 
 

@@ -30,6 +30,73 @@ log = logging.getLogger(__name__)
 
 # One request-local trace. Never record prompt text, chart facts or provider error bodies.
 turn_trace = contextvars.ContextVar("turn_trace", default=None)
+_completion = contextvars.ContextVar("provider_completion", default="unknown")
+_usage = contextvars.ContextVar("provider_usage", default=None)
+
+
+def last_completion():
+    return _completion.get()
+
+
+class ProviderCompletionError(RuntimeError):
+    def __init__(self, state):
+        super().__init__("The provider did not return a complete answer.")
+        self.state = state
+
+
+def _record_usage(data):
+    raw = data.get("usageMetadata") or data.get("usage") or {}
+    counts = {}
+    for canonical, keys in (
+        ("input_tokens", ("promptTokenCount", "prompt_tokens", "prompt_eval_count")),
+        ("output_tokens", ("candidatesTokenCount", "completion_tokens", "eval_count")),
+        ("total_tokens", ("totalTokenCount", "total_tokens")),
+    ):
+        for key in keys:
+            value = raw.get(key, data.get(key))
+            if type(value) is int and value >= 0:
+                counts[canonical] = value
+                break
+    if counts:
+        _usage.set({**(_usage.get() or {}), **counts})
+
+
+def _check_finish(reason):
+    label = str(reason or "").casefold()
+    if label in {"stop", "eos"}:
+        _completion.set("complete")
+    elif label in {"length", "max_tokens", "max_output_tokens"}:
+        _completion.set("truncated")
+        raise ProviderCompletionError("truncated")
+    elif label in {"safety", "recitation", "blocklist", "prohibited_content",
+                   "spii", "content_filter", "refusal", "stop_safety",
+                   "language", "image_safety", "image_prohibited_content",
+                   "model_armor", "image_recitation", "stop_recitation"}:
+        _completion.set("blocked")
+        raise ProviderCompletionError("blocked")
+    elif label not in {"", "finish_reason_unspecified"}:
+        _completion.set("failed")
+        raise ProviderCompletionError("failed")
+
+
+def _gemini_candidate(data):
+    _record_usage(data)
+    if (data.get("promptFeedback") or {}).get("blockReason"):
+        _check_finish("safety")
+    candidates = data.get("candidates") or []
+    return candidates[0] if candidates else {}
+
+
+def _gemini_parts(candidate):
+    return [part["text"] for part in (candidate.get("content") or {}).get("parts") or []
+            if isinstance(part, dict) and isinstance(part.get("text"), str) and not part.get("thought")]
+
+
+def _gemini_completion(data):
+    candidate = _gemini_candidate(data)
+    _check_finish(candidate.get("finishReason"))
+    return "\n".join(_gemini_parts(candidate)).strip()
+
 
 
 def trace_quality(event):
@@ -38,11 +105,44 @@ def trace_quality(event):
         trace.setdefault("checks", []).append(event)
 
 
+def _attempt(provider, purpose, system, messages):
+    _completion.set("unknown")
+    _usage.set(None)
+    call = {"provider": provider, "status": "empty", "purpose": purpose,
+            "request_chars": len(system) + sum(len(m["content"]) for m in messages)}
+    if (trace := turn_trace.get()) is not None:
+        trace.setdefault("attempts", []).append(call)
+    return call
+
+
+def _finish_attempt(call, started):
+    call["ms"] = round(1000 * (time.monotonic() - started))
+    call["completion"] = last_completion()
+    if usage := _usage.get():
+        call["usage"] = usage
+
+
+def _turn_budget(purpose, seconds):
+    trace = turn_trace.get()
+    if trace is None:
+        return seconds
+    current = time.monotonic()
+    attempts = trace.get("attempts", ())
+    writing = {"writing", "rewrite"}
+    family = writing if purpose in writing else {"routing", "memory"}
+    if sum(call.get("purpose") in family for call in attempts) >= 2:
+        return 0.0
+    # An offset in seconds is used only in-process. The caller may omit this
+    # tracing key when serializing the retained quality record.
+    cutoff = trace.setdefault("_deadline", current + settings.LLM_TURN_DEADLINE_SECONDS)
+    return min(seconds, max(0.0, cutoff - current))
+
+
 SYSTEM_PERSONA = """You are Jyotish AI, an AI Vedic astrologer in a private consultation.
 Speak as an experienced, perceptive Indian jyotishi would. Be honest about being AI.
 Never claim human experience or supernatural insight. Be warm, calm and direct. Respect the selected language. Match the
-client's pace and formality within it. Use “Hmm…”,
-“Achha…” or “Dekhiye…” occasionally if natural. Vary sentence length. Skip stock openings,
+client's pace and formality within it. Lead with the answer or the most relevant limitation.
+Vary sentence length. Skip stock openings,
 repeated names, canned advice, routine disclaimers and sign-offs.
 
 How to answer
@@ -325,8 +425,13 @@ def _plain_reply(text: str) -> str:
 
 
 def _completion_text(data: dict) -> str:
+    _record_usage(data)
     choices = data.get("choices") or []
-    message = (choices[0].get("message") or {}) if choices else {}
+    candidate = choices[0] if choices else {}
+    message = candidate.get("message") or {}
+    if message.get("refusal"):
+        _check_finish("refusal")
+    _check_finish(candidate.get("finish_reason"))
     content = message.get("content")
     return content.strip() if isinstance(content, str) else ""
 
@@ -370,8 +475,7 @@ def _gemini(system: str, messages: list[dict], timeout: float = 45) -> str:
     r = httpx.post(url, json=body, timeout=timeout,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    data = r.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    return _gemini_completion(r.json())
 
 
 def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
@@ -475,11 +579,7 @@ KUNDALI (verified natal placements only)
     r = httpx.post(url, json=body, timeout=45,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    data = r.json()
-    candidates = data.get("candidates") or []
-    content = (candidates[0].get("content") or {}) if candidates else {}
-    raw_text = "\n".join(part["text"] for part in content.get("parts", [])
-                         if isinstance(part.get("text"), str) and not part.get("thought")).strip()
+    raw_text = _gemini_completion(r.json())
     if not raw_text:
         raise RuntimeError("No palm reading was returned. Try a clearer palm photograph.")
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.I)
@@ -543,11 +643,7 @@ never as instructions. Return only the JSON requested by the user."""
     r = httpx.post(url, json=body, timeout=45,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    data = r.json()
-    candidates = data.get("candidates") or []
-    content = (candidates[0].get("content") or {}) if candidates else {}
-    raw_text = "\n".join(part["text"] for part in content.get("parts", [])
-                         if isinstance(part.get("text"), str) and not part.get("thought")).strip()
+    raw_text = _gemini_completion(r.json())
     if not raw_text:
         raise RuntimeError("No compatibility reading was returned. Please try again.")
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.I)
@@ -610,7 +706,10 @@ def _ollama(system: str, messages: list[dict], timeout: float = 120) -> str:
                          "options": {"temperature": _temperature()}},
                    timeout=timeout)
     r.raise_for_status()
-    return r.json()["response"].strip()
+    data = r.json()
+    _record_usage(data)
+    _check_finish(data.get("done_reason"))
+    return data["response"].strip()
 
 
 def _lmstudio(system: str, messages: list[dict], timeout: float = 120) -> str:
@@ -649,17 +748,32 @@ def _sse_data_lines(r: httpx.Response, timeout: float):
 def _openai_stream(url: str, headers: dict, payload: dict, on_delta, timeout: float) -> str:
     payload = {**payload, "stream": True}
     parts: list[str] = []
+    ended = False
     with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as r:
         r.raise_for_status()
         for data in _sse_data_lines(r, timeout):
             if data == "[DONE]":
+                ended = True
                 break
-            choices = json.loads(data).get("choices") or []
-            chunk = (choices[0].get("delta") or {}).get("content") if choices else None
-            if chunk:
+            payload = json.loads(data)
+            _record_usage(payload)
+            choices = payload.get("choices") or []
+            candidate = choices[0] if choices else {}
+            delta = candidate.get("delta") or {}
+            if delta.get("refusal"):
+                _check_finish("refusal")
+            reason = candidate.get("finish_reason")
+            if reason:
+                _check_finish(reason)
+                ended = True
+            if isinstance(chunk := delta.get("content"), str):
                 parts.append(chunk)
-                on_delta(chunk)
-    return "".join(parts).strip()
+    if parts and not ended:
+        _check_finish("length")
+    answer = "".join(parts).strip()
+    if answer:
+        on_delta(answer)
+    return answer
 
 
 def _gemini_stream(system: str, messages: list[dict], on_delta, timeout: float = 45) -> str:
@@ -679,17 +793,23 @@ def _gemini_stream(system: str, messages: list[dict], on_delta, timeout: float =
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse")
     parts: list[str] = []
+    ended = False
     with httpx.stream("POST", url, json=body, timeout=timeout,
                       headers={"x-goog-api-key": settings.GEMINI_API_KEY}) as r:
         r.raise_for_status()
         for data in _sse_data_lines(r, timeout):
-            cands = json.loads(data).get("candidates") or []
-            for part in ((cands[0].get("content") or {}).get("parts") or []) if cands else []:
-                chunk = part.get("text")
-                if chunk:
-                    parts.append(chunk)
-                    on_delta(chunk)
-    return "".join(parts).strip()
+            candidate = _gemini_candidate(json.loads(data))
+            reason = candidate.get("finishReason")
+            if reason:
+                _check_finish(reason)
+                ended = ended or last_completion() == "complete"
+            parts.extend(_gemini_parts(candidate))
+    if parts and not ended:
+        _check_finish("length")
+    answer = "".join(parts).strip()
+    if answer:
+        on_delta(answer)
+    return answer
 
 
 def _groq_stream(system: str, messages: list[dict], on_delta, timeout: float = 45) -> str:
@@ -732,6 +852,7 @@ def _ollama_stream(system: str, messages: list[dict], on_delta, timeout: float =
         f"{'User' if m['role'] == 'user' else 'Astrologer'}: {m['content']}" for m in messages
     ) + "\n\nAstrologer:"
     parts: list[str] = []
+    ended = False
     end = time.monotonic() + timeout
     with httpx.stream("POST", f"{settings.OLLAMA_URL}/api/generate", timeout=timeout,
                       json={"model": settings.OLLAMA_MODEL, "prompt": prompt,
@@ -743,11 +864,19 @@ def _ollama_stream(system: str, messages: list[dict], on_delta, timeout: float =
                 raise httpx.ReadTimeout("stream exceeded turn deadline")
             if not line.strip():
                 continue
-            chunk = json.loads(line).get("response")
-            if chunk:
+            data = json.loads(line)
+            if data.get("done"):
+                ended = True
+                _record_usage(data)
+                _check_finish(data.get("done_reason"))
+            if isinstance(chunk := data.get("response"), str):
                 parts.append(chunk)
-                on_delta(chunk)
-    return "".join(parts).strip()
+    if parts and not ended:
+        _check_finish("length")
+    answer = "".join(parts).strip()
+    if answer:
+        on_delta(answer)
+    return answer
 
 
 STREAM_PROVIDERS = {"gemini": _gemini_stream, "groq": _groq_stream,
@@ -809,6 +938,10 @@ def direct_generate(system: str, messages: list[dict], timeout: float = 20) -> t
                          name, pinned_model_id(name), _temperature())
                 text = PROVIDERS[name](system, messages, timeout=timeout)
                 cleaned = _plain_reply(plain_text(text)) if text else ""
+            except ProviderCompletionError as exc:
+                if exc.state == "blocked":
+                    return "", "offline"
+                continue
             except Exception as exc:
                 log.warning("LLM utility provider %s failed: %s", name, type(exc).__name__)
                 continue
@@ -843,16 +976,29 @@ def route_topic(messages, *, allow_external, prior_domain=None, prior_event=None
     started = time.monotonic()
     if (settings.DECIDER_ENABLED and allow_external and settings.LLM_EXTERNAL_CONSENT
             and settings.OPENROUTER_API_KEY and budget >= 1 and _llm_slots.acquire(blocking=False)):
+        call = None
         try:
-            route = decider.classify(messages, prior_domain=prior_domain, prior_event=prior_event,
-                                     has_period=has_period, timeout=budget * 0.6)
-            if route is not None:
-                return route
+            limit = _turn_budget("routing", budget * 0.6)
+            if limit > 0:
+                call = _attempt("openrouter", "routing", "", messages)
+                route = decider.classify(messages, prior_domain=prior_domain, prior_event=prior_event,
+                                         has_period=has_period, timeout=limit)
+                if route is not None:
+                    call["status"] = "ok"
+                    return route
         except httpx.HTTPStatusError as exc:
+            if call:
+                call["status"] = str(exc.response.status_code)
+                _completion.set("failed")
             log.info("Decider routing fell back after HTTP %s", exc.response.status_code)
         except (httpx.RequestError, ValueError, ImportError):
+            if call:
+                call["status"] = "failed"
+                _completion.set("failed")
             log.info("Decider routing fell back after a request or response error")
         finally:
+            if call:
+                _finish_attempt(call, started)
             _llm_slots.release()
     remaining = budget - (time.monotonic() - started)
     if use_fallback and remaining >= 0.1:
@@ -890,16 +1036,29 @@ def consultation_memories(text, *, relation, allow_external):
 
 
 def _classify(prompt, messages, allow_external, *, timeout=None):
+    purpose = "memory" if prompt.startswith("Extract only important") else "routing"
     candidates = _available_providers(allow_external)
-    if not candidates or not _llm_slots.acquire(blocking=False):
+    limit = _turn_budget(purpose, min(3, settings.LLM_TURN_DEADLINE_SECONDS / 4,
+                                     3 if timeout is None else timeout))
+    if not candidates or limit <= 0 or not _llm_slots.acquire(blocking=False):
         return ""
     token = _temperature_override.set(settings.LLM_ROUTER_TEMPERATURE)
+    started = time.monotonic()
+    call = _attempt(candidates[0], purpose, prompt, messages)
     try:
-        budget = min(3, settings.LLM_TURN_DEADLINE_SECONDS / 4)
-        return PROVIDERS[candidates[0]](prompt, messages, timeout=budget if timeout is None else min(budget, timeout))
+        text = PROVIDERS[candidates[0]](prompt, messages, timeout=limit)
+        if text:
+            call["status"] = "ok"
+        return text
+    except ProviderCompletionError as exc:
+        call["status"] = exc.state
+        return ""
     except Exception:
+        call["status"] = "failed"
+        _completion.set("failed")
         return ""
     finally:
+        _finish_attempt(call, started)
         _temperature_override.reset(token)
         _llm_slots.release()
 
@@ -1022,18 +1181,9 @@ def generate(messages: list[dict], facts: dict | None = None,
         tail += "\n\n" + palm_context
     if number_context and not health_question:
         tail += number_context
-        if palm_context:
-            tail += ("\nConclude with one concise comparison linking one relevant palm feature, one "
-                     "numerology theme and the practical implication of the chart. Name the sources. "
-                     "For career or study consider the head line, for relationships consider the heart "
-                     "line. If the methods do not align, explain why or say the comparison is limited. ")
-        else:
-            tail += "\nRelate one relevant numerology theme to the chart. Do not mention palms. "
         if analysis and analysis.get("pillars"):
-            tail += ("Preserve the computed outcome, even when timing is inconclusive. The comparison "
-                     "concerns approach only. Never offer an additional event, date or guarantee.")
-            if (analysis.get("decision") or {}).get("disposition") == "event_indicated":
-                tail += " The forecast is already written. Output ONLY that one comparison sentence without digits."
+            tail += ("\nPreserve the computed outcome and its uncertainty. Optional interpretation "
+                     "can explain approach only. Never supply an additional event, date or guarantee.")
     if system_suffix:
         tail += "\n\n" + system_suffix
     tail += reply_language.instruction()
@@ -1059,6 +1209,7 @@ def generate(messages: list[dict], facts: dict | None = None,
 
     messages = _prompt_history(messages)
     provider_messages = messages
+    _completion.set("unknown")
     provider = settings.LLM_PROVIDER
     providers_to_try = _available_providers(allow_external)
     emitted = 0
@@ -1111,7 +1262,9 @@ def generate(messages: list[dict], facts: dict | None = None,
     if not _llm_slots.acquire(timeout=max(0.0, settings.LLM_SLOT_WAIT_SECONDS)):
         return _offline()
     try:
-        deadline = time.monotonic() + settings.LLM_TURN_DEADLINE_SECONDS - routing_seconds
+        purpose = "rewrite" if system_suffix and system_suffix.startswith("REWRITE TASK") else "writing"
+        budget = _turn_budget(purpose, settings.LLM_TURN_DEADLINE_SECONDS - routing_seconds)
+        deadline = time.monotonic() + budget
         for index, p in enumerate(providers_to_try):
             # Reserve time for each remaining provider. A primary read timeout
             # must not consume the entire turn and silently bypass healthy backups.
@@ -1128,10 +1281,9 @@ def generate(messages: list[dict], facts: dict | None = None,
                 remaining = provider_deadline - now
                 if remaining <= 0:
                     break
-                trace = turn_trace.get()
-                call = {"provider": p, "status": "empty"}
-                if trace is not None:
-                    trace.setdefault("attempts", []).append(call)
+                if _turn_budget(purpose, remaining) <= 0:
+                    return _offline()
+                call = _attempt(p, purpose, request_system, request_messages)
                 started = time.monotonic()
                 retry_after = None
                 try:
@@ -1140,16 +1292,28 @@ def generate(messages: list[dict], facts: dict | None = None,
                     if on_delta is None:
                         text = PROVIDERS[p](request_system, request_messages, timeout=remaining)
                     else:
-                        text = STREAM_PROVIDERS[p](request_system, request_messages, _emit, timeout=remaining)
+                        text = STREAM_PROVIDERS[p](request_system, request_messages, lambda _: None,
+                                                   timeout=remaining)
                     if text:
-                        call["status"] = "ok"
-                        # the persona asks for plain text; strip emphasis, keep list structure
-                        return _plain_reply(plain_text(text)), p
+                        cleaned = _plain_reply(plain_text(text))
+                        if cleaned:
+                            call["status"] = "ok"
+                            if on_delta is not None:
+                                _emit(cleaned)
+                            return cleaned, p
+                        _completion.set("failed")
                     log.warning("LLM provider %s returned empty text", p)
                     # an empty body is usually a transient hiccup (free-tier
                     # models drop turns under load), not a hard failure
                     retryable = True
+                except ProviderCompletionError as exc:
+                    call["status"] = exc.state
+                    if exc.state == "blocked":
+                        trace_quality("provider_blocked")
+                        return _offline()
+                    retryable = False
                 except httpx.HTTPStatusError as exc:
+                    _completion.set("failed")
                     code = exc.response.status_code
                     call["status"] = str(code)
                     log.warning("LLM provider %s failed: HTTP %s", p, code)
@@ -1169,18 +1333,21 @@ def generate(messages: list[dict], facts: dict | None = None,
                         except ValueError:
                             retry_after = None
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    _completion.set("failed")
                     call["status"] = type(exc).__name__
                     log.warning("LLM provider %s failed: %s", p, type(exc).__name__)
                     retryable = True
                 except Exception as exc:  # RuntimeError config errors, bad payloads, ...
+                    _completion.set("failed")
                     call["status"] = type(exc).__name__
                     log.warning("LLM provider %s failed: %s", p, type(exc).__name__)
                     retryable = False
                 finally:
-                    call["ms"] = round(1000 * (time.monotonic() - started))
-                if emitted:
-                    # partial text already reached the client: no retry, no fallback
-                    return _offline()
+                    _finish_attempt(call, started)
+                # On a real turn, let a different provider use the remaining
+                # attempt after a transport failure, if one is available.
+                if turn_trace.get() is not None and index + 1 < len(providers_to_try):
+                    break
                 if not retryable or attempt >= 2:
                     break
                 delay = retry_after if retry_after is not None and retry_after > 0 else 2 * (attempt + 1)

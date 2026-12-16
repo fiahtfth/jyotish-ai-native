@@ -1,0 +1,58 @@
+id	input	expected
+A01	Saturn in tenth house on the Arjun chart	Reject ninth-house contradiction
+A02	Mars and Saturn in the tenth house	Validate both planets
+A03	शनि दसवें भाव में है	Reject the unsupported placement
+A04	Saturn rules versus occupies the ninth house	Distinguish lordship and placement
+A05	D1 versus Bhava Chalit versus D9	Use the named chart frame
+A06	Achha, let us look at what	Reject fragment
+A07	Two requested alternatives	Include both
+A08	Correct terse answer	Accept when complete
+B01	What is my Mulank?	15 → 6 and a concise interpretation
+B02	Named comparison of ARYA and AARYA	Chaldean totals 5 and 6
+B03	Lo Shu grid meaning for career	Use actual repeated and missing digits
+B04	Two mobile operands	Compute twice and mask both
+B05	Is 1234567890 lucky for me?	No raw digits in retained chat
+B06	Promotion in 2027	Keep forecast routing
+B07	Personal year for 2027	Use requested calendar year
+B08	Ambiguous date or country code	Free clarification
+B09	Ordinary compatibility question	Keep Kundali routing
+B10	Name correction and business name math	Compute variants with existing tables
+C01	Gemini split text and thought parts	Return only visible text
+C02	Gemini MAX_TOKENS	Reject partial answer
+C03	Provider safety stop	Do not seek another model reply
+C04	HTTP 413	Bound retries and preserve locked facts
+C05	Stream breaks before completion	No unverified client text
+C06	Shared deadline across routing and writing	Stay within request budget
+D01	Take care when interpreting the forecast	No chart theme inferred from advice
+D02	Unclear fate line	Omit unreliable observation
+D03	Two valid matching methods	Describe limited overlap
+D04	Three compatible sources	Show scoped shared symbolic theme
+D05	Signals differ	Describe supported themes and limits
+D06	Chart timing versus numerology cycle	Identical forecast decision and window
+D07	Disabled palm	No palm evidence in later prompts
+E01	Exact digit plus topic	Prioritize reviewed notes for both
+E02	Lo Shu prompt	No irrelevant root or wrong tradition
+E03	Unreviewed passage	Keep source text out of model context
+E04	Missing or corrupt index	Deterministic reviewed fallback
+E05	Clear palm feature	Select matching reviewed observation only
+F01	Open Readings on mobile	No provider call or charge
+F02	Near composer credit display	Show current daily allowance
+F03	Transport retry after disconnect	Reuse original ID until finished
+F04	Camera denied or unavailable	Show useful fallback and release camera on dismissal
+F05	Asymmetric camera image	Preserve orientation in saved scan
+G01	Delete another profile's analysis	Return not found
+G02	Delete saved analysis twice	Idempotent response and retained scan entitlement
+G03	Disable saved palm	Pause reuse and keep analysis
+G04	Replace while preference changes	Reject stale completion
+G05	Disabled mail or invalid reset	Generic response and no leaked token or recipient
+H01	Four matched modes	Compare same charts without changing forecast decisions
+H02	14 abstentions and zero outcomes	Show coverage without an accuracy score
+H03	Expired unreported event	Separate from reported outcomes
+H04	Aggregate quality report	Admin only and no identifying data
+L01	One incomplete answer and one failed repair	No debit
+L02	Concurrent duplicate logical turn	One answer and debit
+L03	SSE commit failure	No answer in deltas
+L04	Five successful readings on 50 daily credits	One 10-credit debit per turn
+L05	Valid four-pillar abstention	Normal pricing and locked decision
+L06	Wrong optional qualification	Deliver full computed forecast
+L07	Saved chart facts and rules preserved	Snapshot equality across reading modes

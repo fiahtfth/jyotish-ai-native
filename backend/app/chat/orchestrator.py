@@ -12,10 +12,11 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..astro import numerology, number_library
+from ..astro import number_library, palm_library
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
+from . import concurrence, number_requests
 from . import forecast_reply, quality
 from ..config import settings
 from ..policy import TERMS_VERSION
@@ -441,9 +442,15 @@ def _conversation_history(conv: Conversation) -> list[dict]:
             out.append({"role": m.role, "content": m.content if m.role == "assistant" else
                         "[The user shared something sensitive; the safety response below was given.]"})
             continue
-        if m.kind == "analysis" and not json.loads(m.meta_json or "{}").get("explained"):
+        if m.kind == "palm" or meta.get("palm_upload") or meta.get("palm_match"):
+            # Send current profile-scoped observations through the palm context only.
+            continue
+        if (not getattr(conv.profile, "palm_enabled", True) and m.role == "assistant"
+                and re.search(r"palm|head line|heart line|fate line|हस्तरेखा|हथेली|रेखा", m.content or "", re.I)):
+            continue
+        if m.kind == "analysis" and not meta.get("explained"):
             continue                      # raw calculation tables from older replies
-        out.append({"role": m.role, "content": m.content})
+        out.append({"role": m.role, "content": number_requests.redact(m.content)})
     return out
 
 
@@ -953,22 +960,24 @@ def _vimshottari_lookup(db, conv, profile, facts, birth, text):
 
 
 def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
-                   text: str, on_delta=None) -> list[Message]:
+                   text: str, on_delta=None, *, number_request=None) -> list[Message]:
     """Stage one turn. The endpoint commits its messages and credit debit together."""
     start_len = len(conv.messages)
-    lookup = numerology.lookup(text)
-    saved_text = numerology.PHONE.sub("[…]", text) if lookup else text
-    msg = _add_msg(db, conv, "user", saved_text)
+    number_request = number_request or number_requests.classify(text)
+    msg = _add_msg(db, conv, "user", number_request.safe_text)
     if private := safety.private_reply(text, minor=is_minor(profile)):
         msg.kind = "private"
         _add_msg(db, conv, "assistant", private, kind="private")
         db.flush()
         return conv.messages[start_len:]
-    if lookup:
-        result = numerology.answer(profile, _today_at(birth_input(profile)), text)
-        _add_msg(db, conv, "assistant", result, meta={"service": "numerology", "service_free": True})
-        db.flush()
-        return conv.messages[start_len:]
+    text = number_request.safe_text
+    if number_request.route != "ordinary" and not number_request.combined:
+        result = number_requests.resolve(number_request, profile, _today_at(birth_input(profile)))
+        if result is not None:
+            _add_msg(db, conv, "assistant", result.text,
+                     meta={"service": "numerology", "service_free": result.free})
+            db.flush()
+            return conv.messages[start_len:]
     with db.no_autoflush:
         handled = services.Turn(db, conv, profile, msg, text).run()
     if handled:
@@ -1889,7 +1898,18 @@ def palm_chart_context(profile, focus: str) -> dict:
         return {}
 
 
-def _number_context(profile, today, domain, history, analysis, palm):
+_THREE_METHODS = re.compile(
+    r"(?:all three|three methods|तीनों).{0,50}(?:agree|point|support|confirm|सहमत|संकेत)|"
+    r"(?:agree|concur|अंक).{0,30}(?:all three|तीनों)", re.I)
+
+
+def _comparison_issues(reply, result):
+    if _THREE_METHODS.search(reply) and not any(len(rows) == 3 for rows in result.agreement.values()):
+        return ["Describe each available method without claiming agreement across all three."]
+    return []
+
+
+def _number_context(profile, today, domain, history, analysis, palm, facts=None):
     if (domain == "health" or is_minor(profile) or not _external_ok(profile)
             or providers._health_relevant(history, analysis)):
         return ""
@@ -1904,13 +1924,16 @@ def _number_context(profile, today, domain, history, analysis, palm):
         years = {str(window[k])[:4] for k in ("start", "end")}
     year = next(iter(years)) if len(years) == 1 else ""
     on = date(int(year), 1, 1) if year.isdigit() and int(year) else today
-    return number_library.context(profile, on, domain, palm=bool(palm), include_cycle=len(years) <= 1)
+    context = number_library.context(profile, on, domain, palm=bool(palm), include_cycle=len(years) <= 1)
+    if context:
+        context += concurrence.prompt(concurrence.for_profile(profile, facts, domain))
+    return context
 
 
-def _palm_context(profile) -> str:
+def _palm_context(profile, domain=None) -> str:
     """Assembled palmistry prompt block when this profile has a stored palm scan."""
     raw = getattr(profile, "palm_analysis", None)
-    if not raw or is_minor(profile):
+    if not raw or not getattr(profile, "palm_enabled", True) or is_minor(profile):
         return ""
     try:
         data = json.loads(raw)
@@ -1919,7 +1942,10 @@ def _palm_context(profile) -> str:
     if not isinstance(data, dict):
         return ""
     try:
-        return providers.palm_prompt_block(data)
+        context = providers.palm_prompt_block(data)
+        if context:
+            context += palm_library.prompt_context(data.get("sections"), domain)
+        return context
     except Exception:
         log.exception("palm context assembly failed")
         return ""
@@ -1954,8 +1980,9 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                          "State that the specific achievement cannot be established. Give one supporting "
                          "factor and the strongest actual limitation. Avoid flattery.")
     palm_context = ("" if domain == "health" or providers._health_relevant(history, analysis)
-                    else _palm_context(profile))
-    numbers = _number_context(profile, today, domain, history, analysis, palm_context)
+                    else _palm_context(profile, domain))
+    numbers = _number_context(profile, today, domain, history, analysis, palm_context, facts)
+    comparison = concurrence.for_profile(profile, facts, domain) if numbers else None
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
                              palm_context=palm_context or None, number_context=numbers or None)
     reply, provider = providers.generate(
@@ -1965,10 +1992,7 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         routing_seconds=routing_seconds, consultation_memory=remembered, **extra)
     if constrain and analysis and analysis.get("decision") and provider != "offline":
         reply = prediction.constrain_reply(reply, analysis, facts, history)
-    reply = _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                               _external_ok(profile), book_context, palm_context, numbers)
-    reply = _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                                _external_ok(profile), book_context, palm_context, numbers)
+
     if provider != "offline":
         reply = _consultation_prose(reply, _last_user_text(history))
         grounding = _grounding(facts, analysis, history, context_note, remembered, domain, birth, today)
@@ -1976,10 +2000,13 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
             if constrain and analysis and analysis.get("decision"):
                 reply = prediction.constrain_reply(reply, analysis, facts, history)
             check = verify.verify_response(reply, facts, {"grounding_text": grounding, "citations_provided": False})
+            errors = [issue["message"] for issue in quality.final_issues(
+                question, reply, completion=providers.last_completion())]
+            if comparison:
+                errors.extend(_comparison_issues(reply, comparison))
             if not check["ok"]:
                 providers.trace_quality("verification")
-                reply = verify.repair_response(reply, check["issues"])
-            errors = quality.issues(question, reply)
+                errors.extend(check["issues"])
             if not errors:
                 break
             providers.trace_quality("incomplete")
@@ -2001,14 +2028,12 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                                                      "Poora jawab verify nahi hua. Phir try karein.")), "offline"
             providers.trace_quality("incomplete_fallback")
             break
-    # Some providers end an inconclusive forecast at the timing boundary.
-    # Compare named themes locally, without another model or chart call.
-    if (provider != "offline" and reply.strip() and palm_context and numbers and analysis
-            and analysis.get("pillars") and (analysis.get("decision") or {}).get("disposition") != "event_indicated"
-            and not re.search(r"palm|head line|heart line|rekha|numerolog|mulank|bhagyank|हथेली|रेखा|अंक", reply, re.I)):
-        detail = number_library.comparison(profile, domain, reply)
-        if detail and detail not in reply:
-            reply += "\n\n" + detail
+    if comparison and provider != "offline" and number_requests.classify(question).combined:
+        if not re.search(r"palm|head line|heart line|अपनी हथेली|हस्तरेखा", reply, re.I):
+            supplement = concurrence.line(comparison, include_timing=bool(analysis),
+                                          explain_limits=True)
+            if supplement:
+                reply += "\n\n" + supplement
     return reply, provider
 
 
@@ -2628,7 +2653,10 @@ def _pillar_detail(profile, history, facts, analysis, book_context, routing_seco
                                               + ("the palm and " if palm_context else "") +
                                               "the Kundali. No chart details, timings, digits, predictions "
                                               "or guarantees. If irrelevant, return SKIP.") if numbers else None))
-        if provider == "offline" or not forecast_reply.interpretive_line(line):
+        if (provider == "offline" or not forecast_reply.interpretive_line(line)
+                or quality.final_issues("", line, completion=providers.last_completion())):
+            return ""
+        if numbers and _comparison_issues(line, concurrence.for_profile(profile, facts, analysis.get("domain"))):
             return ""
         if prediction.find_reply_issues(line, analysis, facts, history):
             return ""
@@ -2982,27 +3010,31 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         palm = ""
         if (settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
                 and not providers._health_relevant(history, analysis)):
-            palm = _palm_context(profile)
-        numbers = (_number_context(profile, today, domain, history, analysis, palm)
+            palm = _palm_context(profile, domain)
+        numbers = (_number_context(profile, today, domain, history, analysis, palm, facts)
                    if settings.LLM_PROVIDER != "offline" else "")
         if book_context or palm or numbers:
             detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm, numbers)
             if detail:
                 reply += "\n\n" + detail
-            elif palm and numbers and (comparison := number_library.comparison(profile, domain, reply)):
+            elif (numbers and number_requests.classify(text).combined
+                  and (comparison := concurrence.line(concurrence.for_profile(profile, facts, domain),
+                                                      include_timing=True, explain_limits=True))):
                 reply += "\n\n" + comparison
     else:
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
                                           remembered=remembered, domain=domain, book_context=book_context)
-        if book_context and (provider == "offline" or not reply.strip()):
+        if (book_context and (provider == "offline" or not reply.strip())
+                and "incomplete_fallback" not in (providers.turn_trace.get() or {}).get("checks", [])):
             reply = providers.offline_response(history, facts, analysis)
             provider = "computed"
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
     if on_delta and provider != "computed":
         for chunk in _reply_chunks(reply):
             on_delta(chunk)
-    if analysis:
+    checks = (providers.turn_trace.get() or {}).get("checks", [])
+    if analysis and "incomplete_fallback" not in checks:
         _save_prediction(db, profile, text, analysis, reply)
     _add_msg(db, conv, "assistant", reply,
              meta={"provider": provider, "fingerprint": profile.calc_fingerprint,

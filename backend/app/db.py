@@ -2,7 +2,7 @@ import os
 import secrets
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, Date, DateTime, Text, ForeignKey, UniqueConstraint,
-    create_engine, false, inspect, text,
+    create_engine, false, true, inspect, text,
 )
 from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
@@ -124,6 +124,9 @@ class BirthProfile(Base):
     personal_fit = Column(String, nullable=True)
     # palmistry reading summary (JSON text); null until the first palm scan. Never stores the photo.
     palm_analysis = Column(Text, nullable=True)
+    palm_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
+    palm_scan_used = Column(Boolean, nullable=False, default=False, server_default=false())
+    palm_revision = Column(Integer, nullable=False, default=0, server_default="0")
     user = relationship("User", back_populates="profiles")
     conversations = relationship("Conversation", back_populates="profile",
                                  cascade="all, delete-orphan")

@@ -179,12 +179,12 @@ export type StreamResult = { messages: Msg[]; creditsRemaining: number | null };
 
 // POST /api/chat/stream — SSE over fetch. Calls onDelta for each text delta and
 // resolves with the authoritative messages from the final "done" event.
-export async function streamSend(text: string, onDelta: (t: string) => void, profileId?: number): Promise<StreamResult> {
+export async function streamSend(text: string, onDelta: (t: string) => void, profileId?: number, turnId?: string): Promise<StreamResult> {
   const r = await fetch(API + "/api/chat/stream", {
     method: "POST",
     cache: "no-store",
     headers: { "content-type": "application/json", accept: "text/event-stream", ...authHeaders() },
-    body: JSON.stringify({ text, language: getLang(), profile_id: profileId, turn_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
+    body: JSON.stringify({ text, language: getLang(), profile_id: profileId, turn_id: turnId ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
   });
   await failIfBad(r);
   if (!r.body) throw new StreamBroken("No response stream. Reload the conversation to check your message.");
@@ -241,7 +241,20 @@ async function readStream(body: ReadableStream<Uint8Array>, onDelta: (t: string)
   }
 }
 
+export type QualityMetrics = {
+  sample: number; timed_sample: number; turn_duration_ms: Record<string, number>;
+  attempts_by_purpose: Record<string, number>; charged_incomplete: number;
+  reasons: Record<string, number>; reported_tokens: Record<string, number>; attempts_with_reported_usage: number;
+};
+export type ForecastCoverage = {
+  since: string; recorded_assessments: number; registered_issued: number;
+  recorded_decisions: Record<string, number>; outcome_counts: Record<string, number>;
+  abstention_reasons: Record<string, number>;
+};
+
 export const api = {
+  responseQuality: () => req<QualityMetrics>("/api/admin/response-quality"),
+  forecastCoverage: () => req<ForecastCoverage>("/api/admin/forecast-coverage"),
   register: (email: string, password: string, display_name: string, terms_accepted: boolean, age_confirmed: boolean) =>
     req<TokenOut>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, password, display_name, terms_accepted, age_confirmed }) }),
   withdrawConsent: () => req<{ ai_processing_enabled: boolean }>("/api/auth/me/withdraw-consent", { method: "POST" }),
@@ -307,7 +320,7 @@ export const api = {
     req<{ followups_enabled: boolean }>("/api/predictions/followups", { method: "PUT", body: JSON.stringify({ enabled }) }),
 };
 
-export type ProfileItem = { id: number; display_name: string; relation: string; is_active: boolean; permission_confirmed: boolean; has_palm?: boolean };
+export type ProfileItem = { id: number; display_name: string; relation: string; is_active: boolean; permission_confirmed: boolean; has_palm?: boolean; palm_enabled?: boolean; palm_scan_used?: boolean };
 
 type Window = { start_s: number; end_s: number; margin_before_s: number; margin_after_s: number; status: string; open_ended: boolean };
 type Dasha = { lords?: string[]; signs?: string[]; start: string; end: string };
@@ -446,6 +459,11 @@ export const apiExtra = {
     await failIfBad(r);
     return r.json();
   },
+  setPalmUse: (id: number, enabled: boolean) =>
+    req<Pick<ProfileItem, "has_palm" | "palm_enabled" | "palm_scan_used">>(`/api/palmistry/saved/${id}`,
+      { method: "PATCH", body: JSON.stringify({ enabled }) }),
+  deletePalm: (id: number) =>
+    req<Pick<ProfileItem, "has_palm" | "palm_enabled" | "palm_scan_used">>(`/api/palmistry/saved/${id}`, { method: "DELETE" }),
   palmCompatibility: (profileIdA: number, profileIdB: number) =>
     req<PalmCompatResult>("/api/palmistry/compatibility", {
       method: "POST",

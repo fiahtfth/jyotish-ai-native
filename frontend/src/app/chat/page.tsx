@@ -317,7 +317,10 @@ export default function Chat() {
             setMe(current => current && { ...current, carryover_credits: carryover });
             setQuotaNotice("");
           }} />}
-          {me?.is_admin && <GiftCredits key={me.id} price={price} />}
+          {me?.is_admin && <>
+            <GiftCredits key={me.id} price={price} />
+            <a className={row} href="/admin/quality">{lang === "hi" ? "रीडिंग गुणवत्ता" : "Reading quality"}</a>
+          </>}
           {me?.has_profile && !adding && <>
           <details>
             <summary className="p-3 cursor-pointer">{t("family")}</summary>

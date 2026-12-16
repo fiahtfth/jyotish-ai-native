@@ -22,7 +22,11 @@ def issues(question, text):
     errors = []
     if not text.strip() or re.search(r"^(?:all three|these three|both options|the above|as listed above)\b", text.strip(), re.I):
         errors.append("Give the missing answer before summarizing it.")
-    if re.search(r"(?:[:,]|\b(?:and|or|because|such as|including))\s*$", text, re.I):
+    if re.search(
+        r"(?:[:,]|\b(?:and|or|because|such as|including|what|whether|when the|"
+        r"points to|suggests that|look at|the next|what the chart|your chart suggests|yeh ki)|"
+        r"यह कि|क्योंकि|इशारा करता है कि|बताता है कि)[.।…]*\s*$", text, re.I,
+    ):
         errors.append("Finish the incomplete sentence or list.")
     if re.search(r"\b(?:3|three) (?:choices|options|fields|careers|examples|professions|reasons|streams|guesses)\b", question, re.I):
         if not re.search(r"(?:^|\s)(?:3[.)]|\(3\)|third\b|तीसर)", text, re.I) and len(re.findall(r"(?m)^\s*[-•]", text)) < 3:
@@ -37,6 +41,24 @@ def issues(question, text):
     if EXCEPTIONAL.search(question) and re.search(r"\b(?:guaranteed|certain to|destined to|will (?:reach|earn|become))\b", text, re.I):
         errors.append("Separate aptitude from achievement. Do not promise a rank, office or sum.")
     return errors
+
+
+def final_issues(question, text, *, completion="unknown", required_labels=()):
+    """Stable result codes for billing and bounded regeneration."""
+    findings = [
+        {"code": "incomplete_answer" if msg.startswith(("Finish", "Give the missing"))
+         else "missing_requested_content", "message": msg}
+        for msg in issues(question, text)
+    ]
+    if completion in {"truncated", "blocked", "failed"}:
+        findings.append({"code": f"provider_{completion}",
+                         "message": "The provider did not return a complete answer."})
+    normalized = text.casefold()
+    if any(not re.search(rf"(?<!\w){re.escape(label.casefold())}(?!\w)", normalized)
+           for label in required_labels if label):
+        findings.append({"code": "missing_requested_content",
+                         "message": "Address every requested item separately."})
+    return findings
 
 
 def historical_checks(facts, profile, today):

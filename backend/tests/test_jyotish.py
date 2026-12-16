@@ -779,6 +779,7 @@ def test_geo_csv_resolves():
 @pytest.fixture
 def outbox(monkeypatch):
     from app import mailer
+    monkeypatch.setattr(mailer.settings, "SMTP_HOST", "smtp.example.test")
     box = []
     monkeypatch.setattr(mailer, "send_email", lambda to, subj, body: box.append((to, subj, body)))
     return box
@@ -899,14 +900,14 @@ def test_new_reset_request_revokes_previous_link(outbox):
     assert client.post("/api/auth/reset", json={"token": new, "password": "password456"}).status_code == 200
 
 
-def test_mailer_dev_mode_logs_and_prod_never_logs_token(monkeypatch, caplog):
+def test_mailer_never_logs_recovery_tokens(monkeypatch, caplog):
     import logging
     from app import mailer
     monkeypatch.setattr(mailer.settings, "SMTP_HOST", "")
     caplog.set_level(logging.INFO)
     monkeypatch.delenv("JYOTISH_ENV", raising=False)
     mailer.send_email("a@b.c", "subj", "link?token=SECRET123")
-    assert "SECRET123" in caplog.text
+    assert "SECRET123" not in caplog.text and "a@b.c" not in caplog.text
     caplog.clear()
     monkeypatch.setenv("JYOTISH_ENV", "prod")
     mailer.send_email("a@b.c", "subj", "link?token=SECRET123")
@@ -943,7 +944,7 @@ def test_init_db_fresh_sqlite_reaches_head(tmp_path):
     assert {"users", "auth_tokens", "prediction_records", "alembic_version"} <= set(insp.get_table_names())
     assert "email_verified" in {c["name"] for c in insp.get_columns("users")}
     with eng.connect() as c:
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0025"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
 
 
 def test_init_db_upgrades_pre_alembic_database(tmp_path):
@@ -980,7 +981,7 @@ def test_init_db_upgrades_pre_alembic_database(tmp_path):
     with eng.connect() as c:
         row = c.exec_driver_sql("select token_nonce, email_verified from users").one()
         assert row[0] and not row[1]          # nonce backfilled, unverified
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0025"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
 
 
 # ---------- 8. Streaming chat ----------
@@ -1158,11 +1159,12 @@ def test_stream_first_message_without_history_call():
     assert ev[-1]["type"] == "done"
 
 
-def test_generate_streams_provider_deltas_and_no_retry_after_delta(monkeypatch):
+def test_generate_buffers_completed_answer_and_retries_after_unseen_delta(monkeypatch):
     from app.llm import providers
     monkeypatch.setattr(providers.settings, "LLM_PROVIDER", "groq")
     monkeypatch.setattr(providers.settings, "GROQ_API_KEY", "k")
     monkeypatch.setattr(providers.settings, "LLM_EXTERNAL_CONSENT", True)
+    monkeypatch.setattr(providers, "_available_providers", lambda _: ["groq", "openrouter"])
     got = []
 
     def ok(system, messages, on_delta, timeout=None):
@@ -1170,7 +1172,7 @@ def test_generate_streams_provider_deltas_and_no_retry_after_delta(monkeypatch):
         return "Hello *there*"
     monkeypatch.setitem(providers.STREAM_PROVIDERS, "groq", ok)
     text, prov = providers.generate([{"role": "user", "content": "hi"}], on_delta=got.append)
-    assert prov == "groq" and text == "Hello there" and got == ["Hel", "lo there"]
+    assert prov == "groq" and text == "Hello there" and got == ["Hello there"]
 
     calls = []
 
@@ -1180,11 +1182,12 @@ def test_generate_streams_provider_deltas_and_no_retry_after_delta(monkeypatch):
         raise _status_error(503)
     monkeypatch.setitem(providers.STREAM_PROVIDERS, "groq", dies)
     monkeypatch.setitem(providers.STREAM_PROVIDERS, "openrouter",
-                        lambda *a, **k: calls.append("or") or "x")
+                        lambda *a, **k: calls.append("or") or "Backup answer.")
     monkeypatch.setattr(providers.time, "sleep", lambda s: None)
     got.clear()
     text, prov = providers.generate([{"role": "user", "content": "hi"}], on_delta=got.append)
-    assert prov == "offline" and calls == [1] and got == ["partial"]
+    assert prov == "openrouter" and calls == [1, 1, 1, "or"]
+    assert got == ["Backup answer."]
 
     # failure before any delta IS retried
     calls.clear()
@@ -1226,10 +1229,10 @@ def test_openai_and_gemini_sse_parsing(monkeypatch):
         'data: {"choices":[{"delta":{"content":"B"}}]}', "data: [DONE]"]))
     got = []
     assert providers._groq_stream("s", [{"role": "user", "content": "x"}], got.append) == "AB"
-    assert got == ["A", "B"] and seen["json"]["stream"] is True
+    assert got == ["AB"] and seen["json"]["stream"] is True
     monkeypatch.setattr(providers.httpx, "stream", fake_stream([
         'data: {"candidates":[{"content":{"parts":[{"text":"G1"}]}}]}',
-        'data: {"candidates":[{"content":{"parts":[{"text":"G2"}]}}]}']))
+        'data: {"candidates":[{"content":{"parts":[{"text":"G2"}]},"finishReason":"STOP"}]}']))
     got.clear()
     assert providers._gemini_stream("s", [{"role": "user", "content": "x"}], got.append) == "G1G2"
     assert "streamGenerateContent?alt=sse" in seen["url"]
@@ -1723,7 +1726,7 @@ def test_migration_0006_preserves_data_and_allows_many_profiles(tmp_path):
         assert c.exec_driver_sql("select profile_id from calibration_events").scalar() == 7
         # a second profile for the same user is now legal
         c.exec_driver_sql("INSERT INTO birth_profiles (id, user_id, relation) VALUES (10, 1, 'mother')")
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0025"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
         assert c.exec_driver_sql("select calc_preset from birth_profiles where id = 7").scalar() == "legacy_tropical"
     D.init_db(eng)       # idempotent
 
