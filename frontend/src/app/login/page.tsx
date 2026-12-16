@@ -38,29 +38,30 @@ export default function Login() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
+    <main className="sign-in min-h-dvh flex items-center justify-center px-4 py-16">
       <div className="absolute top-4 right-4"><LanguagePicker compact /></div>
       <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <div className="text-4xl font-serif-astro mb-2">{t("appName")}</div>
+        <div className="text-center">
+          <div className="dawn" aria-hidden="true" />
+          <h1 className="text-4xl font-serif-astro mb-2">{t("appName")}</h1>
           <div className="text-muted text-sm">{t("tagline1")}<br/>{t("tagline2")}</div>
         </div>
-        <form onSubmit={submit} className="bg-card border border-bord rounded-2xl p-6 shadow-sm space-y-4">
+        <form onSubmit={submit} className="p-6 space-y-4">
           <div className="flex rounded-lg overflow-hidden border border-bord text-sm">
             {(["login", "register"] as const).map(m => (
-              <button key={m} type="button" onClick={() => setMode(m)}
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
                 className={`flex-1 py-2 capitalize ${mode === m ? "bg-accent text-white" : "text-muted"}`}>
                 {m === "login" ? t("signIn") : t("createAccount")}
               </button>
             ))}
           </div>
           {mode === "register" && (
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={t("yourName")} required
+            <input value={name} onChange={e => setName(e.target.value)} aria-label={t("yourName")} placeholder={t("yourName")} required
               className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
           )}
-          <input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder={t("email")} required
+          <input value={email} onChange={e => setEmail(e.target.value)} type="email" aria-label={t("email")} placeholder={t("email")} required
             className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
-          <input value={password} onChange={e => setPassword(e.target.value)} type="password" placeholder={t("password")} required
+          <input value={password} onChange={e => setPassword(e.target.value)} type="password" aria-label={t("password")} placeholder={t("password")} required
             className="w-full border border-bord rounded-lg px-3 py-2 bg-transparent" />
           {mode === "register" && (
             <ServiceAgreement checked={agreed} onChange={setAgreed} />

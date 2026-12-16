@@ -3,24 +3,24 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #fbf8f3;
-  --bg-soft: #f5f0e6;
+  --bg: #faf8f4;
+  --bg-soft: #f3efe9;
   --card: #ffffff;
-  --fg: #2b241a;
-  --muted: #8a7f6d;
-  --accent: #c97b2d;
-  --accent-soft: #f4e6d0;
-  --border: #e8dfd0;
+  --fg: #222342;
+  --muted: #69667a;
+  --accent: #45417f;
+  --accent-soft: #ece9fa;
+  --border: #dedbe5;
 }
 .dark {
-  --bg: #14110d;
-  --bg-soft: #1c1813;
-  --card: #1f1a14;
-  --fg: #ece5d8;
-  --muted: #9a8f7c;
-  --accent: #e09a4e;
-  --accent-soft: #33261a;
-  --border: #322a1f;
+  --bg: #131426;
+  --bg-soft: #1b1d34;
+  --card: #21243e;
+  --fg: #f8f4ed;
+  --muted: #bcbcd0;
+  --accent: #c3bcff;
+  --accent-soft: #323355;
+  --border: #40425e;
 }
 
 @theme inline {
@@ -48,3 +48,99 @@ body {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+body {
+  background: radial-gradient(ellipse at top left, var(--accent-soft), transparent 60%),
+              radial-gradient(ellipse at bottom right, var(--bg-soft), transparent 65%), var(--bg);
+  background-attachment: fixed;
+}
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:enabled, select { cursor: pointer; }
+input::placeholder { color: var(--muted); }
+.dark .bg-accent.text-white { color: var(--bg); }
+button.bg-accent:enabled:hover { filter: brightness(1.12); }
+.dawn {
+  background: #24264b url(/dawn.svg) center / cover;
+  aspect-ratio: 720/260;
+}
+.sign-in > .max-w-sm {
+  background: var(--card);
+  border-radius: 26px;
+  box-shadow: 0 16px 60px #25214515, 0 1px 4px #25174512;
+  overflow: hidden;
+}
+.sign-in .dawn { margin-bottom: 20px; }
+.sign-in form + div { margin: 0 24px 24px; line-height: 1.55; }
+.sign-in form > div:first-child { border: none; background: var(--bg-soft); padding: 4px; border-radius: 14px; }
+.sign-in button[aria-pressed] { border-radius: 11px; min-height: 40px; }
+.sign-in button[aria-pressed=true] { color: var(--accent); background: var(--card); box-shadow: 0 2px 5px #16173914; font-weight: 600; }
+.sign-in form > button, .sign-in form > input { min-height: 48px; border-radius: 12px; }
+.sign-in form > input { border-color: color-mix(in srgb, var(--muted) 48%, var(--card)); }
+.consultation {
+  background: var(--bg);
+  box-shadow: 0 0 55px #24205110;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.consultation > header { background: var(--card); padding-top: max(12px, env(safe-area-inset-top)); }
+.consultation > header::before {
+  content: "";
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  background: url(/dawn.svg) center 62% / auto 55px;
+  border-radius: 50%;
+}
+.consultation > header .font-serif-astro { font-size: 23px; }
+.consultation > header button { border: 1px solid var(--border); }
+.welcome {
+  max-width: 470px;
+  text-align: center;
+  margin: clamp(0px, 6dvh - 45px, 48px) auto 0;
+  overflow-wrap: anywhere;
+}
+.welcome .dawn { border-radius: 20px; }
+.welcome h1 { margin: 22px 0 6px; font-size: clamp(26px, 6vw, 34px); line-height: 1.18; }
+.welcome p { color: var(--muted); text-wrap: balance; }
+.welcome button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 13px 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 4px #24234b06;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.welcome svg { color: var(--accent); flex-shrink: 0; }
+.welcome svg:last-child { margin-left: auto; }
+.welcome button:hover { background: var(--accent-soft); border-color: var(--accent); }
+.chat-message { box-shadow: 0 2px 6px #24234b08; line-height: 1.65; }
+.composer > div {
+  border-radius: 32px;
+  padding: 7px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 20px #24234b0c;
+}
+.composer > div:focus-within { border-color: var(--accent); }
+.composer input[aria-label] { border: none; padding-inline: 5px; font-size: 16px; }
+.composer .send { display: grid; place-items: center; }
+.composer .send:disabled { background: var(--accent-soft); color: var(--accent); }
+.steps { display: flex; gap: 6px; padding: 16px 20px 0; }
+.steps span { flex: 1; height: 4px; border-radius: 4px; }
+.birth-fields { border-radius: 22px 22px 0 0; box-shadow: 0 -4px 20px #24234b06; }
+.birth-fields input, .birth-fields select { min-width: 0; }
+@media (min-width: 740px) {
+  .consultation { height: calc(100dvh - 40px); position: relative; top: 20px; border: 1px solid var(--border); border-radius: 26px; overflow: hidden; }
+  .composer { padding: 16px 20px 20px; }
+}
+@media (max-height: 690px) {
+  .welcome .dawn { max-height: 78px; width: 100%; }
+  .welcome h1 { margin-top: 12px; }
+  .welcome .grid { margin-block: 12px; }
+  .welcome button { padding-block: 11px; }
+}
+.composer > div:has(> input:focus-visible) { box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer > div > input:focus-visible { outline: none; }

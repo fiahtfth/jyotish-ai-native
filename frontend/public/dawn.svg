@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 260" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1">
+   <stop stop-color="#191c47"/><stop offset=".41" stop-color="#545284"/><stop offset=".7" stop-color="#cf8982"/><stop offset=".9" stop-color="#ffd18f"/>
+  </linearGradient>
+  <radialGradient id="halo">
+   <stop stop-color="#ffcc83" stop-opacity=".97"/><stop offset="1" stop-color="#ffaf69" stop-opacity="0"/>
+  </radialGradient>
+  <path id="star" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9" fill="#ffe7b0"/>
+  <pattern id="dust" width="219" height="110" patternUnits="userSpaceOnUse">
+   <path stroke="#ffedcb" stroke-width="2" stroke-linecap="round" d="M22 28h.1m37 31h.1m21-47h.1m71 62h.1m16-32h.1m31 49h.1M14 96h.1m92-28h.1"/>
+   <path stroke="white" stroke-linecap="round" d="M9 6h.1m28 62h.1m51 16h.1m99-68h.1m-73 25h.1m17 55h.1m78-38h.1"/>
+  </pattern>
+  <path id="rays" d="M360 73v25m6-19-2 19m9-19-5 20m12-19-7 20m14-21-10 22" fill="none" stroke="#ffdf99"/>
+  <g id="arc"><use href="#rays"/><use href="#rays" transform="rotate(18 360 161)"/><use href="#rays" transform="rotate(36 360 161)"/><use href="#rays" transform="rotate(54 360 161)"/><use href="#rays" transform="rotate(72 360 161)"/></g>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h720v260H0z"/>
+ <circle cx="360" cy="170" r="165" fill="url(#halo)"/>
+ <path fill="url(#dust)" d="M0 0h720v165H0z"/>
+ <g stroke="#ffdeb4" fill="none" opacity=".55">
+  <circle cx="360" cy="161" r="58"/><circle cx="360" cy="161" r="98"/>
+  <circle cx="360" cy="161" r="112" stroke-dasharray="2 6"/>
+  <path d="M360 17v47M56 81l58-30 47 40 48-25M520 62l42 30 42-53 61 34"/>
+ </g>
+ <use href="#arc"/><use href="#arc" transform="translate(720) scale(-1 1)"/>
+ <circle cx="360" cy="161" r="51" fill="#fff1bc"/>
+ <g fill="#ffdfa5">
+  <circle cx="360" cy="63" r="4"/><circle cx="114" cy="51" r="3"/><circle cx="161" cy="91" r="3"/><circle cx="520" cy="62" r="3"/><circle cx="604" cy="39" r="3"/>
+ </g>
+ <use href="#star" x="360" y="30"/><use href="#star" x="209" y="66"/><use href="#star" x="56" y="81"/><use href="#star" x="562" y="92"/><use href="#star" x="665" y="73"/>
+ <path fill="#92617b" d="M0 141l63-12 51 31 61-19 78 37 45-12 70 33 95-54 40 10 78-38 68 25 71-20v138H0"/>
+ <path fill="#564879" d="M0 102l51 27 28-5 69 41 52-8 117 48 46 8 62-34 63-4 73-31 35 8 84-44 40-7v159H0"/>
+ <path fill="#32315f" d="M0 144l75 13 62 31 71-4 89 29 49 14 102-26 85-12 76-24 42-4 69-22v121H0"/>
+ <path fill="#191d43" d="M0 172q67 35 136 34t179 36q51 12 128-8t141-23 136-29v78H0"/>
+</svg>

@@ -8,7 +8,7 @@ type Step = "relation" | "name" | "date" | "time" | "place" | "review";
 const relations = ["spouse", "mother", "father", "son", "daughter", "brother", "sister", "friend", "other"];
 const hindi = ["जीवनसाथी", "माँ", "पिता", "बेटा", "बेटी", "भाई", "बहन", "मित्र", "अन्य"];
 const field = "w-full min-w-0 border border-bord rounded-xl px-3 py-2.5 bg-card text-base";
-const primary = "rounded-full bg-[#a5551b] text-white px-5 py-2.5 font-medium disabled:opacity-50";
+const primary = "rounded-full bg-accent text-white px-5 py-2.5 font-medium disabled:opacity-50";
 const label = (p: Place) => [p.name, p.state, p.country].filter(Boolean).join(", ");
 
 // Until confirmation, answers stay in this component, outside the chat transcript.
@@ -123,6 +123,9 @@ export default function BirthConversation({ accountName, family, cancel }: {
 
   const bubble = "w-fit max-w-[90%] bg-card border border-bord rounded-2xl rounded-bl-sm px-4 py-2.5 break-words";
   return <>
+    <div className="steps" aria-hidden="true">
+      {steps.map((key, i) => <span key={key} className={i <= index ? "bg-accent" : "bg-bord"} />)}
+    </div>
     <div ref={scroll} className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4 text-[15px] leading-relaxed" aria-live="polite">
       {!family && <p className={bubble}>{hi ? "नमस्ते" : "Namaste"}{accountName ? ", " + accountName : ""}.
         {hi ? " मैं ज्योतिष AI हूँ। आपकी कुंडली बनाने के लिए कुछ विवरण चाहिए।" : " I’m Jyotish AI. Let’s get your birth details so I can prepare your chart."}</p>}
@@ -130,14 +133,14 @@ export default function BirthConversation({ accountName, family, cancel }: {
         <p className={bubble}>{prompts[key]}</p>
         {i < index && <div className="flex justify-end"><button type="button" disabled={busy || !!saved}
           onClick={() => go(i)} aria-label={(hi ? "बदलें " : "Edit ") + answers[key]}
-          className="max-w-[85%] rounded-2xl rounded-br-sm px-4 py-2.5 bg-[#a5551b] text-white text-left break-words">
+          className="max-w-[85%] rounded-2xl rounded-br-sm px-4 py-2.5 bg-accent text-white text-left break-words">
           {answers[key]}</button></div>}
       </div>)}
       {step === "review" && <p className={bubble}>{person}<br/>{dateText}<br/>{clock}<br/>{answers.place}</p>}
       {saved && <p className={bubble}>{t("offsetUsed")} UTC{saved.utc_offset_hours >= 0 ? "+" : ""}{saved.utc_offset_hours} · {saved.offset_source} {saved.tz_warnings?.join(" ")}</p>}
       {error && <p role="alert" className="text-red-600 dark:text-red-300">{error}</p>}
     </div>
-    <form key={step} onSubmit={advance} className="border-t border-bord p-4 space-y-3 max-h-[58dvh] overflow-y-auto text-sm">
+    <form key={step} onSubmit={advance} className="birth-fields bg-card border-t border-bord p-4 space-y-3 max-h-[58dvh] overflow-y-auto text-sm">
       {step === "relation" && <>
         <select required aria-label={t("profileRelation")} className={field} value={relation}
           onChange={e => { setRelation(e.target.value); setPermission(false); }}>
@@ -164,7 +167,7 @@ export default function BirthConversation({ accountName, family, cancel }: {
           <input className={field} type="number" inputMode="numeric" required min="1" max="12" value={hour} aria-label={t("hour12")} placeholder={t("hour12")} onChange={e => setHour(e.target.value)}/>
           <input className={field} type="number" inputMode="numeric" required min="0" max="59" value={minute} aria-label={t("minute12")} placeholder={t("minute12")} onChange={e => setMinute(e.target.value)}/>
           <div className="flex border border-bord rounded-xl overflow-hidden" role="radiogroup" aria-label="AM or PM">
-            {["AM","PM"].map(a => <button className={"flex-1 " + (ampm === a ? "bg-[#a5551b] text-white" : "")} type="button" role="radio" aria-checked={ampm === a} key={a} onClick={() => setAmpm(a)}>{a}</button>)}
+            {["AM","PM"].map(a => <button className={"flex-1 " + (ampm === a ? "bg-accent text-white" : "")} type="button" role="radio" aria-checked={ampm === a} key={a} onClick={() => setAmpm(a)}>{a}</button>)}
           </div>
         </div>}
       </>}

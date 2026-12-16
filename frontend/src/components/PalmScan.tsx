@@ -165,7 +165,11 @@ export default function PalmScan({ profileId, profiles, disabled, onDone, onComp
   return (<>
     <button aria-label={t("palmScan")} title={t("palmScan")} disabled={disabled}
       onClick={() => dialog.current?.showModal()}
-      className="size-11 shrink-0 rounded-full border border-bord text-lg disabled:opacity-40">✋</button>
+      className="size-11 shrink-0 rounded-full border border-bord grid place-items-center text-accent disabled:opacity-40">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-13 4l-3-6a1.6 1.6 0 0 1 3-1l2 3m1 2q1-4 6-4"/>
+      </svg>
+    </button>
     <dialog ref={dialog} aria-label={t("palmScan")} onClick={e => {
       if (e.target === e.currentTarget) { dialog.current?.close(); reset(); }
     }} className="m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-3xl bg-card text-fg shadow-xl backdrop:bg-black/30">

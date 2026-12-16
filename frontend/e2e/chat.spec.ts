@@ -278,3 +278,22 @@ test("a non-admin can apply a gift coupon from settings", async ({ page }) => {
   await expect(page.getByText("130 credits left today")).toBeVisible();
   await expect(page.getByLabel("Coupon code")).toHaveValue("");
 });
+
+test("choosing a reading prompt creates an editable draft only", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route("**/api/chat/history", route => route.fulfill({ json: [] }));
+  const submissions: string[] = [];
+  await page.route(/\/api\/chat\/(stream|send)/, route => {
+    submissions.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto("/chat");
+  const question = "What are my career strengths?";
+  await page.getByRole("button", { name: question }).click();
+  const box = page.getByPlaceholder(/ask anything/i);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(question);
+  await box.fill("How can I use my strengths?");
+  await expect(page.getByRole("button", { name: question })).toHaveCount(0);
+  expect(submissions).toEqual([]);
+});

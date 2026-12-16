@@ -1,5 +1,6 @@
 "use client";
 import { ReadingFeedback, ForecastHistory } from "@/components/ReadingFeedback";
+import ReadingWelcome from "@/components/ReadingWelcome";
 import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -41,6 +42,7 @@ export default function Chat() {
   const [live, setLive] = useState<string | null>(null);
   const [bannerOff, setBannerOff] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
+  const composer = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const tempId = useRef(-1);
   const sending = useRef(false);
@@ -87,7 +89,7 @@ export default function Chat() {
     return () => { disposed = true; window.removeEventListener("focus", onFocus); };
   }, [router]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live, adding]);
+  useEffect(() => { if (msgs.length || busy) endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live, adding]);
 
   function toggleDark() {
     localStorage.setItem("jyotish_dark", dark ? "0" : "1");
@@ -200,8 +202,7 @@ export default function Chat() {
     const role = p.relation === "self" ? t("selfLabel") : relationship[p.relation] || p.relation;
     return profileName(p) === role ? role : profileName(p) + " · " + role;
   };
-  const greeting = other ? t("helloOther", { name: subject })
-    : t("helloSelf", { name: subject === t("selfLabel") ? "" : (lang === "hi" ? " " : ", ") + subject });
+  const greeting = t("welcomeTitle", { name: other || subject === t("selfLabel") ? "" : (lang === "hi" ? " " : ", ") + subject });
 
   async function selectProfile(p: ProfileItem) {
     if (sending.current) return;
@@ -243,9 +244,9 @@ export default function Chat() {
   const action = "mt-2 block rounded-xl border border-bord px-4 py-2 text-accent hover:bg-bgsoft disabled:opacity-50";
   const row = "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left hover:bg-bgsoft disabled:opacity-50";
   return (
-    <div className="h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
+    <div className="consultation h-dvh w-full min-w-0 flex flex-col max-w-2xl mx-auto">
       <header className="flex items-center justify-between gap-3 px-5 py-3 border-b border-bord">
-        <div className="min-w-0">
+        <div className="min-w-0 mr-auto">
           <div className="font-serif-astro text-xl leading-tight">{t("appName")}</div>
           {me?.has_profile && !adding && <div className="text-sm text-muted truncate">{t("forName", { name: active && other ? label(active) : subject })}</div>}
         </div>
@@ -334,12 +335,12 @@ export default function Chat() {
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-4">
         {loading && <div className="text-center text-muted text-sm mt-10">{t("drawing")}</div>}
         {!loading && !chatError && me && !msgs.length && (
-          <div className="flex justify-start">
-            <div className="chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap bg-card border border-bord rounded-bl-sm">
-              {greeting}
-              {price && <p className="mt-2 text-xs text-muted">{t("creditPrice", { count: String(price) })} {balanceNote}</p>}
-            </div>
-          </div>
+          <ReadingWelcome greeting={greeting} prompt={other ? t("helloOther", { name: subject }) : t("helloSelf")}
+            note={price ? t("creditPrice", { count: String(price) }) + " " + balanceNote : ""}
+            onChoose={other || busy || me.ai_terms_required || input.trim() ? undefined : text => {
+              setInput(text);
+              composer.current?.focus();
+            }} />
         )}
         {msgs.map(m => {
           const audit = m.meta.classical || m.meta.analysis?.classical;
@@ -348,7 +349,7 @@ export default function Chat() {
             <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
               <div className="min-w-0 max-w-[85%]">
               <div className={`chat-message rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap
-                ${mine ? "bg-[#a5551b] text-white dark:bg-[#e5a45b] dark:text-[#2b1809] rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
+                ${mine ? "bg-accent text-white rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
                 {/* calculations stay internal; shown only when the user explicitly asked for details */}
                 {audit && m.meta.expanded && <ClassicalEvidence audit={audit} expanded />}
                 {m.meta.notice && <div className="mb-2 text-xs text-muted">{m.meta.notice}</div>}
@@ -485,7 +486,7 @@ export default function Chat() {
           </button>
         </div>
       )}
-      <div className="border-t border-bord p-3">
+      <div className="composer p-3">
         <div className="flex gap-2">
           {me?.active_profile_id && <PalmScan profileId={me.active_profile_id} profiles={me.profiles}
             disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || me.ai_processing_enabled === false}
@@ -515,13 +516,14 @@ export default function Chat() {
               setQuotaNotice("");
             }}
             onError={message => setQuotaNotice(message)} />}
-          <input value={input} onChange={e => setInput(e.target.value)}
+          <input ref={composer} value={input} onChange={e => setInput(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); } }}
             aria-label={t("askPh")} disabled={!me || loading || !!chatError || !!me.ai_terms_required}
             placeholder={t("askPh")}
             className="flex-1 min-w-0 border border-bord rounded-full px-4 py-2.5 bg-transparent text-[15px] outline-none focus:border-accent" />
           <button onClick={() => send(input)} disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || !input.trim()}
-            className="bg-[#a5551b] text-white dark:bg-[#e5a45b] dark:text-[#2b1809] rounded-full px-5 py-2.5 font-medium disabled:opacity-50">{t("send")}</button>
+            aria-label={t("send")} title={t("send")} className="send bg-accent text-white rounded-full size-11 shrink-0">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         </div>
       </div>
       </>}
