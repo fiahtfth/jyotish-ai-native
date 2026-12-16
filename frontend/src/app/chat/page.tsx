@@ -1,4 +1,5 @@
 "use client";
+import { ReadingFeedback, ForecastHistory } from "@/components/ReadingFeedback";
 import LanguagePicker from "@/components/LanguagePicker";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -290,6 +291,11 @@ export default function Chat() {
               <button onClick={addFamily} disabled={busy} className={row + " text-accent"}>{t("addProfile")}</button>
             </div>
           </details>
+          <ForecastHistory key={me.active_profile_id} />
+          <button className={row} disabled={busy} onClick={() => {
+            settings.current?.close();
+            setInput(lang === "hi" ? "कुंडली सत्यापन" : "Kundli verification");
+          }}>{lang === "hi" ? "पिछली घटनाओं से मिलान" : "Check past events"}</button>
           <a href="/birth" className={row}>{t("editBirth")}</a>
           </>}
           <button onClick={toggleDark} className={row} aria-pressed={dark}>
@@ -340,12 +346,13 @@ export default function Chat() {
           const mine = m.role === "user";
           return (
             <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-              <div className={`chat-message max-w-[85%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap
+              <div className="min-w-0 max-w-[85%]">
+              <div className={`chat-message rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap
                 ${mine ? "bg-[#a5551b] text-white dark:bg-[#e5a45b] dark:text-[#2b1809] rounded-br-sm" : "bg-card border border-bord rounded-bl-sm"}`}>
                 {/* calculations stay internal; shown only when the user explicitly asked for details */}
                 {audit && m.meta.expanded && <ClassicalEvidence audit={audit} expanded />}
                 {m.meta.notice && <div className="mb-2 text-xs text-muted">{m.meta.notice}</div>}
-                {m.content}
+                <span>{m.content}</span>
                 {!mine && !!m.meta.pdf_profile_id && m.meta.pdf_profile_id === me?.active_profile_id && (
                   <button className={action} disabled={busy || downloading}
                     onClick={() => downloadReport(m.meta.pdf_profile_id!)}>
@@ -432,6 +439,8 @@ export default function Chat() {
                   </div>
                 )}
 
+              </div>
+              {!mine && m.id > 0 && m.kind === "text" && !m.meta.service_free && <ReadingFeedback m={m} />}
               </div>
             </div>
           );

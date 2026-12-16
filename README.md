@@ -37,7 +37,9 @@ Open http://localhost:3000 — create an account, enter birth details (place aut
 
 ### Book retrieval for four-pillar chat
 
-Off in production. It only runs on the four-pillar engine, production uses the default `core` engine, and the index is neither committed nor copied into the Docker image.
+Production uses the four-pillar engine with a private compressed index in Neon. At startup the worker restores an owner-only temporary SQLite copy and checks the release SHA-256 and full-text search availability. Check `engine` and `books_ready` at `/api/health`. If the index is unavailable the prediction engine continues without book excerpts.
+
+For a corpus update, verify the new local index, update `DIGEST` in `backend/app/astro/book_store.py`, then run `scripts/publish_book_index.py` from the backend environment with the intended PostgreSQL database configured before releasing the new code. Previous digests remain available for rollback. Keep the index and original PDFs out of Git and the image.
 
 To try it locally, set `JYOTISH_ENGINE=pillars` and leave `JYOTISH_CONVERGENCE_V2=false` in the backend environment. Without an engine override the application defaults to `core`. Build the private SQLite FTS5 index from the project root with Python 3.11+, Poppler and Tesseract installed.
 

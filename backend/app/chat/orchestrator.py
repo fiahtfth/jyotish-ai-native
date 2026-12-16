@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
-from . import forecast_reply
+from . import forecast_reply, quality
 from ..config import settings
 from ..policy import TERMS_VERSION
 from ..astro.engine import BirthInput, birth_fingerprint, engine, _ymd
@@ -1893,6 +1893,13 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         context_note += "\nThe client requested detail. Expand the relevant chart connections in plain language."
     if observation := memory.listening_note(providers._prompt_history(history)):
         context_note += "\n" + observation
+    question = _last_user_text(history)
+    context_note += (" Answer each distinct part directly. Never reinterpret a user correction as a hit. "
+                     "Keep an earlier decision and timing unchanged when explaining it.")
+    if quality.EXCEPTIONAL.search(question):
+        context_note += (" Separate aptitude from actual selection, extreme wealth or high office. "
+                         "State that the specific achievement cannot be established. Give one supporting "
+                         "factor and the strongest actual limitation. Avoid flattery.")
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
                              palm_context=_palm_context(profile) or None)
     reply, provider = providers.generate(
@@ -1908,15 +1915,36 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                                 _external_ok(profile), book_context)
     if provider != "offline":
         reply = _consultation_prose(reply, _last_user_text(history))
-        # reject/strip degrees, signs, nakshatras, dates, durations and
-        # probability wording the model was never given
-        check = verify.verify_response(
-            reply, facts, {"grounding_text": _grounding(facts, analysis, history, context_note, remembered,
-                                                           domain, birth, today),
-                           "citations_provided": False})
-        if not check["ok"]:
-            log.warning("verifier stripped unsupported claims: %s", check["issues"][:5])
-            reply = verify.repair_response(reply, check["issues"])
+        grounding = _grounding(facts, analysis, history, context_note, remembered, domain, birth, today)
+        for attempt in range(2):
+            if constrain and analysis and analysis.get("decision"):
+                reply = prediction.constrain_reply(reply, analysis, facts, history)
+            check = verify.verify_response(reply, facts, {"grounding_text": grounding, "citations_provided": False})
+            if not check["ok"]:
+                providers.trace_quality("verification")
+                reply = verify.repair_response(reply, check["issues"])
+            errors = quality.issues(question, reply)
+            if not errors:
+                break
+            providers.trace_quality("incomplete")
+            if not attempt:
+                try:
+                    revised, source = providers.generate(
+                        history, facts=facts, analysis=analysis, context_note=context_note +
+                        " Rewrite the entire response using only the supplied evidence. " + " ".join(errors),
+                        allow_external=_external_ok(profile), on_delta=None, routing_seconds=routing_seconds,
+                        consultation_memory=remembered, **extra)
+                    if source != "offline":
+                        reply, provider = _consultation_prose(revised, question), source
+                        continue
+                except Exception:
+                    log.exception("Reply repair failed")
+            reply, provider = (quality.comparison_fallback(question) or
+                               reply_language.choose("I couldn’t verify a complete answer. Please try again.",
+                                                     "पूरा उत्तर जाँच नहीं पाया। फिर कोशिश करें।",
+                                                     "Poora jawab verify nahi hua. Phir try karein.")), "offline"
+            providers.trace_quality("incomplete_fallback")
+            break
     return reply, provider
 
 
@@ -1973,7 +2001,8 @@ _EXPLAIN_NOTE = (
     "computation for that answer. Explain in plain words which chart factors and checks drove the answer, "
     "what supports it and what pulls against it, and how confident the reading is. Keep it conversational — "
     "name life areas and periods, not method names or point scores. No tables, no internal "
-    "IDs, no new predictions.")
+    "IDs, no new predictions. For an abstention, explain the specific missing condition from the "
+    "decision reasons. Do not merely repeat that the signals are mixed.")
 
 
 def _open_turn(db, conv, profile, facts, birth, text, on_delta=None) -> list[Message]:
@@ -2006,6 +2035,8 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
         meta = json.loads(m.meta_json)
         if m.kind == "analysis" or meta.get("followup_id"):
             continue
+        if meta.get("fingerprint", profile.calc_fingerprint) != profile.calc_fingerprint:
+            return False
         if meta.get("classical") and "analysis" not in meta:
             audit = meta["classical"]
             fallback = classical.markdown(audit)
@@ -2059,13 +2090,17 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
             out_meta = dict(meta)
         else:
             return False  # Evidence from an older, unrelated reading does not answer this question.
+        context = _pillar_books(profile, model_analysis, history)
         reply, provider = _generate_reply(conv, profile, facts, birth, _today_at(birth), history,
                                           analysis=model_analysis, note=_EXPLAIN_NOTE,
-                                          routing_seconds=routing_seconds, constrain=False)
+                                          routing_seconds=routing_seconds, book_context=context)
+        if context and provider != "offline":
+            out_meta["book_context_used"] = True
         if provider == "offline" or not reply.strip():
             reply = fallback          # no model: the computed trail itself
         else:
             out_meta["explained"] = True
+        out_meta["provider"] = provider
         if expanded:
             out_meta["expanded"] = True
         _add_msg(db, conv, "assistant", reply, kind="analysis", meta=out_meta)
@@ -2109,6 +2144,22 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     t = text.lower()
     today = _today_at(birth)
     prior = _previous_reading(conv, profile)
+
+    comparisons = [key for key, pattern in quality.COMPARISONS.items() if pattern.search(text)]
+    if comparisons and not is_minor(profile) and not REPORT_PAT.search(t):
+        history = _conversation_history(conv)
+        note = ("This asks for a comparison. Address every alternative and all parts of the question. "
+                "For job versus business, weigh the existing service, partnership and career indicators. "
+                "For love versus arranged marriage, address choice and family involvement. "
+                "Explain conflicts. Do not predict dates or force a winner.")
+        reply, provider = _generate_reply(conv, profile, facts, birth, today, history,
+                                          note=note, domain=comparisons[0], routing_seconds=0)
+        if provider == "offline":
+            reply = quality.comparison_fallback(text)
+        _add_msg(db, conv, "assistant", reply, meta={"provider": provider, "comparison": comparisons,
+                 "service_free": provider == "offline", "reading_domain": comparisons[0],
+                 "fingerprint": profile.calc_fingerprint})
+        return conv.messages[-2:]
 
     if _MARRIED_LIFE.search(text) and not (REPORT_PAT.search(t) or is_minor(profile)):
         return _relationship_turn(db, conv, profile, facts, birth, today, text)
@@ -2478,6 +2529,13 @@ def _turn_feedback(conv) -> list[dict]:
     return [e for e in json.loads(last.meta_json or "{}").get(memory.KEY, []) if e.get("kind") == "feedback"]
 
 
+def _pillar_books(profile, analysis, history):
+    if (analysis and analysis.get("pillars") and settings.LLM_PROVIDER != "offline"
+            and _external_ok(profile) and not providers._health_relevant(history, analysis)):
+        return book_library.prompt_context(analysis)
+    return ""
+
+
 def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds):
     """An optional qualification of an already issued forecast. No chart or digest rebuild."""
     note = (_context_prefix(profile) + "The event and its dates are already rendered. Write only one "
@@ -2837,10 +2895,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                      "naturally.")
     # Only a completed four-pillar prediction is eligible. Search once, then
     # reuse the same passages for any edits to the prose.
-    book_context = ""
-    if (analysis and analysis.get("pillars") and settings.LLM_PROVIDER != "offline"
-            and _external_ok(profile) and not providers._health_relevant(history, analysis)):
-        book_context = book_library.prompt_context(analysis)
+    book_context = _pillar_books(profile, analysis, history)
     detail = ""
     if analysis and (analysis.get("decision") or {}).get("disposition") == "event_indicated":
         reply, provider = prediction.issued_reading(analysis), "computed"

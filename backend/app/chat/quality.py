@@ -1,0 +1,92 @@
+"""Checks on the final prose and optional, explicitly retrospective chart checks."""
+from datetime import date, timedelta
+import re
+
+from . import retrospective
+from .. import reply_language
+
+COMPARISONS = {
+    "career": re.compile(r"\b(?:job|employment|naukri)\s*(?:or|ya|vs\.?|/)\s*(?:business|self.employment|vyapar)|business (?:or|vs) (?:a )?job|नौकरी या (?:व्यापार|बिजनेस)", re.I),
+    "relationship": re.compile(r"love\s*(?:marriage\s*)?(?:or|vs\.?|/|ya)\s*arrang|arranged? (?:marriage )?or love|लव या अरेंज", re.I),
+}
+EXCEPTIONAL = re.compile(r"\b(?:crores?|billionaire|millionaire|ias|prime minister|chief minister|president|richest)\b|करोड़|प्रधानमंत्री", re.I)
+CHECK = re.compile(r"\b(?:kundli verification|kundali verification|verify my (?:kundali|kundli|chart)|"
+                   r"(?:past|life|previous|three|3) (?:\w+ ){0,3}events?\b.{0,90}(?:confirm|verify|check|birth time)|"
+                   r"(?:verify|check|confirm).{0,70}(?:past|life|three|3) (?:\w+ ){0,3}events?)|कुंडली सत्यापन", re.I)
+LABELS = ("match", "partial", "miss", "unsure")
+REASONS = {"Wrong question", "Wrong person", "Chart error", "Incomplete", "Too generic",
+           "Contradiction", "Wrong language"}
+
+
+def issues(question, text):
+    errors = []
+    if not text.strip() or re.search(r"^(?:all three|these three|both options|the above|as listed above)\b", text.strip(), re.I):
+        errors.append("Give the missing answer before summarizing it.")
+    if re.search(r"(?:[:,]|\b(?:and|or|because|such as|including))\s*$", text, re.I):
+        errors.append("Finish the incomplete sentence or list.")
+    if re.search(r"\b(?:3|three) (?:choices|options|fields|careers|examples|professions|reasons|streams|guesses)\b", question, re.I):
+        if not re.search(r"(?:^|\s)(?:3[.)]|\(3\)|third\b|तीसर)", text, re.I) and len(re.findall(r"(?m)^\s*[-•]", text)) < 3:
+            if not re.search(r"cannot|can’t|can't|only|insufficient|नहीं|nahi", text, re.I):
+                errors.append("Give three numbered items or explain why fewer are justified.")
+    for name, pattern in COMPARISONS.items():
+        if pattern.search(question):
+            terms = (("job|employ|salar|naukri|नौकरी", "business|entrepren|self.employ|vyapar|व्यापार|बिजनेस")
+                     if name == "career" else ("love|choice|प्रेम|लव", "arrang|family|परिवार|अरेंज"))
+            if not all(re.search(t, text, re.I) for t in terms):
+                errors.append("Compare both alternatives in the question.")
+    if EXCEPTIONAL.search(question) and re.search(r"\b(?:guaranteed|certain to|destined to|will (?:reach|earn|become))\b", text, re.I):
+        errors.append("Separate aptitude from achievement. Do not promise a rank, office or sum.")
+    return errors
+
+
+def historical_checks(facts, profile, today):
+    """Choose distinct completed periods from the saved chart without consulting user history."""
+    say = reply_language.choose
+    labels = {
+        "career": say("a change of work role", "काम की भूमिका में बदलाव", "kaam mein role badalna"),
+        "relocation": say("a change of residence", "घर बदलना", "ghar badalna"),
+        "education": say("a change in studies or training", "पढ़ाई या प्रशिक्षण में बदलाव", "padhai ya training mein badlav"),
+    }
+    start = max(date(profile.year, profile.month, profile.day) + timedelta(days=365*16),
+                today - timedelta(days=5479))
+    table = [r for r in retrospective.antardasha_table(facts, today)
+             if str(start) <= r["start"] < r["end"] < str(today)]
+    checks = []
+    for domain, label in labels.items():
+        for row in retrospective.likely_periods(table, facts, domain, limit=len(table)):
+            if any(c["start"] <= row["end"] and row["start"] <= c["end"] for c in checks):
+                continue
+            if not all(retrospective.lord_links(facts, lord, domain)["links"]
+                       for lord in (row["maha"], row["antar"])):
+                continue
+            checks.append({**row, "domain": domain, "label": label})
+            break
+    return checks
+
+
+def check_reply(rows):
+    say = reply_language.choose
+    if not rows:
+        return say("I can’t isolate a completed period with enough support for a check.",
+                   "जाँच के लिए कोई स्पष्ट पिछली अवधि नहीं मिली।",
+                   "Check ke liye koi clear past period nahi mila.")
+    return say("These are possibilities from past planetary periods. A match cannot verify your birth time.",
+               "ये पिछली दशाओं के अनुमान हैं। मेल मिलने से जन्म समय प्रमाणित नहीं होता।",
+               "Ye purani dashao se andaze hain. Match se birth time prove nahi hota.") + "\n" + "\n".join(
+        f"{i}. {r['start']} – {r['end']} · {r['label']}" for i, r in enumerate(rows, 1))
+
+
+def comparison_fallback(question):
+    say = reply_language.choose
+    parts = []
+    if COMPARISONS["career"].search(question):
+        parts.append(say(
+            "A job offers structured responsibility. Business puts customer acquisition and uncertain income on you. I can’t establish a clear preference from these indicators.",
+            "नौकरी में तय ज़िम्मेदारी होती है। व्यवसाय में ग्राहक और अनिश्चित आय का जोखिम है। यहाँ किसी एक के स्पष्ट संकेत नहीं हैं।",
+            "Job mein defined responsibility hai. Business mein customers aur variable income ka risk hai. Clear preference nahi dikh rahi."))
+    if COMPARISONS["relationship"].search(question):
+        parts.append(say(
+            "Love and arranged marriage can overlap. The chart can’t settle who introduces you or how much family is involved.",
+            "प्रेम और अरेंज मैरिज दोनों में परिवार की भूमिका हो सकती है। कुंडली से परिचय का तरीका तय नहीं होता।",
+            "Love aur arranged marriage dono mein family involved ho sakti hai. Kundli se introduction ka tareeka confirm nahi hota."))
+    return " ".join(parts)

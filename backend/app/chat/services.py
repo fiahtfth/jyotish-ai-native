@@ -10,7 +10,7 @@ from .. import geo, reply_language
 from ..astro import matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
-from . import chart_clues, language
+from . import chart_clues, language, memory, quality
 
 
 _MATCH = re.compile(r"kund[al]*i.{0,18}(?:match|milan|mila[on])|match(?:ing)?.{0,22}(?:kund|charts?|horoscopes?)|"
@@ -178,6 +178,32 @@ def free_command(text):
         r"family profiles?|switch profiles?|switch back to my profile|change profile|add a profile", t))
 
 
+def clue_reaction(t, clue):
+    rejected = re.match(r"^(?:wrong\b|incorrect\b|that.s wrong|you were wrong|but you said|galat\b|गलत)", t)
+    if not clue:
+        return None, None
+    patterns = {
+        "partner": r"(?:(?:she|he|my partner|my wife|my husband) (?:is|was) from|it (?:is|was)|she.s from|he.s from)",
+        "profession": r"(?:i am (?:a|an)|i work as (?:a|an)|my profession is)",
+        "stream": r"(?:i studied|my stream was|my degree was in)",
+        "college": r"(?:my college was in|i graduated in|i studied in)",
+    }
+    correction = None
+    if clue in patterns and not memory._SENSITIVE.search(t):
+        correction = re.fullmatch(r"(?:(?:no|wrong|actually)[., ]+)?" + patterns[clue] +
+                                  r"\s+([a-z\u0900-\u097f][a-z\u0900-\u097f .,\-]{1,64})", t)
+    return rejected, correction
+
+
+def free_clue_reaction(conv, profile, text):
+    last = next((m for m in reversed(conv.messages) if m.role == "assistant"), None)
+    meta = memory.reading_meta(last) if last else {}
+    if meta.get("fingerprint") != profile.calc_fingerprint:
+        return False
+    return any(clue_reaction(text.casefold().strip().rstrip("?.!। "),
+                             meta.get("chart_clue") or meta.get("corrected_clue")))
+
+
 class Turn:
     def __init__(self, db, conv, profile, msg, text):
         from . import orchestrator
@@ -206,9 +232,66 @@ class Turn:
         self.state.update(step=step, lang=self.lang, fingerprint=self.p.calc_fingerprint)
         return self.reply(question, free=True, service_state=self.state, **meta)
 
+    def review_turn(self):
+        t = self.t
+        last = next((m for m in reversed(self.conv.messages) if m.role == "assistant"), None)
+        meta = memory.reading_meta(last) if last else {}
+        if meta.get("fingerprint") != self.p.calc_fingerprint:
+            meta = {}
+        clue = meta.get("chart_clue") or meta.get("corrected_clue")
+        if clue:
+            rejected, correction = clue_reaction(t, clue)
+            if rejected or correction:
+                source = meta.get("original_reading") or last.id
+                entries = []
+                if correction:
+                    entries.append({"kind": "family" if clue == "partner" else "personal",
+                                    "domain": meta.get("reading_domain"), "slot": clue + "_origin",
+                                    "quote": self.msg.content[:110], "correction": True,
+                                    "fingerprint": self.p.calc_fingerprint})
+                miss = bool(rejected or (correction and correction[1].strip(" .") not in last.content.casefold()))
+                if miss:
+                    item = memory.reading_feedback("disagreed", last, meta.get("reading_domain"), clue)
+                    entries.append(dict(item, reading_id=source))
+                self.msg.meta_json = json.dumps({memory.KEY: entries}, ensure_ascii=False)
+                answer = self.say("I got that guess wrong. I won’t count it as a match.",
+                                  "मेरा अनुमान गलत था। इसे सही नहीं गिना जाएगा।",
+                                  "Mera andaza galat tha. Ise match nahi ginunga.") if miss else ""
+                if rejected and clue == "partner" and re.search(r"\b(?:three|3)\b", t):
+                    answer += " " + chart_clues.reading("partner", "three states", self.o.chart_facts(self.p),
+                                                        self.p, self.say, self.lang == "hi")
+                if correction:
+                    answer += " " + self.say("I’ll treat that as information you provided.",
+                                             "यह जानकारी आपने दी है।", "Ye jaankari aapne di hai.")
+                return self.reply(answer.strip(), free=True, original_reading=source,
+                                  corrected_clue=clue, reading_domain=meta.get("reading_domain"))
+        if re.fullmatch(r"(?:what is|what.s|tell me) (?:the )?state of my (?:life ?partner|spouse|wife|husband)", t):
+            return self.reply(self.say("Do you mean where your partner is from or how they’re doing?",
+                                       "आप मूल स्थान पूछ रहे हैं या हालचाल?",
+                                       "Aap partner ka hometown pooch rahe hain ya haalchaal?"),
+                              free=True, clarify_partner=True)
+        if meta.get("clarify_partner") and re.fullmatch(r"(?:the )?(?:state|origin|hometown|location|where .*from|indian state)", t):
+            self.t = "which state is my life partner from"
+        if quality.CHECK.search(t) and not chart_clues.STUDY.search(t):
+            if self.p.birth_time_precision == "unknown" or self.o.is_minor(self.p) or self.o._is_other(self.p):
+                return self.reply(self.say("This check needs your own adult chart and a recorded birth time.",
+                                           "इस जाँच के लिए अपनी वयस्क कुंडली और जन्म समय चाहिए।",
+                                           "Is check ke liye apni adult kundli aur birth time chahiye."), free=True)
+            prior = next((m for m in reversed(self.conv.messages) if m.role == "assistant"
+                          and memory.reading_meta(m).get("fingerprint") == self.p.calc_fingerprint
+                          and memory.reading_meta(m).get("past_checks")), None)
+            if prior:
+                return self.reply(prior.content, free=True, repeated_check=prior.id)
+            rows = quality.historical_checks(self.o.chart_facts(self.p), self.p, self.o._today_at(self.o.birth_input(self.p)))
+            return self.reply(quality.check_reply(rows), past_checks=rows, free=not rows)
+        return False
+
     def run(self):
         t = self.t
         old = self.state.get("service")
+        if not old and self.review_turn():
+            return True
+        t = self.t
         if old and _CANCEL.fullmatch(t):
             _draft(self.key, clear=True)
             return self.reply(self.say("Of course. We can leave that here.", "ठीक है, इसे यहीं छोड़ते हैं।",
@@ -256,6 +339,17 @@ class Turn:
                         "With no birth time, I can’t check the house rulers for that guess. If you find a time, you can add it in your birth details.",
                         "जन्म समय के बिना इन भावों की पुष्टि नहीं हो सकती। समय मिले तो जन्म विवरण में जोड़ सकते हैं।",
                         "Birth time ke bina ye houses verify nahi honge. Time mile toh birth details mein add kar sakte hain."), free=True)
+                known = next((e for e in memory.saved(self.conv.messages, self.p.calc_fingerprint)
+                              if e.get("slot") == topic + "_origin" and e.get("fingerprint") == self.p.calc_fingerprint), None)
+                if known:
+                    if topic != "partner":
+                        return self.reply(self.say("You told me this earlier.", "यह जानकारी आपने दी थी।",
+                                                   "Ye aapne pehle bataya tha.") + " “" + known["quote"] + "”", free=True)
+                    else:
+                        return self.reply(self.say("You already told me this. I can’t independently infer the location.",
+                                                    "यह आपने बताया था। कुंडली से जगह की पुष्टि नहीं होती।",
+                                                    "Aapne ye bataya tha. Kundli se jagah confirm nahi hoti.")
+                                          + " “" + known["quote"] + "”", free=True)
                 facts = self.o.chart_facts(self.p)
                 text = chart_clues.reading(topic, t, facts, self.p, self.say, self.lang == "hi", retry=retry)
                 return self.reply(text, chart_clue=topic, asked_state=bool(chart_clues.STATE.search(t)),

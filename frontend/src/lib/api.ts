@@ -23,6 +23,9 @@ export type ClassicalAudit = {
   tables: { title: string; columns: string[]; rows: string[][] }[];
 };
 export type MsgMeta = {
+  past_checks?: { domain: string; label: string }[];
+  past_ratings?: string[];
+  service_free?: boolean;
   pdf_profile_id?: number;
   profile_choices?: number[];
   add_profile?: boolean;
@@ -53,6 +56,7 @@ export type MsgMeta = {
   analysis?: { convergence?: string; classical?: ClassicalAudit; decision?: { event?: unknown } };
 };
 export type Msg = {
+  rating?: number;
   id: number; role: string; content: string; kind: string;
   meta: MsgMeta;
   created_at: string;
@@ -268,6 +272,10 @@ export const api = {
   activateProfile: (id: number) => req<ProfileItem>(`/api/profiles/${id}/activate`, { method: "POST" }),
   profilePermission: (id: number, permission_confirmed: boolean) => req<ProfileItem>(`/api/profiles/${id}/permission`, {
     method: "PUT", body: JSON.stringify({ permission_confirmed }) }),
+  rateReply: (id: number, rating: number, comment: string) =>
+    req(`/api/messages/${id}/feedback`, { method: "POST", body: JSON.stringify({ rating, comment }) }),
+  rateChecks: (id: number, answers: string[]) =>
+    req(`/api/messages/${id}/past-checks`, { method: "POST", body: JSON.stringify(answers) }),
   history: (id?: number) => req<Msg[] | { messages: Msg[] }>(`/api/chat/history${id ? "?profile_id=" + id : ""}`),
   send: (text: string) => req<Msg[]>("/api/chat/send", { method: "POST", body: JSON.stringify({ text, language: getLang() }) }),
   synthesizePersonality: (text: string, lang: "en" | "hi") => req<{ synthesis: string | null }>(

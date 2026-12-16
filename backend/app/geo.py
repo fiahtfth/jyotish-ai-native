@@ -290,7 +290,7 @@ _INDIAN_UNION_TERRITORIES = {
 }
 
 
-def indian_directional_place(lat, lon, direction, *, exclude_region="", states_only=False, origin_name=""):
+def indian_directional_place(lat, lon, direction, *, exclude_region="", states_only=False, origin_name="", exclude_states=()):
     """Pick the nearest listed Indian settlement in the requested compass sector."""
     best_place = None
     best_key = None
@@ -298,7 +298,7 @@ def indian_directional_place(lat, lon, direction, *, exclude_region="", states_o
     origin = origin_name.split(",")[0].strip().casefold()
     for p in _load():
         state = p["state"]
-        if p["country"] != "India" or not state or state.casefold() == excluded:
+        if p["country"] != "India" or not state or state.casefold() == excluded or state in exclude_states:
             continue
         if states_only and state in _INDIAN_UNION_TERRITORIES:
             continue

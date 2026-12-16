@@ -121,6 +121,9 @@ def map_example(profile, direction, distant):
 
 
 def request(t):
+    if (re.search(r"\b(?:what is|what.s|guess|tell me) my (?:current |present )?(?:profession|occupation|job profile)\b", t)
+            and not re.search(r"future|years?|will|business|partner", t)):
+        return "profession"
     if OTHER_INTENT.search(t):
         return None
     where = bool(STATE.search(t) or PLACE.search(t))
@@ -261,4 +264,26 @@ def _partner_reading(text, facts, profile, say):
         elif secondary.get("D9") == primary:
             reason += " " + say("The Navamsa repeats that direction.", "नवांश में भी यही दिशा उभरती है।",
                                 "Navamsa mein bhi yahi direction dikhti hai.")
+    if place:
+        uncertainty += " " + say(
+            "The place is a map example. A chart cannot establish a hometown.",
+            "यह नक्शे का उदाहरण है। कुंडली से जन्मस्थान तय नहीं होता।",
+            "Ye map ka example hai. Kundli se hometown confirm nahi hota.")
+        if re.search(r"\b(?:three|3|teen)\b|तीन", text):
+            examples = [place["state"]]
+            for _ in range(2):
+                other = geo.indian_directional_place(profile.latitude, profile.longitude, direction,
+                                                     states_only=True, exclude_states=examples)
+                if not other:
+                    break
+                examples.append(other["state"])
+            lead = say("Possible map examples in that direction are ",
+                       "इस दिशा के भौगोलिक उदाहरण हैं ", "Is direction ke map examples hain ") + ", ".join(examples) + "."
+            if len(examples) < 3:
+                uncertainty += " " + say("I couldn’t find three distinct states in that direction.",
+                                         "इस दिशा में तीन अलग राज्य नहीं मिले।", "Is taraf teen states nahi mile.")
+    if re.search(r"profession|career|occupation|पेशा", text):
+        uncertainty += " " + say("Your chart cannot identify a partner’s actual occupation.",
+                                 "आपकी कुंडली से साथी का वास्तविक पेशा तय नहीं होता।",
+                                 "Aapki kundli se partner ka actual profession confirm nahi hota.")
     return [lead, reason, uncertainty]

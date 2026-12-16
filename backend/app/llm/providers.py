@@ -28,6 +28,16 @@ from . import decider
 
 log = logging.getLogger(__name__)
 
+# One request-local trace. Never record prompt text, chart facts or provider error bodies.
+turn_trace = contextvars.ContextVar("turn_trace", default=None)
+
+
+def trace_quality(event):
+    trace = turn_trace.get()
+    if trace is not None:
+        trace.setdefault("checks", []).append(event)
+
+
 SYSTEM_PERSONA = """You are Jyotish AI, an AI Vedic astrologer in a private consultation.
 Speak as an experienced, perceptive Indian jyotishi would. Be honest about being AI.
 Never claim human experience or supernatural insight. Be warm, calm and direct. Respect the selected language. Match the
@@ -1064,6 +1074,11 @@ def generate(messages: list[dict], facts: dict | None = None,
                 remaining = provider_deadline - now
                 if remaining <= 0:
                     break
+                trace = turn_trace.get()
+                call = {"provider": p, "status": "empty"}
+                if trace is not None:
+                    trace.setdefault("attempts", []).append(call)
+                started = time.monotonic()
                 retry_after = None
                 try:
                     log.info("LLM call provider=%s model=%s temperature=%s",
@@ -1073,6 +1088,7 @@ def generate(messages: list[dict], facts: dict | None = None,
                     else:
                         text = STREAM_PROVIDERS[p](request_system, request_messages, _emit, timeout=remaining)
                     if text:
+                        call["status"] = "ok"
                         # the persona asks for plain text; strip emphasis, keep list structure
                         return _plain_reply(plain_text(text)), p
                     log.warning("LLM provider %s returned empty text", p)
@@ -1081,6 +1097,7 @@ def generate(messages: list[dict], facts: dict | None = None,
                     retryable = True
                 except httpx.HTTPStatusError as exc:
                     code = exc.response.status_code
+                    call["status"] = str(code)
                     log.warning("LLM provider %s failed: HTTP %s", p, code)
                     if (code == 413 and not emitted and not compacted and attempt < 2
                             and provider_deadline - time.monotonic() >= _MIN_CALL_SECONDS):
@@ -1098,11 +1115,15 @@ def generate(messages: list[dict], facts: dict | None = None,
                         except ValueError:
                             retry_after = None
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    call["status"] = type(exc).__name__
                     log.warning("LLM provider %s failed: %s", p, type(exc).__name__)
                     retryable = True
                 except Exception as exc:  # RuntimeError config errors, bad payloads, ...
+                    call["status"] = type(exc).__name__
                     log.warning("LLM provider %s failed: %s", p, type(exc).__name__)
                     retryable = False
+                finally:
+                    call["ms"] = round(1000 * (time.monotonic() - started))
                 if emitted:
                     # partial text already reached the client: no retry, no fallback
                     return _offline()

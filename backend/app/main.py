@@ -23,7 +23,7 @@ from .auth import (
     verify_password,
 )
 from . import reply_language
-from .chat import memory, orchestrator, safety, services
+from .chat import memory, orchestrator, safety, services, quality
 from .llm import providers
 from .config import settings
 from .palm_upload_limit import PalmUploadLimitMiddleware
@@ -57,6 +57,10 @@ if os.environ.get("SENTRY_DSN"):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    if settings.ENGINE == "pillars":
+        from .astro import book_store
+        from .db import engine_db
+        _app.state.books_ready = book_store.restore(engine_db)
     engine.compute  # warm import
     yield
 
@@ -881,6 +885,7 @@ def _replay(conv, turn_id):
 
 def _prepare_turn(db, conv, profile, body):
     free = (orchestrator.is_prediction_followup_reply(conv, body.text)
+            or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
             or _replay(conv, body.turn_id))
@@ -894,11 +899,21 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
     if previous := _replay(conv, body.turn_id):
         return previous
     followup = orchestrator.is_prediction_followup_reply(conv, body.text)
+    trace = {}
+    tracking = providers.turn_trace.set(trace)
     token = reply_language.selected.set(body.language)
     try:
         messages = orchestrator.handle_message(db, conv, profile, body.text, on_delta=on_delta)
     finally:
         reply_language.selected.reset(token)
+        providers.turn_trace.reset(tracking)
+    if trace:
+        answer = next((m for m in reversed(messages) if m.role == "assistant"), None)
+        if answer is not None:
+            meta = json.loads(answer.meta_json or "{}")
+            if "incomplete_fallback" in trace.get("checks", []):
+                meta["service_free"] = True
+            answer.meta_json = json.dumps({**meta, "quality": trace})
     # The calculation is complete before taking the account lock. PostgreSQL
     # serializes debits here. On SQLite the message flush already holds a write lock.
     balance = (db.query(CreditBalance).filter_by(user_id=profile.user_id)
@@ -1199,6 +1214,27 @@ REPORTS_PER_HOUR = 10
 APP_VERSION = app.version
 
 
+@app.post("/api/messages/{message_id}/past-checks")
+def rate_past_checks(message_id: int, answers: list[str], user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    profile = _active_profile(user)
+    if profile is None:
+        raise HTTPException(404, "Check unavailable")
+    m = (db.query(Message).join(Conversation).filter(Conversation.user_id == user.id,
+         Conversation.profile_id == profile.id, Message.id == message_id,
+         Message.role == "assistant").with_for_update().first())
+    meta = json.loads(m.meta_json or "{}") if m else {}
+    if not meta.get("past_checks") or meta.get("fingerprint") != profile.calc_fingerprint:
+        raise HTTPException(404, "Check unavailable")
+    if len(answers) != len(meta["past_checks"]) or any(a not in quality.LABELS for a in answers):
+        raise HTTPException(422, "One response per period is required")
+    if "past_ratings" in meta and meta["past_ratings"] != answers:
+        raise HTTPException(409, "This check is already recorded")
+    m.meta_json = json.dumps({**meta, "past_ratings": answers})
+    db.commit()
+    return {"answers": answers}
+
+
 @app.post("/api/messages/{message_id}/feedback")
 def message_feedback(message_id: int, body: FeedbackIn, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
@@ -1368,6 +1404,39 @@ def gift_credits(body: CreditGiftIn, admin: User = Depends(require_admin), db: S
         raise
 
 
+@app.get("/api/admin/response-quality")
+def response_quality(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Recent generation attempts and reply ratings, with no user or chart details."""
+    totals = defaultdict(lambda: {"attempts": 0, "failed": 0, "ms": 0, "statuses": defaultdict(int),
+                                  "delivered": 0, "up": 0, "down": 0, "checks": defaultdict(int)})
+    rows = (db.query(Message.meta_json, MessageFeedback.rating, MessageFeedback.comment)
+            .outerjoin(MessageFeedback, MessageFeedback.message_id == Message.id)
+            .filter(Message.role == "assistant", Message.kind.in_(("text", "analysis")))
+            .order_by(Message.id.desc()).limit(1000).all())
+    categories = defaultdict(int)
+    for raw, vote, category in rows:
+        if vote == -1:
+            categories[category if category in quality.REASONS else "Other"] += 1
+        meta = json.loads(raw or "{}")
+        trace = meta.get("quality", {})
+        for call in trace.get("attempts", []):
+            t = totals[call["provider"]]
+            t["attempts"] += 1
+            t["failed"] += int(call["status"] != "ok")
+            t["statuses"][call["status"]] += 1
+            t["ms"] += call["ms"]
+        t = totals[meta.get("provider") or "local_or_unknown"]
+        t["delivered"] += 1
+        t["up"] += int(vote == 1)
+        t["down"] += int(vote == -1)
+        for check in trace.get("checks", []):
+            t["checks"][check] += 1
+    for t in totals.values():
+        duration = t.pop("ms")
+        t["mean_attempt_ms"] = round(duration / t["attempts"]) if t["attempts"] else None
+    return {"sample": len(rows), "providers": dict(totals), "reasons": dict(categories)}
+
+
 @app.get("/api/admin/feedback")
 def admin_feedback(limit: int = Query(default=100, ge=1, le=500),
                    admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -1402,6 +1471,7 @@ def admin_feedback(limit: int = Query(default=100, ge=1, le=500),
 @app.get("/api/health")
 def health():
     status = {"ok": True, "llm_provider": settings.LLM_PROVIDER,
+              "engine": settings.ENGINE, "books_ready": getattr(app.state, "books_ready", False),
               "features": {"kp": settings.KP_ENABLED,
                            "email": bool(settings.SMTP_HOST),
                            "palmistry": settings.LLM_PROVIDER == "gemini"
