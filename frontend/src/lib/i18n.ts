@@ -160,6 +160,7 @@ const en = {
   dismiss: "Dismiss",
   // palmistry
   palmScan: "Palm reading",
+  palmSharePhoto: "Share palm photo",
   palmGuide: "Photograph your open palm in good light — fingers slightly apart, the whole palm visible and in focus.",
   palmPhotoNote: "Google Gemini receives your photo once and, when available, details from this Kundali. We keep only the written reading to personalise future answers.",
   palmBadType: "Use a JPEG, PNG or WebP photo.",
@@ -563,6 +564,7 @@ const hi: Record<Key, string> = {
   dismiss: "बंद करें",
   // palmistry
   palmScan: "हस्तरेखा पठन",
+  palmSharePhoto: "हथेली की तस्वीर भेजें",
   palmGuide: "अच्छी रोशनी में अपनी खुली हथेली की फ़ोटो लें — उंगलियाँ हल्की खुलीं, पूरी हथेली साफ़ दिखे।",
   palmPhotoNote: "Google Gemini को फ़ोटो एक बार और उपलब्ध होने पर इस कुंडली के संकेत भेजे जाते हैं। आगे के उत्तरों के लिए हम केवल लिखित रीडिंग रखते हैं।",
   palmBadType: "JPEG, PNG या WebP फ़ोटो लें।",

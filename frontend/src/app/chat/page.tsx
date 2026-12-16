@@ -50,6 +50,7 @@ export default function Chat() {
   const [bannerOff, setBannerOff] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
   const composer = useRef<HTMLInputElement>(null);
+  const palmTrigger = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const tempId = useRef(-1);
   const sending = useRef(false);
@@ -289,6 +290,7 @@ export default function Chat() {
     : remaining + (remaining === 1 ? " reading" : " readings") + " available. Free credits refresh at " + localTime + " local time.") : "";
   const action = "mt-2 block rounded-xl border border-bord px-4 py-2 text-accent hover:bg-bgsoft disabled:opacity-50";
   const promptDisabled = busy || loading || !!chatError || !!me?.ai_terms_required;
+  const palmDisabled = promptDisabled || me?.ai_processing_enabled === false;
   const group = "rounded-xl border border-bord";
   const groupLabel = "cursor-pointer px-3 py-3 font-medium";
   const row = "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left hover:bg-bgsoft disabled:opacity-50";
@@ -449,6 +451,10 @@ export default function Chat() {
                 )}
                 {!mine && m === msgs[msgs.length - 1] && (
                   <>
+                    {!!m.meta.palm_capture_profile_id && m.meta.palm_capture_profile_id === me?.active_profile_id && (
+                      <button type="button" className={action} disabled={palmDisabled}
+                        onClick={() => palmTrigger.current?.click()}>{t("palmSharePhoto")}</button>
+                    )}
                     {me?.profiles?.filter(p => m.meta.profile_choices?.includes(p.id) && !p.is_active)
                       .map(p => <button className={action} key={p.id} disabled={busy}
                         onClick={() => selectProfile(p)}>{label(p)}</button>)}
@@ -584,7 +590,7 @@ export default function Chat() {
         )}
         <div className="flex gap-2">
           {me?.active_profile_id && <PalmScan key={me.active_profile_id} price={price} profileId={me.active_profile_id} profiles={me.profiles}
-            disabled={busy || !me || loading || !!chatError || !!me.ai_terms_required || me.ai_processing_enabled === false}
+            triggerRef={palmTrigger} disabled={palmDisabled}
             onDone={result => {
               // the traced overlay is returned once for immediate display; it is
               // never stored server-side, so history shows the reading text only

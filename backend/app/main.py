@@ -888,7 +888,8 @@ def _replay(conv, turn_id):
 
 def _prepare_turn(db, conv, profile, body):
     request = number_requests.classify(body.text)
-    free = (request.free or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
+    free = (request.free or palm_controls.is_capture_request(body.text)
+            or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
             or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
@@ -1520,8 +1521,7 @@ def health():
               "numerology_books_ready": getattr(app.state, "numerology_books_ready", False),
               "features": {"kp": settings.KP_ENABLED,
                            "email": bool(settings.SMTP_HOST),
-                           "palmistry": settings.LLM_PROVIDER == "gemini"
-                           and bool(settings.GEMINI_API_KEY) and settings.LLM_EXTERNAL_CONSENT}}
+                           "palmistry": palm_controls.capture_available()}}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):
         status["revision"] = revision
     return status

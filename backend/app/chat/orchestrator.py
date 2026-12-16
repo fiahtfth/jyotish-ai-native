@@ -16,7 +16,7 @@ from ..astro import number_library, numerology, palm_library
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
-from . import concurrence, number_requests
+from . import concurrence, number_requests, palm_controls
 from . import forecast_reply, quality
 from ..config import settings
 from ..policy import TERMS_VERSION
@@ -968,6 +968,11 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
     if private := safety.private_reply(text, minor=is_minor(profile)):
         msg.kind = "private"
         _add_msg(db, conv, "assistant", private, kind="private")
+        db.flush()
+        return conv.messages[start_len:]
+    if palm_controls.is_capture_request(text):
+        reply, meta = palm_controls.capture_reply(profile)
+        _add_msg(db, conv, "assistant", reply, meta=meta)
         db.flush()
         return conv.messages[start_len:]
     text = number_request.safe_text

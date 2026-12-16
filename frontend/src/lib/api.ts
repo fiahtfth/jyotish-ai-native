@@ -50,6 +50,7 @@ export type MsgMeta = {
     annotated?: string };      // traced overlay, present only right after the scan — never stored server-side
   palm_match?: { profile_ids?: number[]; names?: string[]; sections?: Record<string, string>; kundli_note?: string };
   palm_upload?: boolean;
+  palm_capture_profile_id?: number;
   expanded?: boolean;
   followup?: { id: number; options: string[]; question?: string; success_criteria?: string | null };
   card?: unknown;                  // core-engine answer card; shaped like components/AnswerCard Card

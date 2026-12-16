@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { apiExtra, errMsg } from "@/lib/api";
 import type { PalmCompatResult, PalmResult, ProfileItem } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -9,11 +9,12 @@ import { useI18n } from "@/lib/i18n";
 // file picker stays as fallback and for devices without camera access.
 const GUIDE_RATIO = 0.78; // width/height of the palm guide frame
 
-export default function PalmScan({ profileId, profiles, disabled, price, onDone, onCompatDone, onError }: {
+export default function PalmScan({ profileId, profiles, disabled, price, triggerRef, onDone, onCompatDone, onError }: {
   profileId: number;
   profiles?: ProfileItem[];
   disabled?: boolean;
   price?: number;
+  triggerRef?: Ref<HTMLButtonElement>;
   onDone: (result: PalmResult) => void;
   onCompatDone?: (result: PalmCompatResult) => void;
   onError: (message: string) => void;
@@ -197,8 +198,11 @@ export default function PalmScan({ profileId, profiles, disabled, price, onDone,
   const choice = "flex-1 rounded-xl border px-3 py-2.5 text-sm ";
   const frame = "relative w-full overflow-hidden rounded-2xl border border-bord bg-black";
   return (<>
-    <button aria-label={t("palmScan")} title={t("palmScan")} disabled={disabled}
-      onClick={() => dialog.current?.showModal()}
+    <button ref={triggerRef} aria-label={t("palmScan")} title={t("palmScan")} disabled={disabled}
+      onClick={() => {
+        setMode("scan");
+        dialog.current?.showModal();
+      }}
       className="size-11 shrink-0 rounded-full border border-bord grid place-items-center text-accent disabled:opacity-40">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
         <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-13 4l-3-6a1.6 1.6 0 0 1 3-1l2 3m1 2q1-4 6-4"/>

@@ -47,6 +47,32 @@ test("live camera attaches, capture shows preview, recapture works", async ({ pa
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
 });
 
+test("a palm photo request offers the camera and gallery directly in chat", async ({ page }) => {
+  const text = "i want to show you my palm";
+  let uploads = 0;
+  await page.route("**/api/palmistry", route => { uploads++; return route.abort("failed"); });
+  await page.route("**/api/chat/stream", route => {
+    expect(route.request().postDataJSON().text).toBe(text);
+    const messages = [
+      { id: 2, role: "user", content: text, kind: "text", meta: {}, created_at: "" },
+      { id: 3, role: "assistant", content: "You can show me your palm here.", kind: "text",
+        meta: { service_free: true, palm_capture_profile_id: 7 }, created_at: "" },
+    ];
+    return route.fulfill({ contentType: "text/event-stream",
+      body: `data: ${JSON.stringify({ type: "done", messages, credits_remaining: 50 })}\n\n` });
+  });
+  await page.goto("/chat");
+  const input = page.getByPlaceholder("Ask anything…");
+  await input.fill(text);
+  await input.press("Enter");
+  await page.getByRole("main").getByRole("button", { name: "Share palm photo" }).click();
+  const dialog = page.getByRole("dialog", { name: "Palm reading" });
+  await expect(dialog.getByRole("button", { name: "Use camera" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Choose from gallery" })).toBeVisible();
+  expect(uploads).toBe(0);
+  await expect(page).toHaveURL(/\/chat$/);
+});
+
 test("camera permission error leaves the gallery available", async ({ page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));

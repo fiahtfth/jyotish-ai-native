@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from app import api_extra
+from app.chat import orchestrator, palm_controls
 from app.config import settings
 from app.db import BirthProfile, CreditBalance, CreditTransaction, SessionLocal
 from app.llm import providers
@@ -66,6 +67,69 @@ def _credits(h):
         return None if row is None else (row.free_credits or 0) + (row.paid_credits or 0)
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(("text", "lang", "action"), [
+    ("i want to show my palm", "en", "Share palm photo"),
+    ("i want to show you my palm", "en", "Share palm photo"),
+    ("Can I upload a photo of my palm?", "en", "Share palm photo"),
+    ("मैं आपको अपनी हथेली दिखाना चाहती हूँ।", "hi", "हथेली की तस्वीर भेजें"),
+    ("Mujhe apni hatheli ki photo bhejni hai", "hinglish", "Share palm photo"),
+])
+def test_palm_capture_request_opens_a_free_chat_action(palm_user, monkeypatch, text, lang, action):
+    h, pid = palm_user
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-only")
+    monkeypatch.setattr(settings, "LLM_EXTERNAL_CONSENT", True)
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 0)
+
+    def unexpected_chart(*args, **kwargs):
+        pytest.fail("A capture request must never start a chart reading")
+
+    monkeypatch.setattr(orchestrator, "reading_facts", unexpected_chart)
+    body = {"text": text, "language": lang, "profile_id": pid, "turn_id": "palm-capture-test-turn"}
+    first = client.post("/api/chat/stream", headers=h, json=body)
+    assert first.status_code == 200, first.text
+    event, = [json.loads(line.removeprefix("data: ")) for line in first.text.splitlines()
+              if line.startswith("data: ")]
+    assert event["type"] == "done"
+    assert event["credits_remaining"] == _credits(h) == 0
+    reply = event["messages"][-1]
+    assert action in reply["content"]
+    assert reply["meta"]["palm_capture_profile_id"] == pid
+    assert reply["meta"]["service_free"] is True
+    assert reply["meta"]["quality"]["charged"] is False
+    retry = client.post("/api/chat/send", headers=h, json=body)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()[-1]["id"] == reply["id"]
+
+
+def test_palm_capture_respects_consent_and_availability(palm_user, monkeypatch):
+    h, _ = palm_user
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "offline")
+    body = {"text": "I want to show you my palm"}
+    response = client.post("/api/chat/send", headers=h, json=body)
+    assert response.status_code == 200, response.text
+    reply = response.json()[-1]
+    assert "temporarily unavailable" in reply["content"]
+    assert "palm_capture_profile_id" not in reply["meta"]
+
+    client.post("/api/auth/me/withdraw-consent", headers=h)
+    response = client.post("/api/chat/send", headers=h, json=body)
+    assert response.status_code == 200, response.text
+    reply = response.json()[-1]
+    assert "Privacy and data" in reply["content"]
+    assert "palm_capture_profile_id" not in reply["meta"]
+
+
+@pytest.mark.parametrize("text", [
+    "Combine my Kundali, palm and numerology for a career reading",
+    "What does my saved palm reading say about my career?",
+    "Compare our palms",
+    "Can I show you my birth chart?",
+])
+def test_palm_capture_does_not_intercept_other_questions(text):
+    assert not palm_controls.is_capture_request(text)
 
 
 # ------------------------------------------------------------------ consent
