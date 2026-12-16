@@ -416,6 +416,8 @@ export type ReportViews = {
   ashtakavarga: { signs: string[]; planets: string[]; bav: number[][] | null; sav: number[] | null };
 };
 export const apiExtra = {
+  numerology: (data: Record<string, unknown>) =>
+    req<import("@/components/Numerology").NumberReport>("/api/numerology", { method: "POST", body: JSON.stringify(data) }),
   match: (groom: PersonRef, bride: PersonRef, partner_consent: boolean) =>
     req<MatchResult>("/api/matching", { method: "POST", body: JSON.stringify({ groom, bride, partner_consent }) }),
   muhurta: (b: { event: string; start: string; end: string; latitude?: number; longitude?: number; place_name?: string; direction?: string }) =>

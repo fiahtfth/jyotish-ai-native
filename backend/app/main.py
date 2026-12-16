@@ -957,7 +957,7 @@ def chat_send(body: ChatIn, response: Response, user: User = Depends(current_use
 def _save_user_message_after_failure(db: Session, conv_id: int | None, text: str):
     """A failed turn commits nothing, so keep the user's own message — the
     client shows it again on the next history load instead of losing it."""
-    if conv_id is None:
+    if conv_id is None or orchestrator.numerology.lookup(text):
         return
     try:
         db.rollback()

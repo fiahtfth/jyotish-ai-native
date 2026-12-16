@@ -146,6 +146,7 @@ def test_saved_palm_refines_issued_event_without_retiming(library, monkeypatch, 
     model.assert_called_once()
     prompt = model.call_args.kwargs
     assert "long, clear line" in prompt["palm_context"]
+    assert "NUMEROLOGY" in prompt["number_context"] and "palm evidence" in prompt["number_context"]
     assert bool(prompt["book_context"]) == with_books
     analysis = out["meta"]["analysis"]
     assert analysis["decision"]["window"]["start"] == "2027-03-03"

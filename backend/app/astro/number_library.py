@@ -1,0 +1,257 @@
+"""Exact-key retrieval of reviewed book notes, with optional local source verification.
+
+Line ranges refer to the pinned plain-text editions. Only the reviewed paraphrase
+is supplied to a model. OCR, examples and unsupported claims stay out of prompts.
+"""
+from pathlib import Path
+from functools import lru_cache
+from contextlib import closing
+import json
+import re
+import sqlite3
+from . import numerology as num
+
+INDEX = Path(__file__).resolve().parents[2] / "data" / "numerology_books.db"
+SOURCES = {
+    "taylor": ("Numerology Made Plain", "numerologymadepl00tayl_0"),
+    "luck": ("Everybody's Book of Luck", "55082"),
+    "kabala": ("The Kabala of Numbers", "1911-sephariel-kabala-of-numbers"),
+    "cosmic": ("Cosmic Symbolism", "70749"),
+    "westcott": ("Numbers, Their Occult Power and Mystic Virtues", "numberstheiroccu1911west"),
+    "philosophy": ("The Philosophy of Numbers", "philosophyofnumb00ball"),
+    "wisdom": ("The Day of Wisdom", "dayofwisdomaccor00ball"),
+    "success": ("How to Attain Success Through the Strength of Vibration", "howtoattainsucce00ball"),
+    "householder": ("Four Basic Principles of Numerology", "fourbasicprincip00hous"),
+}
+# One edition per work. Search keys distinguish numerical symbolism from
+# stray page numbers, sample birthdays and competing calculation conventions.
+NOTES = [
+    ("taylor",1388,1396,"r1", "One suggests originating a project. Initiative can leave little space for consultation."),
+    ("taylor",1420,1429,"r2", "Two suggests gathering perspectives and helping people cooperate. Tact can turn into hesitation."),
+    ("taylor",1441,1452,"r3", "Three suggests creative expression, especially communicating an idea in a form others enjoy."),
+    ("taylor",1473,1481,"r4", "Four favours making a repeatable system and attending to details. Too much routine can restrict change."),
+    ("taylor",1495,1507,"r5", "Five suggests learning through variety and new contacts. A useful question is how to finish what one starts."),
+    ("taylor",1525,1536,"r6", "Six suggests taking responsibility for others. Consider the boundary between care and overcommitment."),
+    ("taylor",1560,1567,"r7", "Seven suggests careful reflection before sharing a view. Others may read quietness as distance."),
+    ("taylor",1601,1614,"r8", "Eight suggests organising people and resources to make an idea practical. Check whether drive becomes pressure."),
+    ("taylor",1625,1658,"r9", "Nine connects expression with a wider community. Generosity works best with limits."),
+    ("taylor",1681,1699,"m11", "Eleven is associated with inspiring others through an idea."),
+    ("taylor",1710,1718,"m22", "Twenty-two connects a large vision with practical coordination."),
+    ("luck",2997,3034,"birth", "The full date gives a single root. A birthday on its own is only one input."),
+    ("luck",3054,3090,"pythagorean", "In the repeating alphabet, the next group restarts at one. The spelling can yield a different root from the birth date."),
+    ("kabala",1220,1242,"compound chaldean", "Keep the letter table and original sum distinct from the reduced digit. Historical alphabets differ."),
+    ("cosmic",3552,3569,"concurrence", "Some traditions already associate planets with numbers. Similar symbolic patterns are not independent evidence."),
+    ("westcott",1691,1704,"relationship", "Two can stand for contrast as well as pairing. Different preferences need not be a conflict."),
+    ("westcott",2291,2303,"education", "The tetrad has been linked to mathematical order. Use it only as a metaphor for organised study."),
+    ("philosophy",545,566,"direction name", "Reading a name and a birth date side by side preserves distinct themes when the totals differ."),
+    ("wisdom",1167,1176,"career", "Compare how a person expresses themselves now with what they hope to develop."),
+    ("success",1668,1683,"correction", "An initial, a nickname and a full name represent different usages. Choose a spelling the person actually uses."),
+    ("householder",614,623,"temperament", "This tradition relates name values to temperament. Treat that link as a question for the person to consider."),
+    ("taylor",3784,3795,"business finance", "A business name and an individual's name can be examined separately. A numerical match cannot establish commercial success."),
+    ("taylor",3999,4012,"compatibility", "Shared patterns can prompt discussion about home life. Avoid assumptions about marriage roles or changing a surname."),
+    ("luck",3036,3052,"cycles", "A date can be compared to a personal root as a reflective exercise. It cannot establish an event date."),
+]
+# Contemporary conventions and product rules are kept separate from book claims.
+METHODS = {
+    "m33": "Read 33 as a secondary theme of responsible guidance, with root 6.",
+    "debt": "Traditional labels 13, 14, 16 and 19 are reflection prompts only. Never infer guilt, karma, danger or a need for remedies.",
+    "grid": "The Lo Shu counts birth digits without zero. Missing digits are not deficits and repeats do not measure ability.",
+    "mobile": "Compare the sum of the supplied digits with the birth roots. It cannot predict outcomes or make a number lucky.",
+    "cycles": "Calendar cycles describe symbolic themes only. Never use them as a timing trigger.",
+    "correction": "Spelling variants explore a chosen numerical target only. Never prescribe a name change.",
+    "compatibility": "Compare shared roots and complementary digit sets. Do not calculate a relationship success percentage.",
+}
+
+
+@lru_cache(maxsize=1)
+def catalog():
+    index = {}
+    for note in NOTES:
+        for key in note[3].split():
+            index.setdefault(key, []).append(note)
+    return index
+
+
+def retrieve(keys, limit=6):
+    """Return ranked book passages identified by source span, plus original method notes."""
+    keys = tuple(dict.fromkeys(keys))
+    hits = []
+    for key in keys:
+        for book, start, end, _, note in catalog().get(key, []):
+            hits.append({"source": book, "lines": [start, end], "text": note})
+        if key in METHODS:
+            hits.append({"source": "method", "text": METHODS[key]})
+        if len(hits) >= limit:
+            break
+    # Rank a companion reading by searching the archived text. Only admit
+    # reviewed spans and never let retrieval introduce a different root.
+    try:
+        version = INDEX.stat().st_mtime_ns
+    except OSError:
+        return hits[:limit]
+    if version:
+        for topic in keys:
+            if topic in QUERIES:
+                related = related_note(INDEX, version, topic)
+                if related and related not in hits:
+                    hits.insert(min(3, len(hits)), related)
+                break
+    return hits[:limit]
+
+
+def search_sources(terms, limit=5, index=None):
+    """Find candidate OCR passages. No text from this search goes directly to a model."""
+    index = index or INDEX
+    words = re.findall(r"[a-zA-Z0-9]+", terms)[:10]
+    if not words or not index.is_file():
+        return []
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute("SELECT source, start, end, body FROM passages WHERE passages MATCH ? "
+                          "ORDER BY rank LIMIT ?", (" AND ".join(words), min(max(limit, 1), 20))).fetchall()
+
+
+QUERIES = {"career": "birth number express", "relationship": "marriage harmony",
+           "education": "mathematical", "direction": "birth number",
+           "finance": "business name", "business": "name vibration",
+           "compatibility": "marriage harmony", "correction": "initial"}
+
+
+@lru_cache(maxsize=64)
+def related_note(index_path, version, topic):
+    # Cache by file version, never by a user identifier.
+    try:
+        for source, first, last, _ in search_sources(QUERIES[topic], limit=20, index=index_path):
+            for book, start, end, tags, text in NOTES:
+                if (source == book and first <= end and last >= start
+                        and not re.match(r"[rm]\d", tags) and not (topic == "career" and "correction" in tags)):
+                    return {"source": book, "lines": [start, end], "text": text}
+    except (OSError, sqlite3.Error):
+        pass
+    return None
+
+
+def context(profile, on, domain, palm=False, include_cycle=True):
+    """Derived numbers only. No name, birth date, phone, photo or source titles."""
+    try:
+        dob = num.profile_birth(profile)
+        b = num.birth(dob, on)
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    values = {k: b[k] for k in ("mulank", "bhagyank")}
+    try:
+        values.update(num.name_numbers(profile.display_name or ""))
+    except ValueError:
+        pass
+    keys = ["r" + str(values[k]["root"]) for k in ("mulank", "bhagyank")]
+    keys += [domain or "direction"]
+    keys += ["m" + str(n["master"]) for n in values.values() if n["master"]]
+    keys += ["concurrence", "name" if "chaldean" in values else "birth"]
+    data = {k: n["steps"] for k, n in values.items()}
+    if include_cycle:
+        data["calendar_year"] = [on.year, b["cycles"]["year"]["root"]]
+    keys += ["r" + str(n["root"]) for n in values.values()]
+    if "chaldean" in values:
+        keys += ["chaldean", "pythagorean"]
+    data["missing_digits"] = b["missing"]
+    data["repeated_digits"] = b["repeated"]
+    data["reference_notes"] = [p["text"] for p in retrieve(keys, limit=8)]
+    return ("\nNUMEROLOGY (calculated symbolic context, each sequence ends in its root): "
+            + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+            + "\nGive one integrated reading. Keep the Kundali verdict, dates and uncertainty fixed. "
+            + ("Compare the supplied palm evidence and numerology with the chart. " if palm else
+               "Compare numerology with the chart. No reliable palm data is supplied, so omit it. ")
+            + "When relevant, name one specific shared tendency or tension in everyday language. "
+            "Distinguish the sources. Do not claim agreement without evidence, count votes, change "
+            "confidence, infer events from numbers or give citations. Do not infer missing values. "
+            "Use the personal year only for the stated calendar year. Missing digits are never deficits. Skip symbolism for factual lookups.\n")
+
+
+def report_notes(data):
+    keys = ["r" + str(data[k]["root"]) for k in ("mulank", "bhagyank")]
+    if data.get("name"):
+        keys += ["r" + str(row["root"]) for row in data["name"].values()]
+        keys += ["m" + str(row["master"]) for row in data["name"].values() if row["master"]]
+        if any(row["debt"] for row in data["name"].values()):
+            keys.append("debt")
+    for key in ("mulank", "bhagyank"):
+        if data[key]["master"]:
+            keys.append("m" + str(data[key]["master"]))
+        if data[key]["debt"]:
+            keys.append("debt")
+    for key in ("mobile", "business", "compatibility"):
+        if key in data:
+            keys.append(key)
+    if data.get("mobile"):
+        keys.append("r" + str(data["mobile"]["number"]["root"]))
+    for option in ("business", "alternate"):
+        if data.get(option):
+            keys.extend("r" + str(row["root"]) for row in data[option].values())
+    if data.get("name"):
+        keys.append("correction")
+    return [p["text"] for p in retrieve(keys + ["grid", "cycles"], limit=24)]
+
+
+def comparison(profile, domain, reply):
+    """Conservative fallback when a forecast omits both supporting methods.
+
+    Match only explicit, non-negated tendencies already in the saved line reading.
+    Never derive personality from a line's shape or infer confirmation of a date.
+    """
+    from .. import reply_language
+    from ..llm.providers import _UNCLEAR_PALM
+    fields = {"career": ("head_line", "fate_line"), "education": ("head_line",),
+              "relationship": ("heart_line",)}.get(domain)
+    if not fields or not profile.palm_analysis:
+        return ""
+    try:
+        sections = json.loads(profile.palm_analysis)["sections"]
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if not isinstance(sections, dict):
+        return ""
+    # This vocabulary is deliberately small. Unsupported descriptions are skipped.
+    terms = {
+        1: r"initiative|independen\w*|पहल|स्वतंत्रता",
+        2: r"cooperation|cooperative|teamwork|सहयोग",
+        3: r"expression|communication|अभिव्यक्ति|संवाद",
+        4: r"planning|structure|structured|methodical|योजना|व्यवस्था",
+        5: r"adaptability|adaptable|flexibility|लचीलापन",
+        6: r"care|caring|responsibility|देखभाल|जिम्मेदारी",
+        7: r"reflection|introspection|मनन|चिंतन",
+        8: r"organisation|organization|management|प्रबंधन",
+        9: r"service|सेवा",
+    }
+    def contains(text, pattern):
+        return re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", text, re.I)
+
+    def themes(text):
+        if (not isinstance(text, str) or _UNCLEAR_PALM.search(text)
+                or contains(text, r"no|not|never|without|lack\w*|little|poor|weak|isn't|doesn't|cannot|नहीं|कमी|नही|nahi")):
+            return []
+        return [k for k, pattern in terms.items() if contains(text, pattern)]
+
+    palm = [n for field in fields for n in themes(sections.get(field))]
+    if not palm:
+        return ""
+    dob = num.profile_birth(profile)
+    roots = [num.reduce_number(dob.day)["root"],
+             num.reduce_number(num.digit_sum(dob.isoformat().replace("-", "")))["root"]]
+    shared = next((n for n in roots if n in palm), None)
+    if shared and shared in themes(reply):
+        en, hi = num.THEMES[shared]
+        return reply_language.choose(
+            f"The chart, palm reading and birth numbers all point to {en} as a theme. This does not establish timing.",
+            f"कुंडली, हस्तरेखा और जन्म अंक तीनों में {hi} का संकेत है। इससे समय तय नहीं होता।",
+            f"Kundali, palm aur birth numbers mein {en} ka sanket hai. Isse timing confirm nahi hoti.")
+    if shared:
+        en, hi = num.THEMES[shared]
+        return reply_language.choose(
+            f"The palm reading and birth numbers both suggest {en}. That overlap cannot confirm the event or its timing.",
+            f"हस्तरेखा और जन्म अंक दोनों में {hi} का संकेत है। इससे घटना या समय की पुष्टि नहीं होती।",
+            f"Palm reading aur birth numbers dono mein {en} ka sanket hai. Isse event ya timing confirm nahi hoti.")
+    a, ah = num.THEMES[palm[0]]
+    b, bh = num.THEMES[roots[0]]
+    return reply_language.choose(
+        f"The palm reading points to {a}, while the birth number highlights {b}. Neither establishes when or whether this happens.",
+        f"हस्तरेखा में {ah} और मूलांक में {bh} का संकेत है। इनसे घटना या समय की पुष्टि नहीं होती।",
+        f"Palm reading mein {a} aur Mulank mein {b} ka sanket hai. Isse event ya timing confirm nahi hoti.")

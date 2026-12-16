@@ -52,6 +52,25 @@ Use `--tessdata PATH` with English, Hindi and Sanskrit language data for multili
 
 After the four-pillar decision, the chat service searches by topic, event and available method evidence. With consent, the configured model receives matching excerpts for interpretation. Only the original engine supplies the decision and timing. Health questions skip retrieval. If no passage matches, the existing reading path handles the question. The optional `book_context_used` message flag records when a reply used the additional context. It does not measure prediction accuracy.
 
+### Numerology and combined readings
+
+Open **Settings → Numerology** on a saved profile or ask “What is my Mulank?” in chat. Calculations and supported number lookups cost no credits. A regular forecast uses the existing credit rules. For a combined reading, save a palm scan on the same profile and ask “Where do my Kundali, palm and numerology agree about my career?” With AI processing enabled, eligible adult readings compare the available themes and explain differences. The four pillars retain control of event outcomes, confidence and timing. Health questions skip this comparison.
+
+Mulank starts from the day of birth. Bhagyank sums all birth date digits. The report shows intermediate totals, flags 11, 22 and 33 as master numbers and 13, 14, 16 and 19 as traditional karmic debt numbers, then reduces to one digit. The Lo Shu grid uses nonzero birth digits only. Personal years start in January and sum the birth day and month digits with the selected year's digits. Each shorter cycle adds the calendar month or day to the preceding root.
+
+Use a Roman spelling for Chaldean and Pythagorean name totals. Spelling ideas repeat a letter or remove one doubled letter to reach a selected Chaldean root, which defaults to Bhagyank. The profile stays unchanged. Compatibility compares the birth roots and digit grids of two permitted profiles. These comparisons are symbolic and provide no measure of relationship success.
+
+The calculator sends only digit counts for a mobile number. Enter the local number without a country code. Optional business names, alternate spellings and calculator inputs stay out of chat and are discarded after the calculation. Combined chat uses the saved profile's birth date and usable name, plus relevant written palm observations when available.
+
+The portable retrieval catalogue in `backend/app/astro/number_library.py` maps roots and topics to reviewed paraphrases with source IDs and line ranges. The optional private SQLite FTS5 index searches the source texts for related passages. Only reviewed notes can reach a model. Contemporary calculation rules are separate from historical material. To rebuild the private index from the repository root, run
+
+```bash
+cd backend
+.venv/bin/python scripts/index_numerology.py "$HOME/Downloads/Numerology Books"
+```
+
+The script reuses local text files and downloads missing editions from Project Gutenberg or the Internet Archive. It records their URLs and SHA-256 hashes. Check line ranges when an edition changes. To extend the library, add an accessible edition to `SOURCES`, review the relevant passages, add tagged summaries to `NOTES` and rebuild. Keep the texts and database out of Git and Docker. A deployment without this private index uses the portable catalogue.
+
 ### Palmistry
 
 Optional palm scanning in chat (the hand button by the input). The photo is resized, stripped of metadata and sent once to Google (Gemini) for the reading; it is never stored. The written reading is kept on the birth profile and woven into later chart readings as tentative, interpretive context — never as planetary facts. Palm impressions are excluded from health answers. The first scan per profile is free, re-scans cost credits. A compatibility reading compares two scanned palms with the ashtakoota as the primary frame.

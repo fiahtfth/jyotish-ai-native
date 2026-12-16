@@ -379,7 +379,7 @@ def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
                  overlay_bytes: bytes | None = None,
                  quality: dict | None = None,
                  hand_geometry: dict | None = None,
-                 language: str = "", chart_context: dict | None = None) -> dict:
+                 language: str = "", chart_context: dict | None = None, number_context: str = "") -> dict:
     """Read a palm photograph with Gemini vision; keep uncertain features explicit."""
     if settings.LLM_PROVIDER != "gemini":
         raise RuntimeError("Palmistry needs the gemini provider (set JYOTISH_LLM_PROVIDER=gemini)")
@@ -411,6 +411,8 @@ is missing, do not infer it. No event verdicts, probabilities or dates from this
 refer the client to a forecast in chat. Never infer health or lifespan from either source.
 KUNDALI (verified natal placements only)
 """ + json.dumps(chart_context, ensure_ascii=False)
+        if number_context:
+            system += number_context + "Use numerology in reading only. Keep every other field palm-only."
     prompt = "Read this palm photograph."
     if hand:
         prompt += (f" Hand supplied by the client: {hand}. In the hasta rekha tradition the "
@@ -952,7 +954,8 @@ def generate(messages: list[dict], facts: dict | None = None,
              analysis: dict | None = None, context_note: str = "",
              allow_external: bool = True, on_delta=None, routing_seconds=0,
              consultation_memory=(), system_suffix: str = "", domain: str | None = None,
-             birth=None, today=None, book_context: str = "", palm_context: str = "") -> tuple[str, str]:
+             birth=None, today=None, book_context: str = "", palm_context: str = "",
+             number_context: str = "") -> tuple[str, str]:
     """Return (reply, provider_used). Falls back through Groq/OpenRouter to 'offline'.
 
     Streaming note: `on_delta` streams RAW model text before verification. The
@@ -1017,13 +1020,20 @@ def generate(messages: list[dict], facts: dict | None = None,
         tail += "\n\n" + book_context
     if palm_context and not health_question:
         tail += "\n\n" + palm_context
-        if analysis and analysis.get("pillars") and (analysis.get("decision") or {}).get("disposition") != "event_indicated":
-            tail += ("\nCombined reading requested. End the event forecast at the chart's limit. "
-                     "Then add one sentence explicitly naming the relevant palm feature and showing "
-                     "how it complements or complicates the chart's practical message. For career or "
-                     "education consider the head line for approach to work or study, for relationships "
-                     "the heart line for communication. If no feature is relevant, omit that sentence. "
-                     "This is a personal tendency only. Do not add another prediction or dates.")
+    if number_context and not health_question:
+        tail += number_context
+        if palm_context:
+            tail += ("\nConclude with one concise comparison linking one relevant palm feature, one "
+                     "numerology theme and the practical implication of the chart. Name the sources. "
+                     "For career or study consider the head line, for relationships consider the heart "
+                     "line. If the methods do not align, explain why or say the comparison is limited. ")
+        else:
+            tail += "\nRelate one relevant numerology theme to the chart. Do not mention palms. "
+        if analysis and analysis.get("pillars"):
+            tail += ("Preserve the computed outcome, even when timing is inconclusive. The comparison "
+                     "concerns approach only. Never offer an additional event, date or guarantee.")
+            if (analysis.get("decision") or {}).get("disposition") == "event_indicated":
+                tail += " The forecast is already written. Output ONLY that one comparison sentence without digits."
     if system_suffix:
         tail += "\n\n" + system_suffix
     tail += reply_language.instruction()

@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from .. import geo, reply_language
-from ..astro import matching, muhurta, panchang, prashna
+from ..astro import numerology, matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
 from . import chart_clues, language, memory, quality
@@ -171,7 +171,9 @@ def match_turn(conv, text):
 
 
 def free_command(text):
-    """Only deterministic account actions can start without a reading balance."""
+    """Deterministic tool lookups can start without a reading balance."""
+    if numerology.lookup(text):
+        return True
     t = text.casefold().strip().rstrip("?.!। ")
     return bool(re.fullmatch(
         r"(?:(?:download|give me|send me) )?(?:my )?(?:(?:kundli|chart|report) )?(?:pdf|पीडीएफ)(?: report)?|"

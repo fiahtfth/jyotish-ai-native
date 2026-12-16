@@ -10,6 +10,7 @@ import type { ChartData } from "@/components/Chart";
 import { useI18n } from "@/lib/i18n";
 import { saveFile } from "@/lib/native";
 import NorthChart from "@/components/Chart";
+import Numerology from "@/components/Numerology";
 import RedeemCoupon from "@/components/RedeemCoupon";
 import GiftCredits from "@/components/GiftCredits";
 import BirthConversation from "@/components/BirthConversation";
@@ -292,6 +293,8 @@ export default function Chat() {
               <button onClick={addFamily} disabled={busy} className={row + " text-accent"}>{t("addProfile")}</button>
             </div>
           </details>
+          {me.active_profile_id && <Numerology key={me.active_profile_id} id={me.active_profile_id}
+            profiles={me.profiles || []} disabled={busy} />}
           <ForecastHistory key={me.active_profile_id} />
           <button className={row} disabled={busy} onClick={() => {
             settings.current?.close();

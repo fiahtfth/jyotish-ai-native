@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import geo
-from .astro import constants as K
+from .astro import constants as K, numerology, number_library
 from .astro import jaimini as J
 from .astro import ephem, matching, muhurta, prashna, saham, varsha
 from .astro import palm as palm_cv
@@ -48,6 +48,38 @@ def _usable_profile(db: Session, user: User, pid: int) -> BirthProfile:
     if (p.relation or "self") != "self" and not p.permission_confirmed_at:
         raise HTTPException(409, "Confirm permission for this birth profile before using it.")
     return p
+
+
+class NumberRequest(BaseModel):
+    profile_id: int = Field(gt=0)
+    partner_id: int | None = Field(default=None, gt=0)
+    on: date | None = None
+    name: str = Field(default="", max_length=100)
+    business: str = Field(default="", max_length=100)
+    alternate: str = Field(default="", max_length=100)
+    target: int | None = Field(default=None, ge=1, le=9)
+    frequencies: list[int] | None = Field(default=None, min_length=10, max_length=10)
+
+
+@router.post("/api/numerology")
+def number_report(body: NumberRequest, response: Response, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    """Calculate locally, without chat storage, credits or a third-party model call."""
+    response.headers["Cache-Control"] = "no-store"
+    profile = _usable_profile(db, user, body.profile_id)
+    if body.partner_id == profile.id:
+        raise HTTPException(422, "Select two different profiles.")
+    partner = _usable_profile(db, user, body.partner_id) if body.partner_id else None
+    on = body.on or orchestrator._today_at(orchestrator.birth_input(profile))
+    try:
+        data = numerology.report(profile, on, name=body.name, alternate=body.alternate,
+                                 business=body.business, target=body.target,
+                                 frequencies=body.frequencies, partner=partner)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    data["themes"] = numerology.THEMES
+    data["notes"] = number_library.report_notes(data)
+    return data
 
 
 def _residence(p: BirthProfile | None):
@@ -433,12 +465,15 @@ def palmistry_reading(image: UploadFile = File(...),
     free_scan = not profile.palm_analysis
     if not free_scan:
         _main()._check_question_credits(db, user.id)
+    chart = orchestrator.palm_chart_context(profile, focus or "")
+    numbers = (number_library.context(profile, orchestrator._today_at(orchestrator.birth_input(profile)),
+                                      orchestrator.detect_domain(focus or ""), palm=True) if chart else "")
     try:
         result = providers.palm_reading(image_bytes, "image/jpeg", hand or "",
                                         focus or "", measurements=measurements,
                                         overlay_bytes=overlay_bytes, quality=quality,
                                         hand_geometry=hand_geometry,
-                                        chart_context=orchestrator.palm_chart_context(profile, focus or ""),
+                                        chart_context=chart, number_context=numbers,
                                         language=language or "")
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))

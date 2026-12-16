@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from ..astro import numerology, number_library
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
@@ -955,10 +956,17 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
                    text: str, on_delta=None) -> list[Message]:
     """Stage one turn. The endpoint commits its messages and credit debit together."""
     start_len = len(conv.messages)
-    msg = _add_msg(db, conv, "user", text)
+    lookup = numerology.lookup(text)
+    saved_text = numerology.PHONE.sub("[…]", text) if lookup else text
+    msg = _add_msg(db, conv, "user", saved_text)
     if private := safety.private_reply(text, minor=is_minor(profile)):
         msg.kind = "private"
         _add_msg(db, conv, "assistant", private, kind="private")
+        db.flush()
+        return conv.messages[start_len:]
+    if lookup:
+        result = numerology.answer(profile, _today_at(birth_input(profile)), text)
+        _add_msg(db, conv, "assistant", result, meta={"service": "numerology", "service_free": True})
         db.flush()
         return conv.messages[start_len:]
     with db.no_autoflush:
@@ -1730,7 +1738,7 @@ def _last_user_text(history) -> str:
 
 
 def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered, allow_external,
-                       book_context="", palm_context=""):
+                       book_context="", palm_context="", number_context=""):
     """Replies are concise unless the user asked for detail: one rewrite pass
     when the model ran long anyway."""
     if provider == "offline" or _LONG_READING.search(_last_user_text(history)):
@@ -1744,7 +1752,8 @@ def _shorten_if_needed(reply, provider, history, facts, analysis, context_note, 
              "source attribution and one relevant chart clue. Keep the personal detail that matters. "
              "Remove repetition and unnecessary terminology."],
             allow_external=allow_external, context_note=context_note, consultation_memory=remembered,
-            **_generate_extras(book_context=book_context or None, palm_context=palm_context or None))
+            **_generate_extras(book_context=book_context or None, palm_context=palm_context or None,
+                               number_context=number_context or None))
     except Exception:
         log.exception("shorten pass failed")
         return reply
@@ -1805,6 +1814,8 @@ def _consultation_prose(reply, question):
         return reply
     result = []
     for line in reply.splitlines():
+        if re.match(r"^(?:sources?|स्रोत)\s*:", line.strip(), re.I) and result:
+            continue
         trimmed = _METHOD_PREFIX.sub("", line)
         if trimmed and trimmed != line:
             trimmed = trimmed[0].upper() + trimmed[1:]
@@ -1813,7 +1824,7 @@ def _consultation_prose(reply, question):
 
 
 def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                        allow_external, book_context="", palm_context=""):
+                        allow_external, book_context="", palm_context="", number_context=""):
     """A gist reply shows no calculation detail. One rewrite pass when the
     model leaks it anyway; sentence-drop scrub when no model is reachable."""
     question = _last_user_text(history)
@@ -1835,7 +1846,8 @@ def _dejargon_if_needed(reply, provider, history, facts, analysis, context_note,
              "rest), no gate or pillar labels. A human astrologer would say 'Saturn is strong in your "
              "chart', not cite the measurement."],
             allow_external=allow_external, context_note=context_note,
-            consultation_memory=remembered, **_generate_extras(book_context=book_context or None, palm_context=palm_context or None))
+            consultation_memory=remembered, **_generate_extras(book_context=book_context or None, palm_context=palm_context or None,
+                               number_context=number_context or None))
         if prov != "offline" and cleaner and cleaner.strip():
             return cleaner
     except Exception:
@@ -1875,6 +1887,24 @@ def palm_chart_context(profile, focus: str) -> dict:
         return {"placements": placements, "time_precision": profile.birth_time_precision} if placements else {}
     except (KeyError, TypeError, ValueError, AttributeError):
         return {}
+
+
+def _number_context(profile, today, domain, history, analysis, palm):
+    if (domain == "health" or is_minor(profile) or not _external_ok(profile)
+            or providers._health_relevant(history, analysis)):
+        return ""
+    question = _last_user_text(history)
+    explicit = re.search(r"numerolog|mulank|bhagyank|ank jyotish|अंक ज्योतिष|मूलांक|भाग्यांक", question, re.I)
+    if not (domain or analysis or explicit):
+        return ""
+    # Prefer the resolved forecast window over a year mentioned in passing.
+    years = set(re.findall(r"\b(?:19|20)\d{2}\b", question))
+    window = ((analysis or {}).get("decision") or {}).get("window") or {}
+    if window.get("start") and window.get("end"):
+        years = {str(window[k])[:4] for k in ("start", "end")}
+    year = next(iter(years)) if len(years) == 1 else ""
+    on = date(int(year), 1, 1) if year.isdigit() and int(year) else today
+    return number_library.context(profile, on, domain, palm=bool(palm), include_cycle=len(years) <= 1)
 
 
 def _palm_context(profile) -> str:
@@ -1925,8 +1955,9 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                          "factor and the strongest actual limitation. Avoid flattery.")
     palm_context = ("" if domain == "health" or providers._health_relevant(history, analysis)
                     else _palm_context(profile))
+    numbers = _number_context(profile, today, domain, history, analysis, palm_context)
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
-                             palm_context=palm_context or None)
+                             palm_context=palm_context or None, number_context=numbers or None)
     reply, provider = providers.generate(
         history, facts=facts, analysis=analysis, context_note=context_note,
         # Wait for verification before sending any part of a reading to the client.
@@ -1935,9 +1966,9 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     if constrain and analysis and analysis.get("decision") and provider != "offline":
         reply = prediction.constrain_reply(reply, analysis, facts, history)
     reply = _shorten_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                               _external_ok(profile), book_context, palm_context)
+                               _external_ok(profile), book_context, palm_context, numbers)
     reply = _dejargon_if_needed(reply, provider, history, facts, analysis, context_note, remembered,
-                                _external_ok(profile), book_context, palm_context)
+                                _external_ok(profile), book_context, palm_context, numbers)
     if provider != "offline":
         reply = _consultation_prose(reply, _last_user_text(history))
         grounding = _grounding(facts, analysis, history, context_note, remembered, domain, birth, today)
@@ -1970,6 +2001,14 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
                                                      "Poora jawab verify nahi hua. Phir try karein.")), "offline"
             providers.trace_quality("incomplete_fallback")
             break
+    # Some providers end an inconclusive forecast at the timing boundary.
+    # Compare named themes locally, without another model or chart call.
+    if (provider != "offline" and reply.strip() and palm_context and numbers and analysis
+            and analysis.get("pillars") and (analysis.get("decision") or {}).get("disposition") != "event_indicated"
+            and not re.search(r"palm|head line|heart line|rekha|numerolog|mulank|bhagyank|हथेली|रेखा|अंक", reply, re.I)):
+        detail = number_library.comparison(profile, domain, reply)
+        if detail and detail not in reply:
+            reply += "\n\n" + detail
     return reply, provider
 
 
@@ -2452,7 +2491,10 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
         domain = route.topic
     # The role matcher runs only for explicitly listed roles or offers, or
     # while a comparison it started is waiting for an answer.
-    career_reply = career.starts_match(text)
+    # Comparing interpretive traditions isn't a shortlist of occupations.
+    comparing_methods = (re.search(r"numerolog|ank jyotish|अंक ज्योतिष", text, re.I)
+                         and re.search(r"kund[al]+i|palm|chart|कुंडली|हस्तरेखा", text, re.I))
+    career_reply = not comparing_methods and career.starts_match(text)
     career_data = prior.get("career_match")
     if career_reply and "career_match" not in prior:
         # Explicitly returning to career matching can resume a shortlist
@@ -2467,7 +2509,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
                 career_data = meta["career_match"]
                 break
     career_state = career.CareerState.restore(career_data) if career_data else None
-    if career_state and not career.TIMING.search(text) and not career.fit_question(text):
+    if not comparing_methods and career_state and not career.TIMING.search(text) and not career.fit_question(text):
         if domain in (None, "career") or (career_state.asked and "?" not in text and career.ATTEST.search(text)):
             career_reply |= career.continues_match(text, career_state)
             career_reply |= career.CHART.search(text) is not None and not varga
@@ -2561,7 +2603,7 @@ def _pillar_books(profile, analysis, history):
     return ""
 
 
-def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm_context=""):
+def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm_context="", numbers=""):
     """An optional qualification of an already issued forecast. No chart or digest rebuild."""
     note = (_context_prefix(profile) + "The event and its dates are already rendered. Write only one "
             "short sentence explaining a specific condition or limitation of that outlook in everyday "
@@ -2571,12 +2613,21 @@ def _pillar_detail(profile, history, facts, analysis, book_context, routing_seco
         note += (" When relevant, connect one visible palm feature to the chart outlook in that same "
                  "sentence. Name the palm feature and explain the practical overlap or tension. "
                  "The palm cannot confirm an event, change confidence or supply timing.")
+    if numbers:
+        note += ("This single sentence qualifies an existing forecast. Describe agreement or "
+                           "tension without digits or a second outcome. Keep it under 240 characters.")
     try:
         # The evidence is already in analysis. Giving generate() raw chart facts here
         # would also run its general chart digest (including fresh transit lookups).
         line, provider = providers.generate(
             history, analysis=analysis, context_note=note, book_context=book_context,
-            **_generate_extras(palm_context=palm_context or None), allow_external=_external_ok(profile), routing_seconds=routing_seconds)
+            allow_external=_external_ok(profile), routing_seconds=routing_seconds,
+            **_generate_extras(palm_context=palm_context or None, number_context=numbers or None,
+                               system_suffix=("Return only a single short sentence for an existing answer. "
+                                              "Name the overlapping or contrasting tendencies in numerology, "
+                                              + ("the palm and " if palm_context else "") +
+                                              "the Kundali. No chart details, timings, digits, predictions "
+                                              "or guarantees. If irrelevant, return SKIP.") if numbers else None))
         if provider == "offline" or not forecast_reply.interpretive_line(line):
             return ""
         if prediction.find_reply_issues(line, analysis, facts, history):
@@ -2932,10 +2983,14 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         if (settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
                 and not providers._health_relevant(history, analysis)):
             palm = _palm_context(profile)
-        if book_context or palm:
-            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm)
+        numbers = (_number_context(profile, today, domain, history, analysis, palm)
+                   if settings.LLM_PROVIDER != "offline" else "")
+        if book_context or palm or numbers:
+            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm, numbers)
             if detail:
                 reply += "\n\n" + detail
+            elif palm and numbers and (comparison := number_library.comparison(profile, domain, reply)):
+                reply += "\n\n" + comparison
     else:
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
