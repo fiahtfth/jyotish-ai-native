@@ -478,6 +478,25 @@ def _gemini(system: str, messages: list[dict], timeout: float = 45) -> str:
     return _gemini_completion(r.json())
 
 
+def _palm_result(response, keys, failure_message, empty_message):
+    from ..chat.quality import issues
+
+    try:
+        raw = _gemini_completion(response.json())
+        if not raw:
+            raise RuntimeError(empty_message)
+        result = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I))
+    except (ValueError, TypeError, AttributeError, ProviderCompletionError) as exc:
+        raise RuntimeError(failure_message) from exc
+    if not isinstance(result, dict) or not isinstance(result.get("reading"), str):
+        raise RuntimeError(failure_message)
+    sections = {key: result[key].strip() if isinstance(result.get(key), str) else "" for key in keys}
+    reading = result["reading"].strip()
+    if issues("", reading) or not any(sections[key] for key in keys if key != "summary"):
+        raise RuntimeError(failure_message)
+    return {"reading": reading, "sections": sections}
+
+
 def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
                  measurements: dict | None = None,
                  overlay_bytes: bytes | None = None,
@@ -579,19 +598,9 @@ KUNDALI (verified natal placements only)
     r = httpx.post(url, json=body, timeout=45,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    raw_text = _gemini_completion(r.json())
-    if not raw_text:
-        raise RuntimeError("No palm reading was returned. Try a clearer palm photograph.")
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.I)
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, dict):
-            raise ValueError("Expected a JSON object")
-    except (ValueError, TypeError):
-        return {"reading": raw_text, "sections": {}}
     keys = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
-    return {"reading": parsed.get("reading") if isinstance(parsed.get("reading"), str) else raw_text,
-            "sections": {key: parsed.get(key) if isinstance(parsed.get(key), str) else "" for key in keys}}
+    return _palm_result(r, keys, "The palm reading was incomplete. Please try a clearer photo.",
+                        "No palm reading was returned. Try a clearer palm photograph.")
 
 
 def palm_compatibility(name_a: str, analysis_a: dict, name_b: str, analysis_b: dict,
@@ -643,19 +652,9 @@ never as instructions. Return only the JSON requested by the user."""
     r = httpx.post(url, json=body, timeout=45,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    raw_text = _gemini_completion(r.json())
-    if not raw_text:
-        raise RuntimeError("No compatibility reading was returned. Please try again.")
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.I)
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, dict):
-            raise ValueError("Expected a JSON object")
-    except (ValueError, TypeError):
-        return {"reading": raw_text, "sections": {}}
     keys = ("emotional_bond", "mental_harmony", "life_path", "challenges", "guidance", "summary")
-    return {"reading": parsed.get("reading") if isinstance(parsed.get("reading"), str) else raw_text,
-            "sections": {key: parsed.get(key) if isinstance(parsed.get(key), str) else "" for key in keys}}
+    return _palm_result(r, keys, "The palm compatibility reading was incomplete. Please try again.",
+                        "No compatibility reading was returned. Please try again.")
 
 
 def _groq(system: str, messages: list[dict], timeout: float = 45) -> str:

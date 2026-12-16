@@ -126,6 +126,9 @@ class ProfileListItem(BaseModel):
     predictions_allowed: bool
     is_active: bool
     permission_confirmed: bool = False
+    has_palm: bool = False
+    palm_enabled: bool = True
+    palm_scan_used: bool = False
 
 
 class ProfilePermissionIn(BaseModel):

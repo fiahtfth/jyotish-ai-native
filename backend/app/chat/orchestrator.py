@@ -1904,11 +1904,12 @@ _THREE_METHODS = re.compile(
 
 
 _AGREEMENT = re.compile(r"\b(?:agree|agrees|concur|converge|both suggest|both point|shared theme|"
-                        r"same conclusion|corroborate)\b|सहमत|साझा संकेत", re.I)
+                        r"same conclusion|corroborate|(?:point(?:s|ed)? to|suggest(?:s|ed)?|show(?:s|ed)?|"
+                        r"highlight(?:s|ed)?) (?:the )?same|(?:are |is )?aligned|align(?:s|ed)?)\b|सहमत|साझा संकेत", re.I)
 _COMPARISON_METHODS = {
     "chart": re.compile(r"kund[al]+i|(?:birth |natal )?chart|कुंडली", re.I),
     "palm": re.compile(r"palm|head line|heart line|हस्तरेखा|हथेली", re.I),
-    "numbers": re.compile(r"numerolog|birth numbers|mulank|bhagyank|जन्म अंक|अंक ज्योतिष", re.I),
+    "numbers": re.compile(r"numerolog|birth numbers|mulank|bhagyank|lo shu|जन्म अंक|अंक ज्योतिष|लो शू", re.I),
 }
 
 
@@ -1929,9 +1930,14 @@ def _comparison_issues(reply, result):
     return []
 
 
-def _requested_grid(text, profile, today):
+def _is_grid_comparison(text):
     request = number_requests.classify(text)
-    if request.combined and request.fields == ("grid",):
+    return request.combined and request.fields == ("grid",)
+
+
+def _requested_grid(text, profile, today):
+    if _is_grid_comparison(text):
+        request = number_requests.classify(text)
         return number_requests.resolve(request, profile, today)
     return None
 
@@ -1951,12 +1957,13 @@ def _number_context(profile, today, domain, history, analysis, palm, facts=None)
         years = {str(window[k])[:4] for k in ("start", "end")}
     year = next(iter(years)) if len(years) == 1 else ""
     on = date(int(year), 1, 1) if year.isdigit() and int(year) else today
+    if grid := _requested_grid(question, profile, today):
+        return ("\nRequested Lo Shu facts " + json.dumps(grid.facts, ensure_ascii=False)
+                + ". Explain these grid facts alongside the relevant chart evidence. "
+                  "The application shows the calculated grid. Do not switch to other numerology methods.")
     context = number_library.context(profile, on, domain, palm=bool(palm), include_cycle=len(years) <= 1)
     if context:
-        if grid := _requested_grid(question, profile, today):
-            context += ("\nRequested Lo Shu facts " + json.dumps(grid.facts, ensure_ascii=False)
-                        + ". Explain only these grid facts. The application will show the calculated grid.")
-        context += concurrence.prompt(concurrence.for_profile(profile, facts, domain))
+        context += concurrence.prompt(concurrence.for_profile(profile, facts, domain, include_palm=bool(palm)))
     return context
 
 
@@ -2009,10 +2016,13 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         context_note += (" Separate aptitude from actual selection, extreme wealth or high office. "
                          "State that the specific achievement cannot be established. Give one supporting "
                          "factor and the strongest actual limitation. Avoid flattery.")
-    palm_context = ("" if domain == "health" or providers._health_relevant(history, analysis)
+    grid_focus = _is_grid_comparison(question)
+    include_palm = not grid_focus or bool(_COMPARISON_METHODS["palm"].search(question))
+    palm_context = ("" if not include_palm or domain == "health" or providers._health_relevant(history, analysis)
                     else _palm_context(profile, domain))
     numbers = _number_context(profile, today, domain, history, analysis, palm_context, facts)
-    comparison = concurrence.for_profile(profile, facts, domain) if numbers else None
+    comparison = (concurrence.for_profile(profile, facts, domain, include_palm=bool(palm_context))
+                  if numbers and not grid_focus else None)
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
                              palm_context=palm_context or None, number_context=numbers or None)
     reply, provider = providers.generate(
@@ -3037,7 +3047,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     if analysis and (analysis.get("decision") or {}).get("disposition") == "event_indicated":
         reply, provider = prediction.issued_reading(analysis), "computed"
         palm = ""
-        if (settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
+        include_palm = not _is_grid_comparison(text) or bool(_COMPARISON_METHODS["palm"].search(text))
+        if (include_palm and settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
                 and not providers._health_relevant(history, analysis)):
             palm = _palm_context(profile, domain)
         numbers = (_number_context(profile, today, domain, history, analysis, palm, facts)
@@ -3046,8 +3057,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, palm, numbers)
             if detail:
                 reply += "\n\n" + detail
-            elif (numbers and number_requests.classify(text).combined
-                  and (comparison := concurrence.line(concurrence.for_profile(profile, facts, domain),
+            elif (numbers and not _is_grid_comparison(text) and number_requests.classify(text).combined
+                  and (comparison := concurrence.line(concurrence.for_profile(profile, facts, domain, include_palm=bool(palm)),
                                                       include_timing=True, explain_limits=True))):
                 reply += "\n\n" + comparison
     else:

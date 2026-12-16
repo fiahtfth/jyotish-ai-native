@@ -13,6 +13,8 @@ from app.db import BirthProfile, CreditBalance, CreditTransaction, SessionLocal
 from app.llm import providers
 from tests.test_jyotish import client, register_and_profile, _reset_auth_throttle  # noqa: F401
 
+REAL_PALM_READING = providers.palm_reading
+
 READING = {"reading": "Your palm shows a steady, patient nature.",
            "sections": {"heart_line": "Deep and steady.", "head_line": "Clear.",
                         "life_line": "Strong.", "fate_line": "", "mounts": "",
@@ -496,3 +498,30 @@ def test_vision_receives_only_supplied_chart_and_returns_one_reading(monkeypatch
     assert "chart" not in str(result["sections"])
     providers.palm_reading(b"photo", "image/jpeg", "right", "")
     assert "KUNDALI" not in seen[1]
+
+
+@pytest.mark.parametrize("finish,content", [
+    ("STOP", "Your head line shows"),
+    ("STOP", '{"reading":"Your palm suggests patience.","head_line":null}'),
+    ("MAX_TOKENS", '{"reading":"Your palm suggests patience.","head_line":"Clear."}'),
+])
+def test_failed_vision_candidate_cannot_replace_saved_scan(palm_user, monkeypatch, finish, content):
+    import httpx
+
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200
+    prior = _profile(pid).palm_analysis
+    # Use the actual adapter with a simulated Gemini response.
+    monkeypatch.setattr(providers, "palm_reading", REAL_PALM_READING)
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "LLM_EXTERNAL_CONSENT", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "fictional-token")
+    monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 50)
+    monkeypatch.setattr(settings, "QUESTION_COST_CREDITS", 10)
+    monkeypatch.setattr(providers.httpx, "post", lambda *a, **k: httpx.Response(
+        200, request=httpx.Request("POST", "https://example.com"),
+        json={"candidates": [{"finishReason": finish, "content": {"parts": [{"text": content}]}}]},
+    ))
+    assert _scan(h, pid).status_code == 502
+    assert _profile(pid).palm_analysis == prior
+    assert _credits(h) == 50

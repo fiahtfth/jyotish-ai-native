@@ -44,7 +44,7 @@ _LABELS = {"chart": ("the birth chart", "कुंडली", "Kundali"),
            "numbers": ("the birth numbers", "जन्म अंक", "birth numbers")}
 
 
-def for_profile(profile, facts, domain) -> Comparison:
+def for_profile(profile, facts, domain, *, include_palm=True) -> Comparison:
     if domain not in _CHART_RULES:
         return Comparison((), {})
     evidence = []
@@ -54,7 +54,7 @@ def for_profile(profile, facts, domain) -> Comparison:
     for planet, house, theme in _CHART_RULES[domain]:
         if planets.get(planet, {}).get("house") == house:
             evidence.append(Evidence("chart", f"D1.{planet}.house.{house}", theme))
-    if getattr(profile, "palm_enabled", True):
+    if include_palm and getattr(profile, "palm_enabled", True):
         try:
             sections = json.loads(getattr(profile, "palm_analysis", "") or "{}").get("sections", {})
         except (AttributeError, TypeError, ValueError):
