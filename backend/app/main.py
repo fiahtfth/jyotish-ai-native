@@ -890,6 +890,7 @@ def _prepare_turn(db, conv, profile, body):
     request = number_requests.classify(body.text)
     free = (request.free or palm_controls.is_capture_request(body.text)
             or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
+            or orchestrator.timing_followup(conv, profile, request.safe_text)
             or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))

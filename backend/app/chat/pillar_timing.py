@@ -1,0 +1,260 @@
+"""Describe an existing four-pillar decision, keeping chart cycles separate from event dates."""
+from datetime import date
+import re
+
+from ..astro import event_topics, stability
+from ..astro.constants import DOMAINS
+from . import forecast_reply, language
+
+ODDS = re.compile(r"\b(?:probabilit(?:y|ies)|odds|percentage|percent|chances?|how likely|likelihood|sambhavna)\b|%|संभावना|प्रतिशत", re.I)
+FOLLOWUP = re.compile(
+    r"(?:(?:and |but )?(?:what(?:'s| is| are) (?:the |my |its )?|give me (?:a |the )?|"
+    r"can you give (?:me )?(?:a |the )?)?(?:probability|odds|percentage|chances?|timing|time frame|exact dates?)"
+    r"(?: of (?:it|that)(?: happening)?)?|how (?:likely|sure|confident) (?:is (?:it|that)|are you)(?: about (?:it|that|the timing))?|"
+    r"when exactly|which month|what month|be more specific|can you be more specific(?: about (?:the )?timing)?|"
+    r"kitne chances (?:hai|hain)|kitni sambhavna hai|kab (?:hoga|hogi)|कितनी संभावना है|कब होगा|कब होगी|किस महीने)", re.I)
+
+# The subject of the vote is the broad domain. Only the frozen decision can
+# narrow it to a particular event.
+_AREAS = {
+    "career": ("career progress", "करियर में प्रगति", "career growth"),
+    "education": ("progress in studies", "पढ़ाई में प्रगति", "padhai mein progress"),
+    "relationship": ("relationship developments", "रिश्तों में बदलाव", "rishton mein badlav"),
+    "relocation": ("travel or a move", "यात्रा या स्थान परिवर्तन", "travel ya relocation"),
+    "property": ("property or vehicle plans", "संपत्ति या वाहन की योजना", "property ya vehicle plans"),
+    "finance": ("financial changes", "आर्थिक बदलाव", "financial changes"),
+    "debt": ("debt management", "कर्ज़ का प्रबंधन", "karz ki planning"),
+    "direction": ("a change of direction", "जीवन की दिशा में बदलाव", "life mein badlav"),
+}
+_EVENTS = {
+    "promotion": ("a formal promotion", "पदोन्नति", "promotion"),
+    "job_change": ("starting work with a new employer", "दूसरी कंपनी में नौकरी शुरू करने", "nayi company join karne"),
+    "job_offer": ("a formal job offer", "नौकरी का प्रस्ताव", "job offer"),
+    "business_launch": ("opening a business", "व्यवसाय शुरू करने", "business shuru karne"),
+    "marriage": ("a wedding", "शादी", "shaadi"),
+    "property_purchase": ("completing a property purchase", "संपत्ति खरीदने", "property khareedne"),
+}
+
+
+def _event_label(key, lang):
+    if key in _EVENTS:
+        return _EVENTS[key][lang]
+    if key in event_topics.VARIANTS:
+        _, _, en, hi = event_topics.VARIANTS[key]
+        return (forecast_reply._EN_TOPICS.get(key, en.lower()), hi, forecast_reply._HINGLISH[key])[lang]
+    return None
+
+
+def _date_label(window, lang, *, precise=False):
+    a, b = (date.fromisoformat(window[key]) for key in ("start", "end"))
+    if lang == 0 and not precise:
+        return language.window_label((a, b))
+    if not precise and (a.month, a.day, b.month, b.day) == (1, 1, 12, 31) and a.year == b.year:
+        return str(a.year)
+    def fmt(d):
+        return f"{d.day} {forecast_reply._HI_MONTHS[d.month-1]} {d.year}" if lang == 1 else d.strftime("%d %b %Y")
+    return fmt(a) if a == b else fmt(a) + (" through ", " से ", " se ")[lang] + fmt(b)
+
+
+def _limit(a, lang):
+    sens, audit, prec = a["sensitivity"], a["classical"], a["precision"]
+    if (a.get("unavailable_count") or sens.get("status") == "incomplete"
+            or "unavailable" in (prec.get("yogini"), prec.get("sudarshana")) or audit.get("promise") == "Unavailable"):
+        return ("A timing check was unavailable.", "समय की एक जाँच पूरी नहीं हो सकी।",
+                "Timing ka ek check poora nahi ho saka.")[lang]
+    if audit.get("timing_sensitive") or not (sens.get("timing_stable") and sens.get("verdict_stable")):
+        uncertainty = stability.UNCERTAINTY_S.get(sens.get("assumed_precision"))
+        if audit.get("timing_sensitive") and audit.get("cusp_flips") and uncertainty:
+            minutes = int(uncertainty / 60)
+            return (f"The rising sign in the chart used for timing can change within {minutes} minutes of the recorded birth time.",
+                    f"दर्ज जन्म समय से {minutes} मिनट के अंदर ही इस विषय की वर्ग कुंडली का लग्न बदल सकता है।",
+                    f"Recorded birth time se {minutes} minute ke andar hi is topic ke chart ka lagna badal sakta hai.")[lang]
+        return ("Changing the birth time within the range checked changes the reading.",
+                "जन्म समय थोड़ा बदलने पर संकेत बदल जाते हैं।",
+                "Birth time thoda badalne se reading badal jaati hai.")[lang]
+    if audit.get("promise") == "Weak":
+        return ("The birth chart gives little support for this particular outcome.",
+                "जन्म कुंडली में इस परिणाम के संकेत कमज़ोर हैं।",
+                "Kundli mein is outcome ke sanket kamzor hain.")[lang]
+    if prec.get("calibrated") is False:
+        return ("The recorded birth time hasn’t been verified closely enough to narrow it down.",
+                "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
+                "Zyada specific dates ke liye birth time verify hona zaroori hai.")[lang]
+    if prec.get("confirmation") == "Hidden friction":
+        return ("A second check of the planetary periods contradicts the broader trend.",
+                "समय की दूसरी जाँचों में विपरीत संकेत मिले।",
+                "Timing ke doosre checks mein ulte sanket mile.")[lang]
+    if prec.get("timing_windows") and a.get("career_event_method"):
+        return ("The career periods don’t meet the conditions for this particular step.",
+                "करियर में बदलाव के संकेत इस खास कदम की पुष्टि नहीं करते।",
+                "Career mein badlav ke sanket is specific step ko confirm nahi karte.")[lang]
+    return ("The timing checks don’t agree closely enough to pick a date.",
+            "दशा और गोचर से एक ही समय की पुष्टि नहीं होती।",
+            "Dasha aur gochar ek hi waqt ki taraf ishara nahi karte.")[lang]
+
+
+def chart_phase(a, facts):
+    """A month-level illustration of the topic ruler's period, never a ranked candidate."""
+    sens, audit, prec = a["sensitivity"], a["classical"], a["precision"]
+    if (a["domain"] not in _AREAS or a["decision"]["disposition"] != "abstain"
+            or sens.get("assumed_precision") != "exact" or not sens.get("timing_stable")
+            or not sens.get("verdict_stable") or audit.get("timing_sensitive")
+            or audit.get("promise") not in ("Moderate", "Strong") or a.get("unavailable_count")
+            or a.get("not_indicated") or a.get("gates") or not a.get("support_count")
+            or "unavailable" in (prec.get("yogini"), prec.get("sudarshana"))
+            or prec.get("confirmation") in ("Hidden friction", "Unavailable")):
+        return None
+    w = a["analysis_window"]
+    lo, hi = w["start"], w["end"]
+    house = DOMAINS[a["domain"]]["houses"][0]
+    ruler = facts["houses"][house]["lord"]
+    # Use the chart's existing timeline. Don't resurface a discarded candidate
+    # or imply that a whole-year phase singles out one month.
+    excluded = [*prec.get("timing_windows", []), *prec.get("excluded_windows", []),
+                *audit.get("scores", [])[1:]]
+    for row in [*facts.get("window_pratyantar", []), *facts.get("window_vimshottari", [])]:
+        if row["lords"][-1] != ruler:
+            continue
+        start, end = max(lo, row["start"]), min(hi, row["end"])
+        if (date.fromisoformat(end) - date.fromisoformat(start)).days < 7:
+            continue
+        if start[:7] == lo[:7] and end[:7] == hi[:7]:
+            continue
+        if any(start[:7] <= x["end"][:7] and x["start"][:7] <= end[:7] for x in excluded):
+            continue
+        return {"ruler": ruler, "start": start, "end": end}
+    return None
+
+
+def _phase_text(phase, area, lang):
+    def month(key):
+        d = date.fromisoformat(phase[key])
+        names = forecast_reply._HI_MONTHS if lang == 1 else forecast_reply._MONTHS
+        return f"{names[d.month-1]} {d.year}"
+    first, last = month("start"), month("end")
+    span = first if first == last else f"{first}–{last}"
+    ruler = phase["ruler"]
+    return (f"Around {span}, the chart shows a short period ruled by {ruler}, which also governs {area} here.",
+            f"इस कुंडली में {area} का संबंध {forecast_reply._HI_PLANETS[ruler]} से है, जिसकी दशा लगभग {span} में आती है।",
+            f"Kundli mein {area} ka sambandh {ruler} se hai, jiski dasha {span} ke aas-paas hai.")[lang]
+
+
+def reading(a, question="", *, phase=None, followup=False):
+    """Render only a prospective analysis selected by the caller."""
+    domain = a.get("domain")
+    decision = a.get("decision") or {}
+    if (domain not in _AREAS or len(a.get("pillars", {})) != 4 or not decision.get("window")
+            or a.get("not_indicated") or a.get("gates") or "support_count" not in a):
+        return ""
+    lang = forecast_reply.language_index(question)
+    area = _AREAS[domain][lang]
+    event = _event_label((decision.get("event") or {}).get("event_type"), lang)
+    issued = decision["disposition"] == "event_indicated"
+    window = decision["window"]
+    span = _date_label(window, lang, precise=issued)
+    if issued and event:
+        prep = "on" if window["start"] == window["end"] else "from"
+        lead = (f"The chart points to a possible window for {event} {prep} {span}.",
+                f"{event} के लिए {span} का समय अनुकूल दिखता है।",
+                f"{event} ke liye {span} ka waqt favourable lagta hai.")[lang]
+    elif issued:
+        return ""
+    n = a["support_count"]
+    conflicts = a.get("conflict_count", 0)
+    context = "the full period checked" if issued else span
+    verb = "points" if n == 1 else "point"
+    votes = (f"For {context}, {n} of 4 methods {verb} to {area}.",
+             f"{'पूरी अवधि' if issued else span} में 4 में से {n} तरीकों से {area} के संकेत मिले।",
+             f"{'Poore period' if issued else span} mein 4 mein se {n} methods {area} ko support karte hain.")[lang]
+    if conflicts:
+        votes = votes.rstrip(".।") + (f", while {conflicts} point{'s' if conflicts == 1 else ''} the other way.",
+                                      f", जबकि {conflicts} में विपरीत संकेत मिले।",
+                                      f", aur {conflicts} mein opposite signals hain.")[lang]
+    if a.get("unavailable_count"):
+        votes = (f"For {span}, I could only check part of the chart.",
+                 f"{span} की जाँच अधूरी है।", f"{span} ke checks adhoore hain.")[lang]
+    if issued:
+        # Only the gates on this exact candidate's sample describe the short
+        # interval. The overall pillar count describes a different horizon.
+        for score in a.get("classical", {}).get("scores", [])[1:]:
+            if (score.get("complete") and score.get("dasha_aligned") and score.get("micro_aligned")
+                    and score.get("start") == window["start"]
+                    and score.get("end") == window["end"] and score.get("count") in (3, 4)):
+                count = score["count"]
+                votes = (f"On the day checked within that window, {count} of 4 timing checks aligned, including the planetary periods and short-term transits.",
+                         f"इस अवधि में जाँचे गए दिन पर दशा और गोचर सहित 4 में से {count} संकेत मिले।",
+                         f"Is period mein check kiye gaye din par dasha aur gochar samet 4 mein se {count} sanket mile.")[lang]
+                break
+    parts = [lead, votes] if issued else [votes]
+    if followup and not issued and not ODDS.search(question) and not a.get("unavailable_count"):
+        parts = []
+    if not issued:
+        if phase:
+            parts.append(_phase_text(phase, area, lang))
+        if event:
+            parts.append((f"I can’t narrow down the timing for {event}.",
+                          f"{event} का समय अभी साफ़ नहीं है।",
+                          f"{event} ki timing abhi clear nahi hai.")[lang])
+        parts.append(_limit(a, lang))
+        stage = (a.get("career_context") or {}).get("stage")
+        if not followup and stage in forecast_reply._TIPS:
+            parts.append(forecast_reply._TIPS[stage][lang])
+    if ODDS.search(question):
+        parts.append(("Agreement between chart methods can’t establish a percentage chance.",
+                      "इन संकेतों से घटना की संभावना का प्रतिशत तय नहीं होता।",
+                      "In sanketon se event ka percentage chance nahi nikalta.")[lang])
+    return " ".join(parts)
+
+
+# Explain what would actually count when the writer supplies no useful detail.
+_CHECKPOINTS = {
+    "promotion": ("The clearest sign to watch for is an effective date for a new title. Extra duties alone can come earlier.",
+                  "बढ़ी हुई ज़िम्मेदारियाँ पहले मिल सकती हैं। नए पद की लिखित तारीख पर ध्यान दीजिए।",
+                  "Zimmedari pehle badh sakti hai. Naye title ki written effective date par dhyan dijiye."),
+    "job_offer": ("A final interview can still leave the offer open. Ask when the hiring team expects written approval.",
+                  "अंतिम इंटरव्यू के बाद भी प्रस्ताव बाकी हो सकता है। लिखित मंज़ूरी कब मिलेगी, यह पूछिए।",
+                  "Final interview ke baad bhi offer pending ho sakta hai. Written approval kab milega, ye poochhiye."),
+    "job_change": ("For a job switch, the key date is the first day with the new employer. An offer can precede it by a full notice period.",
+                   "नौकरी बदलने में नई जगह काम शुरू करने की तारीख अहम है। प्रस्ताव और शुरुआत के बीच नोटिस अवधि हो सकती है।",
+                   "Job switch mein joining date important hai. Offer aur joining ke beech notice period ho sakta hai."),
+    "marriage": ("If you’re already discussing marriage, the next concrete step is agreeing on a month that works for both of you.",
+                 "अगर शादी की बात चल रही है, तो देखिए कि आप दोनों किस महीने के लिए तैयार हैं।",
+                 "Agar shaadi ki baat chal rahi hai, toh dekhiye ki aap dono kis mahine ke liye ready hain."),
+    "foreign_settlement": ("I’d separate a trip from settling abroad. A move becomes more concrete once there’s a place to live and a date to move in.",
+                           "यात्रा और बसने में अंतर है। रहने की जगह और वहाँ जाने की तारीख तय होना ज़्यादा ठोस संकेत है।",
+                           "Travel aur settle hona alag hain. Rehne ki jagah aur move-in date tay hona zyada clear signal hai."),
+}
+
+
+def checkpoint(a, question):
+    if (a.get("career_context") or {}).get("stage") or FOLLOWUP.fullmatch(question.strip().rstrip("?.!। ")):
+        return ""
+    key = (a["decision"].get("event") or {}).get("event_type")
+    line = _CHECKPOINTS.get(key)
+    return line[forecast_reply.language_index(question)] if line else ""
+
+
+DETAIL_PROMPT = (
+    "The client will see a complete computed timing answer before your text. "
+    "Write ONLY one additional sentence under 35 words. Connect a specific detail from their situation "
+    "or chart to a concrete sign of progress they can check. Distinguish the milestone they asked about "
+    "from an earlier step. Skip generic advice. Do not repeat the conclusion, discuss birth time, give "
+    "dates or percentages, predict an outcome, or mention the timing. Return SKIP if nothing useful remains."
+)
+
+
+def interpretation(text):
+    """Keep a standalone, verified detail if the writer also returned a timing preamble."""
+    for sentence in reversed(re.split(r"(?<=[.!।])\s+", " ".join(text.split()))):
+        if (forecast_reply.interpretive_line(sentence) and not extra_forecast(sentence)
+                and not re.match(r"^(?:but|however|yet|therefore|instead|so|this|that)\b", sentence, re.I)):
+            return sentence.strip()
+    return ""
+
+
+def extra_forecast(text):
+    """An optional interpretation must leave the deterministic timing untouched."""
+    return ODDS.search(text) or re.search(
+        r"\b(?:likely|unlikely|expect|soon|odds|definitely|certain|destined|inevitable|"
+        r"birth time|immediate(?:ly)?|jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec|spring|autumn|summer|winter|months?|weeks?|years?|days?|timing|dates?|"
+        r"pakka|zaroor|mahine|saal|din|janam|samay)\b|पक्का|निश्चित|दिन|हफ़्त|समय|तारीख", text, re.I)

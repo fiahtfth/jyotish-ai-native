@@ -142,7 +142,9 @@ def test_complaint_is_recorded_and_answered_by_the_model(model):
 def test_life_timing_questions_are_readings_not_day_lists(model, question):
     h = _calibrated()
     out = send(question, h)[-1]
-    assert out["kind"] != "timing" and out["content"] == "Model reply."
+    assert out["kind"] != "timing" and out["content"].endswith("Model reply.")
+    if "marry" in question:
+        assert "wedding" in out["content"] and "of 4 methods" in out["content"]
 
 
 # ---- M2: explanations are written in plain words ----

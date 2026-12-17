@@ -17,7 +17,7 @@ from ..astro import book_library, forecast_log, event_topics, career_events, cla
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
 from . import concurrence, number_requests, palm_controls
-from . import forecast_reply, quality
+from . import forecast_reply, pillar_timing, quality
 from ..config import settings
 from ..policy import TERMS_VERSION
 from ..astro.engine import BirthInput, birth_fingerprint, engine, _ymd
@@ -467,6 +467,25 @@ def _previous_reading(conv, profile):
             break
         return meta
     return {}
+
+
+def timing_followup(conv, profile, text):
+    """Reuse the same chart and dates for short clarifications, even at zero credits."""
+    if conv.state != "open" or not pillar_timing.FOLLOWUP.fullmatch(text.casefold().strip().rstrip("?.!। ")):
+        return ""
+    prior = _previous_reading(conv, profile)
+    saved = prior.get("analysis") or {}
+    if (not saved.get("classical") or not saved.get("sensitivity")
+            or prior.get("fingerprint") != profile.calc_fingerprint or is_minor(profile)):
+        return ""
+    today = _today_at(birth_input(profile)).isoformat()
+    decision = saved.get("decision") or {}
+    if (decision.get("window") or {}).get("end", "") < today:
+        return ""
+    if (prior.get("requested_window") and not decision.get("event")
+            and not pillar_timing.ODDS.search(text) and not prior.get("chart_phase")):
+        return ""
+    return pillar_timing.reading(saved, text, phase=prior.get("chart_phase"), followup=True)
 
 
 def _today_at(birth: BirthInput) -> date:
@@ -1015,6 +1034,13 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
 
     # ---------- reply to a pending "did it happen?" follow-up ----------
     if conv.state == "open" and _record_followup_reply(db, conv, profile, text):
+        db.flush()
+        return conv.messages[start_len:]
+
+    if followup := timing_followup(conv, profile, text):
+        _add_msg(db, conv, "assistant", followup, kind="analysis",
+                 meta={"provider": "computed", "explained": True, "service_free": True,
+                       "fingerprint": profile.calc_fingerprint})
         db.flush()
         return conv.messages[start_len:]
 
@@ -1994,7 +2020,7 @@ def _palm_context(profile, domain=None) -> str:
 
 
 def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=None, note="",
-                    routing_seconds=0, remembered=(), constrain=True, domain=None, book_context=""):
+                    routing_seconds=0, remembered=(), constrain=True, domain=None, book_context="", system_suffix=""):
     """The model writes the reply; deterministic code supplies the computed
     facts and analysis and checks the result. Returns (reply, provider)."""
     if "current_vimshottari" not in facts:
@@ -2029,6 +2055,7 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
     comparison = (concurrence.for_profile(profile, facts, domain, include_palm=bool(palm_context))
                   if numbers and not grid_focus else None)
     extra = _generate_extras(domain=domain, birth=birth, today=today, book_context=book_context or None,
+                             system_suffix=system_suffix or None,
                              palm_context=palm_context or None, number_context=numbers or None)
     reply, provider = providers.generate(
         history, facts=facts, analysis=analysis, context_note=context_note,
@@ -2097,9 +2124,10 @@ def _period_outlook(db, conv, profile, facts, birth, window, *, domain=None, eve
         label = language.window_label(window)
         long_span = language.is_long_window(window)
         gist = ("Unless detail was requested, give the gist of the whole span without a period-by-period "
-                "list. Name only the broadest period or timeframe in plain words." if long_span else
-                "Write a natural, specific reading of the period, naming it. Unless asked for detail, two or three sentences is "
-                "enough; add a little more only if it genuinely helps.")
+                "list. Contrast two dated phases from the supplied timeline if their themes differ." if long_span else
+                "Name the period. Tie a concrete example to the most relevant supplied subperiod, "
+                "including its month or months within the requested range. Explain what shifts when the "
+                "period changes. Keep these as themes, never event dates.")
         note = (f"The user asked about {label} ({window[0].isoformat()} to {window[1].isoformat()}). "
                 f"COMPUTED OUTLOOK (the dasha periods running in that window): {result['reading']} "
                 f"{gist} Do not ask the user for a time frame or what they want to explore.")
@@ -2870,8 +2898,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         return _period_outlook(db, conv, profile, facts, birth, window, domain=domain, event=event)
     analysis = None
     wants_forecast = bool(re.search(
-        r"\b(will|when|predict|prediction|forecast|outlook|future|coming|next|likely|soon|chances?|kab)\b",
-        topic_text, re.I)
+        r"\b(will|when|predict|prediction|forecast|outlook|future|coming|next|likely|soon|timing|kab)\b",
+        topic_text, re.I) or pillar_timing.ODDS.search(topic_text)
         or (domain and re.search("कब|होगी|होगा|होंगे|मिलेगी|मिलेगा", topic_text))
         or (event and not re.search(r"\b(considering|thinking about|discuss|explore)\b", focus, re.I)))
     if statement_only or (route is not None and route.is_statement and not event):
@@ -2956,9 +2984,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         if window_periods:
             # Pratyantar subdivisions are how a reader narrows a year to months.
             try:
-                pds = vimshottari.pd_periods(
-                    window_periods, window_periods[0]["start_jd"],
-                    window_periods[-1]["end_jd"])
+                pds = (child for row in window_periods for child in vimshottari.chart_pd_periods(row, birth))
                 pratyantar = [
                     {**r, "start": _ymd(r["start_jd"]),
                      "end": _ymd(r["end_jd"])}
@@ -3009,10 +3035,12 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     about_future = wants_forecast or bool(period and period[1] >= today)
     if default_used:
         notes.append(f"No period was named, so the analysis covers the coming twelve months "
-                     f"({window[0].isoformat()} to {window[1].isoformat()}). You may mention the rough "
-                     "timeframe naturally. Do not ask the user for a time frame.")
+                     f"({window[0].isoformat()} to {window[1].isoformat()}). Name the period and one "
+                     "specific chart factor that shapes it. Do not ask the user for a time frame.")
     elif analysis:
-        notes.append("If timing matters, you may mention the rough timeframe in plain words.")
+        notes.append("Name the period checked. Explain what the strongest chart factor means for this "
+                     "specific question and which limitation matters most. Distinguish a change in "
+                     "planetary period from an event date. Never date an event when the decision abstains.")
     elif window is None and about_future:
         notes.append("No prediction period was given. Anchor the answer to the running dasha and the coming "
                      "12 months; you may mention the rough timeframe in plain words and never ask the user "
@@ -3049,8 +3077,19 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     # reuse the same passages for any edits to the prose.
     book_context = _pillar_books(profile, analysis, history)
     detail = ""
+    phase, timing = None, ""
+    if (analysis and analysis.get("pillars") and not is_minor(profile) and tense != "past"
+            and not (feedback or statement_only or (route and (route.is_feedback or route.is_statement)))
+            and analysis["analysis_window"]["start"] > today.isoformat()
+            and analysis["decision"]["disposition"] == "abstain"
+            and (event or pillar_timing.ODDS.search(text)) and not selected
+            and not (number_requests.classify(text).combined or quality.EXCEPTIONAL.search(text)
+                     or _LONG_READING.search(text) or window_note)
+            and not providers._health_relevant(history, analysis)):
+        phase = pillar_timing.chart_phase(analysis, facts)
+        timing = pillar_timing.reading(analysis, text, phase=phase)
     if analysis and (analysis.get("decision") or {}).get("disposition") == "event_indicated":
-        reply, provider = prediction.issued_reading(analysis), "computed"
+        reply, provider = prediction.issued_reading(analysis, text), "computed"
         palm = ""
         include_palm = not _is_grid_comparison(text) or bool(_COMPARISON_METHODS["palm"].search(text))
         if (include_palm and settings.LLM_PROVIDER != "offline" and _external_ok(profile) and domain != "health"
@@ -3069,8 +3108,16 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     else:
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
-                                          remembered=remembered, domain=domain, book_context=book_context)
-        if (book_context and (provider == "offline" or not reply.strip())
+                                          remembered=remembered, domain=domain, book_context=book_context,
+                                          system_suffix=pillar_timing.DETAIL_PROMPT if timing else "")
+        if timing:
+            detail = pillar_timing.interpretation(reply) if provider != "offline" else ""
+            if detail:
+                reply = timing + " " + detail
+            else:
+                hint = "" if _is_other(profile) else pillar_timing.checkpoint(analysis, text)
+                reply, provider = (timing + " " + hint).strip(), "computed"
+        elif (book_context and (provider == "offline" or not reply.strip())
                 and "incomplete_fallback" not in (providers.turn_trace.get() or {}).get("checks", [])):
             reply = providers.offline_response(history, facts, analysis)
             provider = "computed"
@@ -3092,6 +3139,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                    **({"reading_domain": domain} if domain else {}),
                    **({"retrospective": retro["data"]} if retro else {}),
                    **({"book_context_used": True} if book_context and (detail or provider != "computed") else {}),
+                   **({"chart_phase": phase} if phase and timing else {}),
                    **({"analysis": analysis, "requested_window": [d.isoformat() for d in window]} if analysis else {}),
                    **({"classical": career_audit} if career_audit else {}),
                    **({"career_match": prior["career_match"], "pending_domain": "career"}

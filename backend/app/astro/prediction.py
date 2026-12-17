@@ -195,8 +195,11 @@ def reading_subject(analysis):
     return f"For {subject} in {period}"
 
 
-def issued_reading(analysis):
+def issued_reading(analysis, question=""):
     """Render the frozen event and single window without model substitutions."""
+    from ..chat import pillar_timing
+    if reading := pillar_timing.reading(analysis, question):
+        return reading
     decision = analysis["decision"]
     start, end = (date.fromisoformat(decision["window"][key]).strftime("%d %b %Y") for key in ("start", "end"))
     event = decision["event"]["definition"]
