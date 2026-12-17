@@ -106,22 +106,21 @@ def _calibrated(profile: BirthProfile) -> bool:
     Lagna-degree eclipse hits) apply only when the chart passed the
     three-check calibration — an unverified time moves the Lagna ~1 deg
     every 4 minutes."""
-    return (profile.calibration_state == "calibrated"
-            or (profile.calibration_state not in ("uncalibrated", "insufficient_history")
-                and getattr(profile, "personal_fit", None) == "good"))
+    return profile.calibration_state == "calibrated"
 
 
-def _precision_analysis(facts, birth, domain, start, end, profile, question="", event=None, *, as_of=None):
+def _precision_analysis(facts, birth, domain, start, end, profile, question="", event=None, *, as_of=None, use_v2=None):
     """Run the four pillars plus the precision filters; returns
     (analysis_for_llm, precision_result). The merged analysis keeps every
     key the existing consumers read (pillars/convergence/evidence) and
     adds a compact 'precision' block for the model."""
     # Elapsed portions of a year cannot be credited as prospective forecasts.
     today = as_of or _today_at(birth)
+    requested = {"start": str(start), "end": str(end)}
     if start <= today <= end:
         start = min(end, today + timedelta(days=1))
     analysis, prec = None, None
-    if settings.CONVERGENCE_V2:
+    if (settings.CONVERGENCE_V2 if use_v2 is None else use_v2):
         analysis = _convergence_analysis(facts, birth, domain, start, end, profile,
                                          question, event)
     if analysis is None:
@@ -145,6 +144,9 @@ def _precision_analysis(facts, birth, domain, start, end, profile, question="", 
         if not analysis["sensitivity"]["timing_stable"]:
             analysis["precision"]["timing_windows"] = []
         classical.apply(analysis, facts, birth, domain, start, end, _calibrated(profile), prec, natal)
+    analysis["engine"] = "convergence_v2" if prec is None else "pillars"
+    analysis["requested_window"] = requested
+    analysis["calibration_state"] = getattr(profile, "calibration_state", None)
     audit = analysis["classical"]
     spec = event or prediction.event_spec(question, domain) or {}
     event_type = spec.get("event_type")
@@ -238,10 +240,20 @@ def _save_prediction(db, profile, question, analysis, reply):
         snapshot_json=json.dumps({"analysis": analysis, "reply": reply, "fingerprint": profile.calc_fingerprint,
                                   "birth_input": asdict(birth)}))
     rec.registration = preregistration.make_registration(preregistration.build(
-        analysis, question=question, settings_dict=birth.settings.fingerprint_dict(),
+        analysis, question=question, reply=reply, settings_dict=birth.settings.fingerprint_dict(),
         calc_fingerprint=profile.calc_fingerprint, protocol=prediction.VERSION))
+    if rec.event_type:
+        locked = db.query(BirthProfile.calc_fingerprint).filter_by(id=profile.id).with_for_update().scalar()
+        if locked != profile.calc_fingerprint:
+            return
+        for prev in db.query(PredictionRecord).filter_by(
+                profile_id=rec.profile_id, protocol=rec.protocol, forecast=rec.forecast,
+                event_type=rec.event_type, window_start=rec.window_start, window_end=rec.window_end,
+                success_criteria=rec.success_criteria):
+            if (prev.registration and preregistration.verify(prev.registration, prev)
+                    and json.loads(prev.registration.payload_json).get("calc_fingerprint") == locked):
+                return
     db.add(rec)
-
 
 
 def reading_facts(profile: BirthProfile) -> dict:
@@ -2033,7 +2045,10 @@ def _reading_sources(profile, today, domain, history, analysis, facts, *, bounds
     numbers = _number_context(profile, today, topic, history, analysis, palm, bounds=bounds)
     comparison = None
     if numbers and not grid:
-        comparison = concurrence.for_profile(profile, facts, topic, include_palm=bool(palm))
+        period = (analysis or {}).get("analysis_window") or {}
+        if not bounds and period.get("start") and period.get("end"):
+            bounds = tuple(date.fromisoformat(period[k]) for k in ("start", "end"))
+        comparison = concurrence.for_profile(profile, facts, topic, include_palm=bool(palm), window=bounds)
         numbers += concurrence.prompt(comparison)
     return _ReadingSources(palm, numbers, comparison)
 
@@ -2339,6 +2354,17 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     t = text.lower()
     today = _today_at(birth)
     prior = _previous_reading(conv, profile)
+
+    if re.fullmatch(r"compare my past milestones[.!? ]*", t.strip()) and not is_minor(profile):
+        result = calibration.chart_check(facts, birth,
+            [dict(domain=m.domain, year=m.year, month=m.month) for m in profile.milestones], today)
+        rows = result["events"]
+        msg = (f"Your chart had overlapping signals in {result['explained']} of {len(rows)} reported months "
+               f"and {sum(r['control_matches'] for r in rows)} of {sum(r['controls'] for r in rows)} comparison months. "
+               "This check can’t verify your birth time or establish future accuracy." if rows else
+               "I need past events with a month and year to compare. Your birth time stays unchanged.")
+        _add_msg(db, conv, "assistant", msg, meta={"provider": "computed", "service_free": True})
+        return conv.messages[-2:]
 
     comparisons = [key for key, pattern in quality.COMPARISONS.items() if pattern.search(text)]
     if comparisons and not is_minor(profile) and not REPORT_PAT.search(t):
@@ -3174,7 +3200,12 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             on_delta(chunk)
     checks = (providers.turn_trace.get() or {}).get("checks", [])
     if analysis and (timing or issued or "incomplete_fallback" not in checks):
-        _save_prediction(db, profile, text, analysis, reply)
+        logged = dict(analysis, reported_stage=(analysis.get("career_context") or {}).get("stage"),
+                      source_audit={"books": bool(book_context), "references": getattr(book_context, "refs", []),
+                                    "palm": bool(sources and sources.palm), "numbers": bool(sources and sources.numbers)},
+                      display_label=next((word for word in ("strong", "moderate", "weak", "प्रबल", "मध्यम", "कमज़ोर")
+                                          if word in reply.casefold()), None))
+        _save_prediction(db, profile, text, logged, reply)
     _add_msg(db, conv, "assistant", reply,
              meta={"provider": provider, "fingerprint": profile.calc_fingerprint,
                    **({"conversation_only": True} if not (analysis or retro or referenced or selected)
@@ -3224,7 +3255,7 @@ def _core_topic_id(domain: str | None, event) -> str | None:
 
 
 def _profile_fit(profile) -> str | None:
-    return profile.personal_fit or {"calibrated": "good", "partial": "partial",
+    return {"calibrated": "good", "partial": "partial",
                                     "uncalibrated": "poor"}.get(profile.calibration_state or "")
 
 
@@ -3299,7 +3330,7 @@ def _core_card_turn(db, conv, profile, facts, birth, domain, event, window,
             log.exception("Unable to personalise computed reading")
     reply = _card_summary(card, focus, advice=advice, stage=stage, prior_outcome=prior_outcome)
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
-    forecast_log.record(db, profile, birth, facts, card, domain, event, _last_user_text(history), reply, today)
+    forecast_log.record(db, profile, birth, facts, card, domain, event, _last_user_text(history), reply, today, stage=stage)
     if on_delta:
         for chunk in _reply_chunks(reply):
             on_delta(chunk)
@@ -3483,8 +3514,17 @@ def _record_followup_reply(db: Session, conv: Conversation, profile: BirthProfil
     query = db.query(PredictionRecord).filter(
         PredictionRecord.profile_id == profile.id, PredictionRecord.outcome.is_(None),
         PredictionRecord.followup_asked_at.isnot(None))
-    if awaiting:
-        query = query.filter(PredictionRecord.id == awaiting)
+    meta = json.loads(previous.meta_json or "{}") if previous else {}
+    target = awaiting or (meta.get("followup") or {}).get("id")
+    if not target and outcome is not None:
+        # Permit a brief interruption only if the actual question is still in context.
+        for m in [m for m in conv.messages if m.role == "assistant"][-2:]:
+            target = (json.loads(m.meta_json or "{}").get("followup") or {}).get("id")
+            if target:
+                break
+    if not target:
+        return False
+    query = query.filter(PredictionRecord.id == target).with_for_update()
     rec = query.order_by(PredictionRecord.followup_asked_at.desc(), PredictionRecord.id.desc()).first()
     if rec is None:
         return False
@@ -3502,7 +3542,7 @@ def _record_followup_reply(db: Session, conv: Conversation, profile: BirthProfil
             return True
         rec.event_date = supplied[0]
         outcome = "happened" if rec.window_start <= rec.event_date <= rec.window_end else "outside_window"
-    elif outcome == "happened" and rec.protocol == prediction.VERSION:
+    elif outcome in ("happened", "outside_window") and rec.protocol:
         _add_msg(db, conv, "assistant", "What date did it happen? I’ll check it against the forecast window.",
                  meta={"followup_id": rec.id, "followup_date_for": rec.id})
         return True

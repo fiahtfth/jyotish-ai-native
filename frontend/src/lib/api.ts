@@ -317,6 +317,9 @@ export const api = {
   duePredictions: () => req<{ due: OutcomePrediction[]; count: number }>("/api/predictions/due"),
   answeredPredictions: () => req<{ answered: OutcomePrediction[] }>("/api/predictions/history"),
   predictions: (): Promise<PredictionsResponse> => req<PredictionsResponse>("/api/predictions"),
+  offerStudy: (profile: number, method = "GET", data?: object) =>
+    req<{ eligible: boolean; enrolled: boolean; followups: boolean; start: string; end: string; due: boolean; completed: boolean }>(
+      "/api/offer-study/" + profile, { method, body: data && JSON.stringify(data) }),
   predictionFollowups: (enabled: boolean) =>
     req<{ followups_enabled: boolean }>("/api/predictions/followups", { method: "PUT", body: JSON.stringify({ enabled }) }),
 };

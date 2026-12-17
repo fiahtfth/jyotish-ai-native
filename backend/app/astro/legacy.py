@@ -8,6 +8,7 @@ the flag at call time (`legacy.A1_HORA`), so the PyJHora parity tests switch the
 A1_HORA = False                    # hora weekday flips at local noon (ceil(jd + 1) % 7), not at sunrise
 A2_MIDNIGHT = False                # midnight mirrored (12 - mid) and gap = 5 x unfolded hour difference
 A3_YUDDHA = False                  # nearest pair at any distance, no wrap, Sun/Moon stop the search
+TRUEPOS_LAGNA = False             # legacy TRUE_CITRA reference uses the true-position flag
 A4_MERCURY_LAGNA = False           # the Lagna is a candidate in Mercury's tie-break
 A5_DIG = False                     # Dig bala arc not folded to 0..180
 A6_PAKSHA = False                  # Paksha bala Sun-Moon arc not folded to 0..180

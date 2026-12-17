@@ -8,12 +8,14 @@ into the rules.
 """
 import hashlib
 import json
+import os
 import re
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 
-APP_VERSION = "0.1.0"
-SCHEMA = 1
+APP_VERSION = os.getenv("RENDER_GIT_COMMIT") or os.getenv("GIT_COMMIT") or "local"
+SCHEMA = 2
 _DATA = Path(__file__).resolve().parents[2] / "data"
 _PLANETS = ("Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rahu", "Ketu")
 
@@ -26,9 +28,12 @@ def sha256(obj) -> str:
     return hashlib.sha256(canonical(obj).encode("utf-8")).hexdigest()
 
 
+@cache
 def rule_pack_hash() -> str:
     h = hashlib.sha256()
     files = [_DATA / "rule_packs.json", *sorted((_DATA / "rulepack").glob("*.json"))]
+    root = Path(__file__).resolve().parents[1]
+    files.extend(sorted(root.rglob("*.py")))
     for path in files:
         if path.exists():
             h.update(path.name.encode())
@@ -62,13 +67,23 @@ def rules_fired(analysis: dict) -> dict:
 
 def build(analysis: dict, *, question: str = "", settings_dict: dict | None = None,
           calc_fingerprint: str | None = None, protocol: str | None = None,
-          now: datetime | None = None) -> dict:
+          reply: str = "", now: datetime | None = None) -> dict:
     decision = analysis.get("decision") or {}
     event = decision.get("event") or {}
-    window = analysis.get("analysis_window") or {}
+    requested = analysis.get("analysis_window") or {}
+    window = decision.get("window") or requested
     audit = analysis.get("classical") or {}
     return {
         "schema": SCHEMA,
+        "engine": analysis.get("engine", "pillars"),
+        "requested_window": analysis.get("requested_window") or requested,
+        "question_hash": sha256(question), "reply_hash": sha256(reply),
+        "sources": analysis.get("source_audit", {}),
+        "display_label": analysis.get("display_label"),
+        "stage": analysis.get("reported_stage"),
+        "calibrated": audit.get("calibrated"), "calibration_state": analysis.get("calibration_state"),
+        "time_precision": (analysis.get("sensitivity") or {}).get("assumed_precision"),
+        "timing_checks": audit.get("timing_checks"),
         "domain": analysis.get("domain"),
         "rules_fired": rules_fired(analysis),
         "convergence": {"n_of_4": analysis.get("support_count"), "conflict": analysis.get("conflict_count"),
@@ -99,9 +114,20 @@ def verify(reg, record=None) -> bool:
         payload = json.loads(reg.payload_json)
     except (TypeError, ValueError):
         return False
-    if sha256(payload) != reg.payload_sha256:
+    if not isinstance(payload, dict) or sha256(payload) != reg.payload_sha256:
         return False
     if record is not None:
+        if payload.get("schema") == 2 and hasattr(record, "protocol"):
+            if (getattr(record, "snapshot_json", None) and payload.get("protocol")):
+                try:
+                    reply = json.loads(record.snapshot_json)["reply"]
+                except (KeyError, TypeError, ValueError):
+                    return False
+                if sha256(reply) != payload.get("reply_hash") or sha256(record.question) != payload.get("question_hash"):
+                    return False
+            if (record.protocol != payload.get("protocol") or record.forecast != payload.get("disposition")
+                    or record.success_criteria != payload.get("success_criteria")):
+                return False
         w = payload.get("window") or {}
         if (str(record.window_start) != w.get("start") or str(record.window_end) != w.get("end")
                 or record.event_type != (payload.get("event") or {}).get("event_type")):

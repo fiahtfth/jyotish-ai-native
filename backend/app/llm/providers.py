@@ -480,7 +480,7 @@ class PalmRetake(RuntimeError):
     """The supplied views cannot support a reading."""
 
 
-def _palm_result(response, keys, failure_message, empty_message, *, retake_message=None):
+def _palm_result(response, keys, failure_message, empty_message, *, retake_message=None, views=None):
     from ..chat.quality import fatalistic, issues
 
     try:
@@ -500,7 +500,11 @@ def _palm_result(response, keys, failure_message, empty_message, *, retake_messa
         raise RuntimeError("I couldn’t verify this reading. Please try again.")
     if issues("", reading) or not any(sections[key] for key in keys if key != "summary"):
         raise RuntimeError(failure_message)
-    return {"reading": reading, "sections": sections}
+    output = {"reading": reading, "sections": sections}
+    if views and "observations" in result:
+        from ..astro.palm_library import observations
+        output["observations"] = observations(result["observations"], views)
+    return output
 
 
 def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
@@ -579,6 +583,12 @@ event dates or predictions, or infer anything from an uncertain feature."""
                + ", ".join(SECTION_KEYS) + " and reading. Each section should be a short paragraph. "
                'Use "" for unseen features. Include each clearly visible minor line in minor_lines. '
                "The reading is the full narrative including hand shape when visible and the interpretive caveat.")
+    prompt += (" Also include observations, an object keyed by visible section except summary. "
+               "Each entry must have feature (visible shape only, under 160 characters), "
+               "views (array using only supplied full, centre, edge), visibility (clear/unclear/hidden), "
+               "polarity of interpretation (positive/negative/mixed/neutral), confidence (high/medium/low), "
+               "agreement (single for one view, consistent or conflicting across multiple views). "
+               "Do not infer a trait from conflicting or unclear evidence.")
     parts = []
 
     def add_view(label, data, content_type):
@@ -610,7 +620,7 @@ event dates or predictions, or infer anything from an uncertain feature."""
         "hinglish": "Ek hi haath ki clear photos lein. Pehli photo mein fingertips se wrist tak dikhayein. Koi charge nahi laga.",
     }.get(language, "Use clear photos of the same hand. Show fingertips to wrist in the first photo. No charge was made.")
     return _palm_result(r, SECTION_KEYS, "The palm reading was incomplete. Please try a clearer photo.",
-                        "No palm reading was returned. Try a clearer palm photograph.", retake_message=retake)
+                        "No palm reading was returned. Try a clearer palm photograph.", retake_message=retake, views=("full", *(details or {})))
 
 
 def palm_compatibility(name_a: str, analysis_a: dict, name_b: str, analysis_b: dict,

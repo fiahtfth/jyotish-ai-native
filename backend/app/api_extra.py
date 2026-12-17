@@ -393,6 +393,12 @@ def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: st
               "cv_status": quality.get("status", "unavailable"),
               "summary": sections.get("summary", ""),
               "sections": sections}
+    for key in ("observations", "photo_stats"):
+        if key in result:
+            record[key] = result[key]
+    from .astro.palm_library import repeatability
+    if repeated := repeatability(profile.palm_analysis, record):
+        record["repeatability"] = repeated
     profile.palm_analysis = json.dumps(record, ensure_ascii=False)
     conv = _main()._profile_conversation(db, profile)
     photos = "a photo" if photo_count == 1 else f"{photo_count} photos"
@@ -523,12 +529,14 @@ def palmistry_reading(image: list[UploadFile] = File(...),
     palm_controls.reserve_completed_scan(db, profile, revision)
     if profile.relation != "self" and not profile.permission_confirmed_at:
         raise HTTPException(409, "Confirm permission for this birth profile.")
+    from .astro.palm_library import photo_stats
+    result["photo_stats"] = {view: photo_stats(data) for view, data in zip(labels, photos)}
     # Compare only after vision has finished. Never save this synthesis as a palm feature.
     if chart:
         domain = orchestrator.detect_domain(focus) or "direction"
         comparison = concurrence.for_profile(
             profile, {"planets": chart["placements"]}, domain,
-            record={"sections": result["sections"], "cv_status": quality.get("status")})
+            record={**result, "cv_status": quality.get("status")})
         lang = {"hi": 1, "hinglish": 2, "en": 0}.get(language, forecast_reply.language_index(focus))
         connection = concurrence.personal_detail(comparison, lang, require_palm=True)
         if connection:
@@ -926,7 +934,7 @@ _MINOR_EXCLUDED_TOPICS = ("marriage", "relationship", "children")
 def _personal_fit(p: BirthProfile) -> Optional[str]:
     # The core-engine chart check (dated milestones run backward) takes
     # precedence; the older calibration outcome is the fallback.
-    return p.personal_fit or _FIT.get(p.calibration_state or "")
+    return _FIT.get(p.calibration_state or "")
 
 
 @router.get("/api/core/topics")

@@ -496,67 +496,57 @@ _FIT_DOMAIN_TOPIC = {
 
 def chart_check(facts, birth: BirthInput, events: list,
                 today: date | None = None) -> dict:
-    """One chart check: do the user's dated events sit inside what the core
-    method would have indicated? `events` are {domain, year, month?} dicts.
-
-    An event is 'explained' when the topic's natal promise is at least
-    moderate AND a linked antardasha was running at the event AND a
-    Saturn+Jupiter double transit touched the topic within ±6 months.
-    A linked period alone is 'partially explained'; anything else is a miss.
-
-    Returns {"fit": "good"|"partial"|"poor"|None, "checked": n, "events": [...]}.
-    fit is None when fewer than two usable events exist."""
+    """Descriptive retrospective check. No rectification or timing authority."""
     from . import core
-
-    usable = []
+    today = today or date.today()
+    born = date(birth.year, birth.month, birth.day)
+    months = {}
     for e in events:
-        dom, year = e.get("domain"), e.get("year")
-        topic_id = _FIT_DOMAIN_TOPIC.get(dom or "")
-        if topic_id and year:
-            usable.append((e, topic_id))
-    if len(usable) < 2:
-        return {"fit": None, "checked": 0, "events": []}
+        topic = _FIT_DOMAIN_TOPIC.get(e.get("domain"))
+        try:
+            m = date(int(e.get("year")), int(e.get("month")), 1)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if topic and born < m < today.replace(day=1):
+            months.setdefault(m, (topic, e["domain"]))
+
+    def matches(m, topic):
+        end = (m + timedelta(days=32)).replace(day=1)
+        periods = core.periods(facts, birth, topic, m, end - timedelta(days=1))
+        triggers = core.triggers(facts, birth, topic, m, end - timedelta(days=1))
+        links = [p for p in periods if p["link"] in ("strong", "medium")]
+        aligned = any(max(p["start"], t["start"], str(m)) < min(p["end"], t["end"], str(end))
+                      for p in links for t in triggers if t.get("from_lagna") or t.get("from_moon"))
+        return bool(links), aligned
 
     results = []
-    for e, topic_id in usable:
-        year, month = int(e["year"]), int(e.get("month") or 6)
-        center = date(year, min(max(month, 1), 12), 15)
-        lo = center - timedelta(days=183)
-        hi = center + timedelta(days=183)
-        pr = core.promise(facts, topic_id)
-        promise_ok = pr["grade"] in ("strong", "moderate")
+    for m in sorted(months)[-8:]:
+        topic, domain = months[m]
+        controls = [m.replace(year=m.year-i) for i in (1, 2, 3)
+                    if m.year-i > born.year and m.replace(year=m.year-i) not in months]
         try:
-            pers = core.periods(facts, birth, topic_id, lo, hi)
+            grade = core.promise(facts, topic)["grade"]
+            linked, aligned = matches(m, topic)
+            supported = grade in ("strong", "moderate")
+            matched = supported and aligned
+            count = sum(supported and matches(c, topic)[1] for c in controls)
         except Exception:
-            pers = []
-        try:
-            trig = core.triggers(facts, birth, topic_id, lo, hi)
-        except Exception:
-            trig = []
-        linked = any(p.get("link") in ("strong", "medium") for p in pers)
-        triggered = any(t.get("from_lagna") or t.get("from_moon") for t in trig)
-        if promise_ok and linked and triggered:
-            outcome = "explained"
-        elif linked:
-            outcome = "partially_explained"
-        else:
-            outcome = "not_explained"
-        results.append({"domain": e.get("domain"), "topic": topic_id,
-                        "year": year, "month": e.get("month"),
-                        "promise": pr["grade"], "period_link": linked,
-                        "double_transit": triggered, "outcome": outcome})
-
+            return {"fit": None, "checked": 0, "events": [], "explained": 0, "unavailable": True}
+        results.append(dict(domain=domain, topic=topic, year=m.year, month=m.month, promise=grade,
+                            period_link=linked, double_transit=aligned, controls=len(controls),
+                            control_matches=count, outcome="explained" if matched else
+                            "partially_explained" if linked else "not_explained"))
+    n = len(results)
     full = sum(r["outcome"] == "explained" for r in results)
     partial = sum(r["outcome"] == "partially_explained" for r in results)
-    n = len(results)
-    if full * 2 >= n:
-        fit = "good"
-    elif (full + partial) * 2 >= n:
-        fit = "partial"
-    else:
-        fit = "poor"
-    return {"fit": fit, "checked": n, "explained": full, "partial": partial,
-            "events": results}
+    fit = None
+    if n >= 3 and len({r["domain"] for r in results}) >= 3 and all(r["controls"] >= 2 for r in results):
+        holdout = results[-1]
+        clean = sum(r["outcome"] == "explained" and not r["control_matches"] for r in results[:-1])
+        fit = "partial" if full or partial else "poor"
+        if clean * 3 >= (n-1)*2 and holdout["outcome"] == "explained" and not holdout["control_matches"]:
+            fit = "good"
+    return dict(fit=fit, checked=n, explained=full, partial=partial, events=results)
 
 
 def update_personal_fit(db, profile, facts, birth: BirthInput) -> str | None:
@@ -566,7 +556,7 @@ def update_personal_fit(db, profile, facts, birth: BirthInput) -> str | None:
     events = [{"domain": m.domain, "year": m.year, "month": m.month}
               for m in (profile.milestones or []) if m.domain and m.year]
     result = chart_check(facts, birth, events)
-    if result["fit"] is not None:
+    if profile.personal_fit != result["fit"]:
         profile.personal_fit = result["fit"]
         db.flush()
     return result["fit"]

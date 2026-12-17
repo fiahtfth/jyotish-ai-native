@@ -3,7 +3,7 @@ import re
 import math
 from datetime import date
 
-VERSION = "2026-11-21.1"
+VERSION = "2026-12-17.2"
 # These definitions are prospective scoring targets, not generated event promises.
 EVENTS = [
     ("career", r"first (?:ever )?job|pehli naukri|पहली नौकरी", "first_job", "The first paid job begins"),
@@ -11,8 +11,8 @@ EVENTS = [
     ("career", r"(?:get into|start|begin|enter|take up) (?:teaching|mentoring)|become a (?:teacher|mentor)", "teaching_role", "A teaching or mentoring position begins"),
     ("career", r"become (?:a )?(?:team lead|manager)|start leading a team", "leadership_role", "A role with direct reports begins"),
     ("career", r"promot|move up (?:at work|the ladder)|higher role|पदोन्नति", "promotion", "A formal promotion to a higher role takes effect"),
-    ("career", r"job (?:change|switch)|chang(?:e|ing).{0,15}jobs?|switch.{0,15}(?:jobs?|companies|employers?)|different employer|(?:new role|new job) at (?:a different|another) company|leave my (?:job|company)|naukri badal", "job_change", "A new job with a different employer begins"),
-    ("career", r"offer|get.{0,12}job|find.{0,12}job|naukri.{0,15}(?:lag|mil)|नौकरी.{0,15}(?:लग|मिल)", "job_offer", "A formal job offer is received"),
+    ("career", r"job (?:change|switch)|chang(?:e|ing).{0,15}jobs?|switch.{0,15}(?:jobs?|companies|employers?)|different employer|(?:new role|new job) at (?:a different|another) company|leave my (?:job|company)|naukri badal|नौकरी बदल|नई कंपनी|nayi company join|joining date|start (?:my )?new job", "job_change", "A new job with a different employer begins"),
+    ("career", r"\boffer\b|लिखित प्रस्ताव|ऑफर|get.{0,12}job|find.{0,12}job|naukri.{0,15}(?:lag|mil)|नौकरी.{0,15}(?:लग|मिल)", "job_offer", "A formal job offer is received"),
     ("career", r"start.{0,15}business|launch.{0,15}business", "business_launch", "The stated business starts trading"),
     ("relationship", r"engag|sagai|सगाई", "engagement", "A mutually agreed formal engagement occurs"),
     ("relationship", r"meet (?:my |a )?(?:future |life )?(?:partner|wife|husband|spouse)|जीवनसाथी.{0,15}मिल", "meet_partner", "A first meeting with a subsequently confirmed romantic partner occurs"),
@@ -127,15 +127,36 @@ def decide(question, analysis, event=None, *, as_of=None):
             "note": "Rule-based indication, not a measured probability or guarantee."}
 
 
+def observation_key(r):
+    return (r.get("profile_id"), r.get("protocol"), r.get("event_type"), r["success_criteria"],
+            str(r["window_start"]), str(r.get("window_end")))
+
+
+def consistent(r):
+    if r.get("require_date") and r.get("outcome"):
+        reported = str(r.get("outcome_at") or "")[:10]
+        if reported <= str(r.get("window_end"))[:10] or str(r.get("event_date") or "")[:10] > reported:
+            return False
+    if not r.get("verified", True):
+        return False
+    when = r.get("event_date")
+    if r.get("outcome") in ("happened", "outside_window"):
+        if not when:
+            return not r.get("require_date")
+        inside = str(r["window_start"])[:10] <= str(when)[:10] <= str(r["window_end"])[:10]
+        return inside == (r["outcome"] == "happened")
+    return not when
+
+
 def prospective_rows(rows):
     candidates = [r for r in rows if r.get("forecast") in ("event_indicated", "no_event_indicated")
-                 and r.get("protocol") and r.get("success_criteria")
+                 and r.get("protocol") and r.get("success_criteria") and consistent(r)
                  and r.get("created_at") and r.get("window_start")
                  and str(r["created_at"])[:10] < str(r["window_start"])[:10]]
     # Repeated wording of the same event/window must not multiply its score.
     qualified, seen = [], set()
     for r in sorted(candidates, key=lambda row: str(row["created_at"])):
-        key = (r.get("profile_id"), r.get("event_type"), r["success_criteria"], str(r["window_start"]), str(r.get("window_end")))
+        key = observation_key(r)
         if key not in seen:
             qualified.append(r)
             seen.add(key)

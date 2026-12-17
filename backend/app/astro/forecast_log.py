@@ -27,7 +27,7 @@ def comparison(facts, card):
     return {"chart": v, "status": "support" if ok else "no_support", "contacts": sorted(set(factors))}
 
 
-def record(db, profile, birth, facts, card, domain, event, question, reply, today):
+def record(db, profile, birth, facts, card, domain, event, question, reply, today, *, stage=None):
     if (not profile.predictions_allowed or card.tense != "future" or not card.range
             or not isinstance(event, dict) or not event.get("definition")):
         return
@@ -58,15 +58,18 @@ def record(db, profile, birth, facts, card, domain, event, question, reply, toda
                 "lords": card.details.get("selected_lords", []),
                 "transits": card.details.get("window_evidence", []),
                 "shadow": comparison(facts, card) if issued else {"status": "unavailable"}}
-    analysis = {"domain": domain, "decision": decision, "analysis_window": bounds,
+    analysis = {"domain": domain, "decision": decision, "analysis_window": bounds, "engine": "core",
+                "reported_stage": stage, "source_audit": {"core": True},
+                "calibration_state": getattr(profile, "calibration_state", None),
+                "requested_window": {"start": card.range["start"],
+                                     "end": str(date.fromisoformat(card.range["end"]) - timedelta(days=1))},
+                "display_label": card.confidence, "sensitivity": {"assumed_precision": birth.birth_time_precision},
                 "classical": {"promise": card.details["promise"]["grade"]}, "core": evidence}
-    payload = preregistration.build(analysis, question=question, settings_dict=birth.settings.fingerprint_dict(),
+    payload = preregistration.build(analysis, question=question, reply=reply, settings_dict=birth.settings.fingerprint_dict(),
                                     calc_fingerprint=fingerprint, protocol=event_topics.VERSION)
     payload["core"] = evidence
     payload["core_rule_hash"] = preregistration.sha256(core.topic(card.topic))
     payload["rule_pack"]["version"] = event_topics.VERSION
-    payload["question_hash"] = preregistration.sha256(question)
-    payload["reply_hash"] = preregistration.sha256(reply)
     rec = PredictionRecord(profile_id=profile.id, domain=domain, question=question, window_start=lo,
                            window_end=hi, protocol=event_topics.VERSION, forecast=disposition,
                            event_type=event["event_type"], success_criteria=criteria,

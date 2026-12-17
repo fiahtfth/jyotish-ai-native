@@ -944,7 +944,7 @@ def test_init_db_fresh_sqlite_reaches_head(tmp_path):
     assert {"users", "auth_tokens", "prediction_records", "alembic_version"} <= set(insp.get_table_names())
     assert "email_verified" in {c["name"] for c in insp.get_columns("users")}
     with eng.connect() as c:
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
 
 
 def test_init_db_upgrades_pre_alembic_database(tmp_path):
@@ -981,7 +981,7 @@ def test_init_db_upgrades_pre_alembic_database(tmp_path):
     with eng.connect() as c:
         row = c.exec_driver_sql("select token_nonce, email_verified from users").one()
         assert row[0] and not row[1]          # nonce backfilled, unverified
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
 
 
 # ---------- 8. Streaming chat ----------
@@ -1726,7 +1726,7 @@ def test_migration_0006_preserves_data_and_allows_many_profiles(tmp_path):
         assert c.exec_driver_sql("select profile_id from calibration_events").scalar() == 7
         # a second profile for the same user is now legal
         c.exec_driver_sql("INSERT INTO birth_profiles (id, user_id, relation) VALUES (10, 1, 'mother')")
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0026"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
         assert c.exec_driver_sql("select calc_preset from birth_profiles where id = 7").scalar() == "legacy_tropical"
     D.init_db(eng)       # idempotent
 
@@ -2042,11 +2042,25 @@ def test_frozen_prediction_and_dated_outcomes_are_owned_and_window_checked():
     assert original['snapshot']['analysis']['decision']['disposition'] == original['forecast']
     # Isolate reporting behavior using an explicit issued-forecast fixture.
     from app.db import SessionLocal, PredictionRecord
-    db = SessionLocal()   # bulk UPDATE: bypasses the ORM pre-registration guard (fixture only)
-    db.query(PredictionRecord).filter_by(id=original['id']).update(
-        {'forecast': 'event_indicated', 'created_at': datetime(2020,1,1),
-         'window_start': date(2020,2,1), 'window_end': date(2020,2,28)})
-    db.commit(); db.close()
+    import json
+    from app.astro import preregistration as pr
+    db = SessionLocal()
+    old = db.get(PredictionRecord, original["id"])
+    analysis = original["snapshot"]["analysis"]
+    bounds = {"start": "2020-02-01", "end": "2020-02-28"}
+    analysis["decision"].update(disposition="event_indicated", window=bounds)
+    snapshot = dict(original["snapshot"], analysis=analysis)
+    rec = PredictionRecord(profile_id=old.profile_id, domain=old.domain, question=old.question,
+        forecast="event_indicated", protocol=old.protocol, event_type=old.event_type,
+        success_criteria=old.success_criteria, convergence=old.convergence,
+        created_at=datetime(2020,1,1), window_start=date(2020,2,1), window_end=date(2020,2,28),
+        snapshot_json=json.dumps(snapshot))
+    rec.registration = pr.make_registration(pr.build(analysis, protocol=rec.protocol, now=rec.created_at,
+                                                       reply=snapshot["reply"], question=rec.question))
+    db.add(rec)
+    db.commit()
+    original = dict(original, id=rec.id, snapshot=snapshot)
+    db.close()
     endpoint = f"/api/predictions/{original['id']}/outcome"
     other = register_and_profile()
     assert client.post(endpoint, json={'outcome':'happened','event_date':'2020-02-15'},headers=other).status_code == 404
@@ -2055,12 +2069,9 @@ def test_frozen_prediction_and_dated_outcomes_are_owned_and_window_checked():
     assert out.json()['outcome'] == 'outside_window'
     data = client.get('/api/predictions',headers=h).json()
     assert data['scorecard']['misses'] == 1 and data['scorecard']['hits'] == 0
-    assert data['predictions'][0]['snapshot'] == original['snapshot']
-    client.post(endpoint,json={'outcome':'partly'},headers=h)
-    data = client.get('/api/predictions',headers=h).json()
-    assert data['scorecard']['scored'] == 0 and data['scorecard']['partial'] == 1
-    client.post(endpoint,json={'outcome':'happened','event_date':'2020-02-15'},headers=h)
-    assert client.get('/api/predictions',headers=h).json()['scorecard']['hits'] == 1
+    assert next(p for p in data["predictions"] if p["id"] == rec.id)["snapshot"] == original["snapshot"]
+    assert client.post(endpoint,json={"outcome":"partly"},headers=h).status_code == 409
+    assert client.get("/api/predictions",headers=h).json()["scorecard"]["misses"] == 1
     db=SessionLocal();db.query(PredictionRecord).filter_by(id=original['id']).update({'window_end':date.today()+timedelta(days=10)});db.commit();db.close()
     assert client.post(endpoint,json={'outcome':'did_not'},headers=h).status_code == 409
 

@@ -110,6 +110,7 @@ def test_shadbala_matches_pyjhora(cs, m):
 @pytest.mark.parametrize("cs", FRAMES, ids=FRAME_IDS)
 @HYP
 @example(LAGNA_FLIP_EXAMPLE)
+@example((2091, 10, 26, 2.3490006327133313, 2.359375, 0.0, -5.0))
 @given(moments)
 def test_components_match_pyjhora(cs, m):
     jd, place, jp = _case(m, cs)
@@ -317,11 +318,13 @@ def test_parity_cases_actually_ran():
     assert flips <= 0.05 * sum(ran for ran, _ in STATS.values()), flips      # a rare boundary case only
 
 
-def test_true_citra_lagna_flip_is_the_only_difference():
+def test_true_citra_lagna_flip_is_the_only_difference(monkeypatch):
     """The pinned failing case: the Lagna is 29.995 deg Aries natively and 0.0008 deg Taurus in
     PyJHora; every planet agrees, and giving the native code PyJHora's Lagna reproduces PyJHora's
     Sthana row exactly. The parity tests skip such cases (TRUE_CITRA only)."""
     cs = CalcSettings(ayanamsa="TRUE_CITRA", center="topocentric")
+    from app.astro import legacy
+    monkeypatch.setattr(legacy, "TRUEPOS_LAGNA", False)  # exercise the production ascendant
     jd, place, jp = _case(LAGNA_FLIP_EXAMPLE, cs)
     with calc_lock:
         apply(cs)

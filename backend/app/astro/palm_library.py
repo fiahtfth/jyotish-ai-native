@@ -6,10 +6,12 @@ import re
 _UNCLEAR = re.compile(
     r"\b(?:faint\w*|unclear|blurr?\w*|indistinct|obscur\w*|unreadable|invisible|unreliable|"
     r"unknown|unsure|uncertain|uncertainty|possibly|maybe|could|may|might|weak|poor|barely|"
+    r"struggl\w*|difficult\w*|challeng\w*|inconsistent|conflict\w*|contradict\w*|absent|limited|"
+    r"avoid\w*|unable|uncomfortable|trouble|dikkat|mushkil|kami|kamjor|pareshani|"
     r"no|not|never|without|little|lack\w*|cannot|can['’]t|\w+n['’]t|"
     r"(?:hard|difficult|impossible) to (?:trace|see|read|discern)|"
     r"dhundhl\w*|aspasht|nahi[n]?|shayad|kamzor)\b|"
-    r"अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
+    r"संघर्ष|दिक्कत|कठिन|मुश्किल|परेशानी|अभाव|विरोध|अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
 SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "minor_lines", "mounts", "summary")
 
 
@@ -27,10 +29,70 @@ def approved(sections, status=None):
     return kept
 
 
+def observations(raw, views):
+    """Admit only structured values for views actually supplied. Fail closed per line."""
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key in SECTION_KEYS[:-1]:
+        item = raw.get(key)
+        if not isinstance(item, dict):
+            continue
+        seen = item.get("views")
+        feature = item.get("feature")
+        if (not isinstance(seen, list) or not seen or len(seen) > 3
+                or not all(isinstance(v, str) and v in views for v in seen)
+                or not isinstance(feature, str) or not feature.strip() or len(feature) > 160
+                or item.get("polarity") not in ("positive", "negative", "neutral", "mixed")
+                or item.get("visibility") not in ("clear", "unclear", "hidden")
+                or item.get("confidence") not in ("low", "medium", "high")
+                or item.get("agreement") not in ("consistent", "conflicting", "single")):
+            continue
+        result[key] = {k: item[k] for k in ("feature", "visibility", "confidence", "polarity", "agreement")}
+        result[key]["views"] = sorted(set(seen))
+    return result
+
+
+def photo_stats(data):
+    from io import BytesIO
+    from PIL import Image, ImageFilter, ImageStat
+    with Image.open(BytesIO(data)) as src:
+        gray = src.convert("L")
+        gray.thumbnail((384, 384))
+        return {"brightness": round(ImageStat.Stat(gray).mean[0], 1),
+                "edge_contrast": round(ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0], 1)}
+
+
+def repeatability(previous, current):
+    """Compare same-hand recaptures without retaining old observations or images."""
+    try:
+        prior = json.loads(previous or "{}")
+    except (TypeError, ValueError):
+        return None
+    if (not isinstance(prior, dict) or current.get("hand") not in ("left", "right")
+            or prior.get("hand") != current["hand"]):
+        return None
+    old, new = [observations(r.get("observations"), ("full", "centre", "edge")) for r in (prior, current)]
+    common = old.keys() & new.keys()
+    if not common:
+        return None
+    clear = [k for k in common if old[k]["visibility"] == new[k]["visibility"] == "clear"]
+    return {"comparable": len(common), "clear_both": len(clear),
+            "same_polarity": sum(old[k]["polarity"] == new[k]["polarity"] for k in clear),
+            "same_description": sum(old[k]["feature"].strip().casefold() ==
+                                    new[k]["feature"].strip().casefold() for k in clear)}
+
+
 def clean_record(record):
     if not isinstance(record, dict):
         return {}
     sections = approved(record.get("sections"), record.get("cv_status"))
+    if "observations" in record:
+        items = observations(record["observations"], ("full", "centre", "edge"))
+        sections = {key: sections[key] for key, obs in items.items() if key in sections
+                    and obs["polarity"] == "positive" and obs["confidence"] == "high"
+                    and obs["visibility"] == "clear" and not _UNCLEAR.search(obs["feature"])
+                    and obs["agreement"] == ("single" if len(obs["views"]) == 1 else "consistent")}
     if not sections:
         return {}
     metadata = {k: record[k] for k in ("hand", "analyzed_at", "cv_status") if isinstance(record.get(k), str)}

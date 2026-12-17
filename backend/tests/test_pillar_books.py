@@ -152,3 +152,18 @@ def test_saved_palm_refines_issued_event_without_retiming(library, monkeypatch, 
     assert analysis["decision"]["window"]["start"] == "2027-03-03"
     assert out["content"] == prediction.issued_reading(analysis) + ("\n\n" + line if with_books else "")
     assert bool(out["meta"].get("book_context_used")) == with_books
+
+
+def test_offer_concepts_and_unverified_placement(library):
+    with closing(sqlite3.connect(books.INDEX)) as db:
+        db.execute("DELETE FROM passages")
+        for i, passage in enumerate(["Saturn in the 8th house career dasha appointment letter",
+                                     "Denial of appointment in Saturn dasha", "नियुक्ति और दशा"]):
+            db.execute("INSERT INTO passages VALUES (?, ?, ?, ?)",
+                       (f"private-{i}.pdf", i, passage, books.normalise(passage)))
+        db.commit()
+    analysis = {"domain":"career", "decision":{"event":{"event_type":"job_offer"}},
+                "pillars":{"parashari":"support"}, "calculation_evidence_ids":["parashari: Saturn dasha"]}
+    result = books.prompt_context(analysis)
+    assert "नियुक्ति" in result and "8th" not in result and "Denial" not in result
+    assert len(result.refs) == 1 and result.refs[0]["hash"] not in result

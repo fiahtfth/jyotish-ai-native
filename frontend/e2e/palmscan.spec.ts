@@ -16,6 +16,9 @@ const me = {
 test.beforeEach(async ({ page, context }) => {
   await context.grantPermissions(["camera"], { origin: `http://127.0.0.1:${process.env.E2E_PORT || 8001}` });
   await page.addInitScript(() => localStorage.setItem("jyotish_token", "test-token"));
+  await page.route("**/api/offer-study/7", route => route.fulfill({ json: {
+    eligible: true, enrolled: false, followups: false, due: false,
+  } }));
   await page.route("**/api/auth/me", route => route.fulfill({ json: me }));
   await page.route("**/api/chat/history**", route => route.fulfill({ json: [
     { id: 1, role: "assistant", content: "Welcome", kind: "text", meta: {}, created_at: "2026-12-16T12:00:00" },

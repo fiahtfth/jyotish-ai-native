@@ -132,6 +132,7 @@ class BirthProfile(Base):
                                  cascade="all, delete-orphan")
     calibrations = relationship("CalibrationEvent", back_populates="profile",
                                 cascade="all, delete-orphan")
+    trials = relationship("ForecastTrial", cascade="all, delete-orphan")
     predictions = relationship("PredictionRecord", cascade="all, delete-orphan",
                                order_by="PredictionRecord.id")
     milestones = relationship("UserMilestone", cascade="all, delete-orphan",
@@ -392,3 +393,25 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+class ForecastTrial(Base):
+    __tablename__ = "forecast_trials"
+    __table_args__ = (UniqueConstraint("user_id", "event_type", name="uq_trial_user_event"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    profile_id = Column(Integer, ForeignKey("birth_profiles.id", ondelete="CASCADE"), nullable=False)
+    event_type = Column(String(32), nullable=False)
+    registered_at = Column(DateTime, nullable=False, default=_utcnow)
+    payload_json = Column(Text, nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    outcome = Column(String(24))
+    event_date = Column(Date)
+    outcome_at = Column(DateTime)
+
+
+@event.listens_for(ForecastTrial, "before_update")
+def _protect_trial(mapper, connection, target):
+    if any(inspect(target).attrs[k].history.has_changes() for k in
+           ("profile_id", "user_id", "registered_at", "event_type", "payload_json", "payload_sha256")):
+        raise ValueError("Study registration is frozen")

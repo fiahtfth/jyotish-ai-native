@@ -74,6 +74,10 @@ export default function Privacy() {
         <p>To write a reply, your date and place of birth (and current city, if set), a summary of your chart, derived numerology results where relevant, and the text of your recent chat messages are sent to Google (Gemini), Groq and/or OpenRouter, depending on which are configured. When you scan your palm, Google (Gemini) receives the photos together with your palm question and any available line measurements and overlay. The app compares the reading with other available information from your profile. Later replies may use the written palm observations for that profile without sending the photos again. These providers may process data on servers outside India. We send what is needed for the reply and do not send your email or password.</p>
         <p>You can withdraw consent for AI processing at any time without deleting your account. Chat then gives computed chart facts only, and nothing is sent to these providers.</p>
         <AiConsent />
+        <p>The optional 90-day job offer study compares chart methods with job search stage. If you join,
+          we link your stage, optional interview date, calculated signals, time precision, study period and
+          check-in to your profile. Study calculations run on our server. We report results in aggregate.
+          Withdraw and delete your study record under Preferences at any time.</p>
 
         <h2 className="text-xl font-semibold">{t("privStorage")}</h2>
         <p>Data is stored in our database (hosting region: {HOSTING}) for as long as your account exists. Deleting your account removes your account, birth details, conversations and credit records right away. Backups and logs are kept for a limited period after deletion: {BACKUPS}. Data held by AI providers is governed by their own terms.</p>

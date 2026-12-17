@@ -241,7 +241,13 @@ def _planet_positions(jd_utc, place, cs):
 
 
 def _rasi_positions(jd_utc, place, cs):
-    lon = swe.houses_ex(jd_utc, place.latitude, place.longitude, b"W", swe.FLG_SIDEREAL)[1][0]
+    from . import legacy
+    # The reference implementation includes TRUEPOS in its Lagna calculation.
+    # The small Citra shift can decide a legacy Mercury/Lagna proximity tie.
+    flags = swe.FLG_SIDEREAL
+    if legacy.TRUEPOS_LAGNA and cs.ayanamsa == "TRUE_CITRA":
+        flags |= swe.FLG_TRUEPOS
+    lon = swe.houses_ex(jd_utc, place.latitude, place.longitude, b"W", flags)[1][0]
     sign, degree = divmod(lon % 360, 30)
     planets, flags, retro = _planet_positions(jd_utc, place, cs)
     return [["L", (int(sign), degree)], *planets], flags, retro

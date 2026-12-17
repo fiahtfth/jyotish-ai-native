@@ -1,4 +1,5 @@
 "use client";
+import { useOfferStudy } from "@/components/OfferStudy";
 import { ReadingFeedback } from "@/components/ReadingFeedback";
 import ReadingWelcome from "@/components/ReadingWelcome";
 import LanguagePicker from "@/components/LanguagePicker";
@@ -210,6 +211,7 @@ export default function Chat() {
 
   const active = me?.profiles?.find(p => p.id === me.active_profile_id);
   const other = active && active.relation !== "self";
+  const study = useOfferStudy(active && !other && !adding && !me?.ai_terms_required ? active.id : undefined, busy);
   const relationship: Record<string, string> = lang === "hi"
     ? { spouse: "जीवनसाथी", mother: "माँ", father: "पिता", son: "बेटा", daughter: "बेटी",
         brother: "भाई", sister: "बहन", friend: "मित्र", other: "अन्य" } : {};
@@ -395,6 +397,7 @@ export default function Chat() {
                 {t("appearance")}<span className="text-accent">{dark ? t("dark") : t("light")}</span>
               </button>
               <LanguagePicker disabled={busy} />
+              {study.preferences}
             </div>
           </details>
           <details className="menu-group" name="account-group">
@@ -472,6 +475,8 @@ export default function Chat() {
                 )}
                 {!mine && m === msgs[msgs.length - 1] && (
                   <>
+                    {!!m.meta.followup?.id && m.meta.followup.options?.map(option => <button key={option} type="button"
+                      className={action} disabled={busy} onClick={() => send(option)}>{option}</button>)}
                     {!!m.meta.palm_capture_profile_id && m.meta.palm_capture_profile_id === me?.active_profile_id && (
                       <button type="button" className={action} disabled={palmDisabled}
                         onClick={() => palmTrigger.current?.click()}>{t("palmSharePhoto")}</button>
@@ -579,6 +584,7 @@ export default function Chat() {
             </div>
           </div>
         )}
+        {study.checkin}
         <div ref={endRef} />
       </main>
 

@@ -40,6 +40,20 @@ def reported_stage(event_type, user_messages):
         for clause in reversed(clauses):
             if clause.rstrip().endswith("?") or re.search(r"\b(?:if|might|maybe|suppose|example)\b", clause, re.I):
                 continue
+            if re.search(r"\b(?:agar|shayad|kya|possibly)\b|अगर|शायद|क्या", clause, re.I):
+                continue
+            if re.search(r"nahi|नहीं|\bnot\b|n't", clause, re.I) and not re.match(
+                    r"i (?:am not|don't have)|i'm not", clause, re.I):
+                return None
+            local = {
+                "interviewing": r"(?:mera|मेरा) (?:final |अंतिम )?(?:interview|इंटरव्यू) (?:scheduled|tay|तय|फिक्स)",
+                "applying": r"(?:main|मैं) (?:job|naukri|नौकरी).*?(?:apply kar|आवेदन कर)",
+                "review_scheduled": r"(?:mera|मेरा) (?:review|रिव्यू) (?:scheduled|tay|तय|फिक्स)",
+                "offer_received": r"(?:mujhe|मुझे) (?:written offer mila|लिखित प्रस्ताव मिला)",
+            }
+            for stage, pattern in local.items():
+                if stage in rules and re.match(pattern, clause.strip(), re.I):
+                    return stage
             for stage, pattern in rules.items():
                 if re.match(pattern, clause.strip(), re.I):
                     return stage

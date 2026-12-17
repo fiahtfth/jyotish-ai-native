@@ -182,7 +182,7 @@ def test_validation_prevents_person_and_future_outcome_leakage():
     rows=[row('happened',profile_id=1,window_start='2026-01-01',window_end='2026-02-01',created_at='2025-12-01',outcome_at='2026-02-05'),
           row('did_not',profile_id=2,window_start='2026-01-01',window_end='2026-02-01',created_at='2025-12-01',outcome_at='2026-02-05'),
           row('did_not',profile_id=3,window_start='2026-01-01',window_end='2026-02-01',created_at='2025-12-01',outcome_at='2028-02-05'),
-          row('happened',profile_id=2,created_at='2027-01-01',window_start='2027-01-02')]
+          row('happened',profile_id=2,created_at='2027-01-01',window_start='2027-01-02',window_end='2027-02-02')]
     r=evaluate_dataset(rows,cutoff='2027-01-01',holdout_profiles=[2],today=date(2027,3,1))
     assert r['development_rows'] == 1 and r['holdout_rows'] == 1
     assert r['by_domain']['career:promotion']['development_event_frequency'] == 1

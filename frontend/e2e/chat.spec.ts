@@ -313,3 +313,43 @@ test("choosing a reading prompt creates an editable draft only", async ({ page }
   await expect(page.getByRole("button", { name: question })).toHaveCount(0);
   expect(submissions).toEqual([]);
 });
+
+test("adult can opt into the private study and check in from chat for free", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route("**/api/auth/me", route => route.fulfill({ json: {
+    id: 1, email: "test@example.com", display_name: "Tester", has_profile: true, active_profile_id: 7,
+    profiles: [{ id: 7, relation: "self", display_name: "Tester" }], llm_consent: true, email_verified: true,
+  } }));
+  await page.route("**/api/chat/history**", route => route.fulfill({ json: [message(1, "assistant", "Welcome")] }));
+  let joined = false, completed = false, turns = 0;
+  await page.route("**/api/chat/stream", route => { turns++; return route.abort(); });
+  await page.route("**/api/offer-study/7", route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      expect(req.postDataJSON()).toEqual({ consent: true, stage: "applying" });
+      joined = true;
+    }
+    if (req.method() === "PUT") {
+      expect(req.postDataJSON()).toEqual({ outcome: "happened", event_date: "2027-02-02" });
+      completed = true;
+    }
+    return route.fulfill({ json: { eligible: true, enrolled: joined, due: joined && !completed,
+      start: "2027-01-01", end: "2027-03-31", completed, followups: false } });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByText("Preferences", { exact: true }).click();
+  await page.getByText("Job offer study · Optional").click();
+  const join = page.getByRole("button", { name: "Join for free" });
+  await expect(join).toBeDisabled();
+  await page.getByLabel("Current stage").selectOption("applying");
+  await page.getByLabel(/18 or older/).check();
+  await join.click();
+  await expect(page.getByText("Withdraw and delete study data")).toBeVisible();
+  await page.reload();
+  await page.getByLabel("First offer date if yes").fill("2027-02-02");
+  await page.getByRole("button", { name: "Save date" }).click();
+  await expect(page.getByText(/Free check-in/)).toHaveCount(0);
+  expect(completed).toBeTruthy();
+  expect(turns).toBe(0);
+});

@@ -369,9 +369,34 @@ def apply(analysis, facts, birth, domain, start, end, calibrated, prec, natal):
                                       for e in eclipses["eclipses"]]))
     qualified = {(s["start"], s["end"], s["sample"]) for s in audit["scores"]
                  if s["complete"] and s["count"] >= 3 and s["dasha_aligned"] and s["micro_aligned"]}
-    analysis["precision"]["timing_windows"] = [
-        w for w in candidates if (w["start"], w["end"], w.get("peak_date", w["start"])) in qualified and calibrated
-        and not audit["timing_sensitive"] and audit["promise"] in ("Strong", "Moderate")]
+    sens = analysis["sensitivity"]
+    stable = (birth.birth_time_precision == "exact" and sens.get("verdict_stable")
+              and sens.get("timing_stable") and not audit["timing_sensitive"]
+              and audit["promise"] in ("Strong", "Moderate"))
+    selected = [w for w in candidates if stable and
+                (w["start"], w["end"], w.get("peak_date", w["start"])) in qualified]
+    checks = audit["timing_checks"] = {"candidates": len(candidates), "stable_exact": bool(stable),
+                                        "qualified": len(selected), "offsets": []}
+    # Recheck the selected peak at both offsets. Keep unverified Lagna layers off.
+    if selected:
+        from . import sensitivity, calibration
+        from .engine import engine
+        for offset in sensitivity.OFFSETS["exact"]:
+            if not offset or not selected:
+                continue
+            try:
+                shifted = calibration._shifted(birth, offset)
+                alt = evaluate(engine.compute(shifted), shifted, domain, start, end, selected, calibrated)
+                passed = {(s["start"], s["end"], s["sample"]) for s in alt["scores"]
+                          if s["complete"] and s["count"] >= 3 and s["dasha_aligned"] and s["micro_aligned"]}
+                selected = [w for w in selected if not alt["timing_sensitive"]
+                            and alt["promise"] in ("Strong", "Moderate") and
+                            (w["start"], w["end"], w.get("peak_date", w["start"])) in passed]
+            except Exception:
+                log.exception("Could not verify timing at offset %s", offset)
+                selected = []
+            checks["offsets"].append({"minutes": offset, "remaining": len(selected)})
+    analysis["precision"]["timing_windows"] = selected
 
 
 def markdown(audit):

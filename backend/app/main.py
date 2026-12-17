@@ -1091,9 +1091,11 @@ def set_prediction_followups(body: PredictionFollowupsIn, user: User = Depends(c
 def record_prediction_outcome(prediction_id: int, body: PredictionOutcomeIn,
                               user: User = Depends(current_user), db: Session = Depends(get_db)):
     rec = (db.query(PredictionRecord).join(BirthProfile)
-           .filter(PredictionRecord.id == prediction_id, BirthProfile.user_id == user.id).first())
+           .filter(PredictionRecord.id == prediction_id, BirthProfile.user_id == user.id).with_for_update().first())
     if rec is None:
         raise HTTPException(404, "prediction not found")
+    if rec.outcome is not None:
+        raise HTTPException(409, "An outcome is already recorded.")
     if rec.forecast != "event_indicated":
         raise HTTPException(409, "Only issued event forecasts can be scored.")
     today = _now().date()
@@ -1106,7 +1108,7 @@ def record_prediction_outcome(prediction_id: int, body: PredictionOutcomeIn,
         if outcome not in ("happened", "outside_window"):
             raise HTTPException(422, "Only happened/outside-window outcomes take an event date.")
         outcome = "happened" if rec.window_start <= body.event_date <= rec.window_end else "outside_window"
-    elif outcome == "happened":
+    elif outcome in ("happened", "outside_window"):
         raise HTTPException(422, "Please provide the event date so its timing can be checked.")
     rec.outcome, rec.outcome_at, rec.event_date = outcome, _now(), body.event_date
     db.commit()
@@ -1116,7 +1118,10 @@ def record_prediction_outcome(prediction_id: int, body: PredictionOutcomeIn,
 def _prediction_rows(db: Session, profile_ids: list[int]) -> list[dict]:
     if not profile_ids:
         return []
+    from .astro import preregistration
+    from sqlalchemy.orm import selectinload
     return [{
+        "verified": bool(r.registration and preregistration.verify(r.registration, r)), "require_date": True,
         "id": r.id, "profile_id": r.profile_id, "domain": r.domain, "question": r.question,
         "protocol": r.protocol, "forecast": r.forecast, "event_type": r.event_type,
         "success_criteria": r.success_criteria,
@@ -1125,7 +1130,7 @@ def _prediction_rows(db: Session, profile_ids: list[int]) -> list[dict]:
         "convergence": r.convergence, "created_at": _iso(r.created_at),
         "layer_verdicts": json.loads(r.layer_verdicts) if r.layer_verdicts else None,
         "outcome": r.outcome, "outcome_at": _iso(r.outcome_at), "event_date": _iso(r.event_date),
-    } for r in db.query(PredictionRecord)
+    } for r in db.query(PredictionRecord).options(selectinload(PredictionRecord.registration))
         .filter(PredictionRecord.profile_id.in_(profile_ids))
         .order_by(PredictionRecord.id).all()]
 

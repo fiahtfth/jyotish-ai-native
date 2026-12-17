@@ -26,13 +26,13 @@ def test_timing_and_odds_use_the_same_saved_decision(headers, monkeypatch):
     a = answer["meta"]["analysis"]
     assert a["decision"]["disposition"] == "abstain"
     assert "strong indications" in answer["content"] and "wedding" in answer["content"]
-    assert "Mars" in answer["content"] and "August 2027" in answer["content"]
-    assert "timing for a wedding" in answer["content"]
+    assert "Mars" in answer["content"] and "August 2027" not in answer["content"]
+    assert answer["content"].startswith("The timing for a wedding is still unclear.")
     monkeypatch.setattr(orchestrator, "_precision_analysis", lambda *a, **k: pytest.fail("recalculation"))
     monkeypatch.setattr(providers, "generate", lambda *a, **k: pytest.fail("model call"))
     for question in ("What are the odds?", "Can you be more specific about timing?", "How likely is it?"):
         msg = send(question, headers)[-1]
-        assert msg["meta"]["service_free"] and "August 2027" in msg["content"]
+        assert msg["meta"]["service_free"] and "August 2027" not in msg["content"]
         if "timing" not in question:
             assert "percentage" in msg["content"] and "%" not in msg["content"]
     rows = client.get("/api/predictions", headers=headers).json()["predictions"]
@@ -51,14 +51,15 @@ def test_stream_and_record_do_not_accept_fabricated_probability_or_dates(headers
 
 
 @pytest.mark.parametrize("lang,phrases", [
-    ("hi", ["अगस्त 2027", "शादी", "मंगल", "प्रतिशत", "प्रबल"]),
-    ("hinglish", ["August 2027", "shaadi", "Mars", "percentage", "strong"]),
-    ("en", ["August 2027", "wedding", "Mars", "percentage", "strong indications"]),
+    ("hi", ["शादी", "मंगल", "प्रतिशत", "प्रबल"]),
+    ("hinglish", ["shaadi", "Mars", "percentage", "strong"]),
+    ("en", ["wedding", "Mars", "percentage", "strong indications"]),
 ])
 def test_language_choice_for_timing(headers, lang, phrases):
     answer = client.post("/api/chat/send", headers=headers, json={
         "text": "What are my chances of marriage in 2027?", "language": lang}).json()[-1]
     assert all(phrase in answer["content"] for phrase in phrases), answer["content"]
+    assert "अगस्त 2027" not in answer["content"] and "August 2027" not in answer["content"]
 
 
 def test_sensitive_time_and_rejected_months_never_become_a_phase(headers):
@@ -155,7 +156,7 @@ def test_generated_detail_cannot_reintroduce_method_counts(line):
 def test_why_fallback_explains_strength_without_exposing_counts(headers):
     send("When will I get married?", headers)
     answer = send("Why?", headers)[-1]["content"]
-    assert "strong indications" in answer and "August 2027" in answer
+    assert "strong indications" in answer and "August 2027" not in answer
     assert "/4" not in answer and "of 4" not in answer
 
 

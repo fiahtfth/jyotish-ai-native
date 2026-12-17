@@ -29,17 +29,18 @@ _CHART_RULES = {
     "property": (("Saturn", 4, 4), ("Mars", 4, 1)),
     "relocation": (("Mercury", 9, 5), ("Mercury", 12, 5), ("Saturn", 9, 4)),
     "business": (("Mercury", 7, 3), ("Mars", 10, 1), ("Saturn", 10, 4)),
-    "direction": (("Mars", 1, 1), ("Mercury", 1, 3), ("Saturn", 1, 4), ("Moon", 1, 6)),
+    "direction": (("Mars", 1, 1), ("Mercury", 1, 3), ("Saturn", 1, 4), ("Moon", 1, 6), ("Jupiter", 1, 9)),
     "debt": (("Saturn", 6, 4), ("Mercury", 6, 8)),
 }
 _PALM_RULES = {
     1: (("fate_line", "head_line"), r"independent initiative|self.directed initiative|takes? (?:the )?initiative|स्वतंत्र पहल|khud pehal"),
     2: (("heart_line",), r"cooperative approach|seeks? mutual understanding|सहयोगी|milkar kaam"),
     3: (("heart_line", "head_line"), r"open communication|open expression|express\w* ideas clearly|खुला संवाद|khul kar baat"),
-    4: (("head_line",), r"(?:practical|careful|methodical|structured|organised|organized) (?:approach to )?(?:planning|thinking)|व्यावहारिक योजना|योजनाबद्ध सोच|soch samajh kar planning"),
+    4: (("head_line",), r"planning skills|plans? practical tasks carefully|योजना बनाने का कौशल|(?:practical|careful|methodical|structured|organised|organized) (?:approach to )?(?:planning|thinking)|व्यावहारिक योजना|योजनाबद्ध सोच|soch samajh kar planning"),
     5: (("head_line",), r"adaptability|adaptable thinking|adapts? easily|लचीली सोच|लचीलापन"),
     6: (("heart_line",), r"caring nature|care for others|दूसरों की देखभाल"),
     7: (("head_line",), r"reflective thinking|careful reflection|चिंतनशील|गहन विचार"),
+    9: (("heart_line",), r"service to others|सेवा भाव|seva bhav"),
     8: (("head_line", "fate_line"), r"organisational skills|organizational skills|managing resources|प्रबंधन कौशल"),
 }
 _LABELS = {"chart": ("the birth chart", "कुंडली", "Kundali"),
@@ -47,7 +48,7 @@ _LABELS = {"chart": ("the birth chart", "कुंडली", "Kundali"),
            "numbers": ("the birth numbers", "जन्म अंक", "birth numbers")}
 
 
-def for_profile(profile, facts, domain, *, include_palm=True, record=None) -> Comparison:
+def for_profile(profile, facts, domain, *, include_palm=True, record=None, window=None) -> Comparison:
     rules = _CHART_RULES.get(domain)
     if not rules:
         return Comparison((), {})
@@ -63,7 +64,7 @@ def for_profile(profile, facts, domain, *, include_palm=True, record=None) -> Co
         sections = data.get("sections", {})
         for theme in dict.fromkeys(t for _, _, t in rules):
             fields, pattern = _PALM_RULES[theme]
-            for key in fields:
+            for key in (*fields, "minor_lines"):
                 if re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", sections.get(key, ""), re.I):
                     evidence.append(Evidence("palm", f"palm.{key}", theme))
                     break
@@ -74,6 +75,20 @@ def for_profile(profile, facts, domain, *, include_palm=True, record=None) -> Co
     else:
         for key, total in (("mulank", dob.day), ("bhagyank", numerology.digit_sum(dob.strftime("%Y%m%d")))):
             evidence.append(Evidence("numbers", key, numerology.reduce_number(total)["root"]))
+        # One method per theme. Only use a name when both systems agree.
+        try:
+            roots = {v["root"] for v in numerology.name_numbers(getattr(profile, "display_name", "")).values()}
+            if len(roots) == 1:
+                evidence.append(Evidence("numbers", "name", roots.pop()))
+        except (TypeError, ValueError):
+            pass
+        for digit, count in numerology.grid(dob.isoformat().replace("-", ""))["repeated"].items():
+            if count >= 3:
+                evidence.append(Evidence("numbers", "grid", digit))
+        if window and window[0] <= window[1] and window[0].year == window[1].year:
+            first, last = window
+            scope_key = "day" if first == last else "month" if first.month == last.month else "year"
+            evidence.append(Evidence("numbers", scope_key, numerology.cycles(dob, first)[scope_key]["root"]))
     grouped = {}
     for item in evidence:
         grouped.setdefault(item.theme, {}).setdefault(item.method, item)
@@ -123,10 +138,15 @@ def personal_detail(result, lang=0, *, require_palm=False):
         elif item.method == "palm":
             labels.append({"palm.head_line": ("the palm’s head line", "हथेली की मस्तिष्क रेखा", "palm ki head line"),
                            "palm.heart_line": ("the palm’s heart line", "हथेली की हृदय रेखा", "palm ki heart line"),
+                           "palm.minor_lines": ("the finer palm lines", "हथेली की सूक्ष्म रेखाएँ", "palm ki minor lines"),
                            "palm.fate_line": ("the palm’s fate line", "हथेली की भाग्य रेखा", "palm ki fate line")
                            }[item.reference][lang])
         else:
             key = ("मूलांक" if item.reference == "mulank" else "भाग्यांक") if lang == 1 else item.reference.title()
+            if item.reference not in ("mulank", "bhagyank"):
+                key = {"grid": ("Repeated digit", "दोहराया अंक"), "name": ("Name number", "नामांक"),
+                       "day": ("Personal day", "व्यक्तिगत दिन"), "month": ("Personal month", "व्यक्तिगत माह"),
+                       "year": ("Personal year", "व्यक्तिगत वर्ष")}[item.reference][int(lang == 1)]
             labels.append(f"{key} {item.theme}")
     joined = ", ".join(labels[:-1]) + (" and ", " और ", " aur ")[lang] + labels[-1]
     en, hi = numerology.THEMES[items[0].theme]

@@ -32,11 +32,15 @@ def _probability_metrics(rows, development_rate):
     bins = {}
     for p, actual in pairs:
         bins.setdefault(min(9, int(p * 10)), []).append((p, actual))
+    rates = [r.get("matched_rate", development_rate) for r in rows
+             if type(r.get("frozen_probability")) in (float, int) and 0 <= r["frozen_probability"] <= 1
+             and r.get("probability_frozen_at")
+             and str(r["probability_frozen_at"])[:10] < str(r["window_start"])[:10]]
     return {"status": "evaluated", "observations": len(pairs),
             "brier": mean((p - actual) ** 2 for p, actual in pairs),
             "log_loss": -mean(log(max(1e-15, p if actual else 1 - p)) for p, actual in pairs),
-            "base_rate_brier": mean((development_rate - actual) ** 2 for _, actual in pairs)
-            if development_rate is not None else None,
+            "base_rate_brier": mean((rate-y)**2 for rate, (_, y) in zip(rates, pairs))
+            if all(rate is not None for rate in rates) else None,
             "reliability": [{"bin": level, "count": len(group),
                              "mean_forecast": mean(p for p, _ in group), "observed_rate": mean(a for _, a in group)}
                             for level, group in sorted(bins.items())]}
@@ -52,6 +56,7 @@ def evaluate_dataset(rows, *, cutoff, holdout_profiles, today=None):
              and r.get("outcome_at") and str(r["outcome_at"])[:10] < cutoff
              and r.get("event_type") and r.get("protocol") and r.get("success_criteria")
              and r.get("outcome") in ("happened", "did_not", "outside_window")]
+    train = prospective_rows(train)[0]
     test = [r for r in rows if r.get("profile_id") in holdout
             and r.get("created_at") and str(r["created_at"])[:10] >= cutoff
             and r.get("window_start") and str(r["window_start"])[:10] >= cutoff]
@@ -60,16 +65,27 @@ def evaluate_dataset(rows, *, cutoff, holdout_profiles, today=None):
     now = today or date.today()
     for domain, event_type in sorted({(r["domain"], r.get("event_type") or "unspecified") for r in test}):
         dev = [r for r in train if r["domain"] == domain and r["event_type"] == event_type]
+        def horizon(r):
+            return (r.get("protocol"), (date.fromisoformat(str(r["window_end"])[:10]) -
+                                        date.fromisoformat(str(r["window_start"])[:10])).days)
+        targets = {horizon(r) for r in test if r.get("event_type") == event_type and r.get("window_end")}
+        dev = [r for r in dev if horizon(r) in targets]
         event_count = sum(r["outcome"] == "happened" for r in dev)
         rate = event_count / len(dev) if dev else None
-        predicted_event = rate is not None and rate >= 0.5
+        groups = {}
+        for r in dev:
+            groups.setdefault(horizon(r), []).append(int(r["outcome"] == "happened"))
+        matched = {k: mean(v) for k, v in groups.items()}
         prospective, _ = prospective_rows([r for r in test if r["domain"] == domain and (r.get("event_type") or "unspecified") == event_type])
         resolved = [r for r in prospective if r.get("window_end")
                     and date.fromisoformat(str(r["window_end"])[:10]) < now
                     and r.get("outcome") in ("happened", "did_not", "outside_window")]
-        hits = sum((r["outcome"] == "happened") == predicted_event for r in resolved) if dev else None
+        resolved = [dict(r, matched_rate=matched.get(horizon(r))) for r in resolved]
+        comparable = [r for r in resolved if r["matched_rate"] is not None]
+        hits = sum((r["outcome"] == "happened") == (r["matched_rate"] >= 0.5)
+                   for r in comparable) if comparable else None
         baselines[f"{domain}:{event_type}"] = {"development_observations": len(dev), "development_event_frequency": rate,
-                             "test_observations": len(resolved), "baseline_hits": hits,
+                             "test_observations": len(resolved), "baseline_hits": hits, "matched_tests": len(comparable),
                              "timing_error": _timing_error(resolved),
                              "probability_metrics": _probability_metrics(resolved, rate),
                              "scorecard": scorecard([r for r in test if r["domain"] == domain and (r.get("event_type") or "unspecified") == event_type], today=now)}

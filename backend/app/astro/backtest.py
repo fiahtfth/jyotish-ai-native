@@ -41,7 +41,7 @@ SEED = 20261121
 ALPHA = 0.05
 WEIGHT_CLAMP = (0.5, 1.5)
 HITS = {"happened"}
-MISSES = {"partly", "did_not", "outside_window"}   # partial/outside-window are never hits
+MISSES = {"did_not", "outside_window"}
 _BUCKETS = ((31, "<=1m"), (93, "<=3m"), (186, "<=6m"), (10 ** 9, ">6m"))
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 REPORT_JSON = DATA_DIR / "backtest_report.json"
@@ -69,11 +69,8 @@ def rows_from_db(db):
     from . import preregistration
     ex = defaultdict(int)
     seen, rows = set(), []
-    for rec in db.query(PredictionRecord).order_by(PredictionRecord.id).all():
-        if rec.outcome is None or rec.forecast != "event_indicated":
-            continue
-        if rec.outcome not in HITS | MISSES:
-            ex["unsure"] += 1
+    for rec in db.query(PredictionRecord).order_by(PredictionRecord.created_at, PredictionRecord.id).all():
+        if rec.forecast != "event_indicated":
             continue
         reg = rec.registration
         if reg is None:
@@ -84,15 +81,20 @@ def rows_from_db(db):
             continue
         p = json.loads(reg.payload_json)
         w = p["window"]
-        # Dedup identity is the payload minus its timestamp: exact
-        # re-registrations of one prediction collapse, but different
-        # questions sharing event_type+window are scored separately.
-        ident = {k: v for k, v in p.items() if k != "registered_at"}
-        key = (rec.profile_id, preregistration.sha256(ident))
-        if key in seen:                       # repeated forecasts are scored once (earliest)
+        from .prediction import prospective_rows, observation_key
+        data = {k: getattr(rec, k) for k in ("profile_id", "protocol", "event_type", "success_criteria",
+                "window_start", "window_end", "forecast", "created_at", "event_date", "outcome", "outcome_at")}
+        if not prospective_rows([dict(data, require_date=True)])[0] or rec.window_end >= date.today():
+            ex["ineligible"] += 1
+            continue
+        key = observation_key(data)
+        if key in seen:
             ex["duplicate"] += 1
             continue
         seen.add(key)
+        if rec.outcome not in HITS | MISSES:
+            ex[rec.outcome or "unreported"] += 1
+            continue
         rows.append({
             "id": rec.id, "profile_id": rec.profile_id, "outcome": rec.outcome,
             "event_type": (p.get("event") or {}).get("event_type") or "unknown",

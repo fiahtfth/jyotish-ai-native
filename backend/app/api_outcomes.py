@@ -2,14 +2,18 @@
 
 Recording an outcome reuses POST /api/predictions/{id}/outcome (main.py).
 """
-from datetime import date, timezone
+from datetime import date, timedelta, timezone
+from typing import Literal
+
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, selectinload
 
 from .auth import current_user
-from .astro import backtest, outcome_summary
-from .db import BirthProfile, PredictionRecord, User, get_db
+from .astro import backtest, outcome_summary, offer_trial, preregistration
+from .db import BirthProfile, ForecastTrial, PredictionRecord, User, get_db, _utcnow
 
 router = APIRouter()
 
@@ -77,3 +81,93 @@ def admin_backtest(refresh: bool = Query(default=False), admin: User = Depends(_
         if refresh:
             backtest.write_report(report)
     return report
+
+
+# Study enrolment is independent of the follow-up preference and credit ledger.
+
+class Enrolment(BaseModel):
+    consent: Literal[True]
+    stage: Literal["not_searching", "applying", "interviewing"]
+    scheduled: date | None = None
+
+
+class StudyOutcome(BaseModel):
+    outcome: Literal["happened", "did_not", "unsure", "skip"]
+    event_date: date | None = None
+
+
+def _study_owner(db, user, profile_id):
+    from .chat.orchestrator import is_minor
+    p = db.query(BirthProfile).filter_by(user_id=user.id, id=profile_id, relation="self").first()
+    if not p:
+        raise HTTPException(404, "Profile unavailable")
+    row = db.query(ForecastTrial).filter_by(user_id=user.id, profile_id=p.id, event_type="job_offer").first()
+    eligible = bool(p.chart_json and p.predictions_allowed and p.year and p.month and p.day and not is_minor(p))
+    return p, row, eligible
+
+
+def _status(row, eligible, user):
+    p = offer_trial.read(row) if row else None
+    return {"eligible": eligible, "enrolled": bool(row), "followups": bool(user.prediction_followups),
+            "start": p["start"] if p else None, "end": p["end"] if p else None,
+            "due": bool(eligible and p and not row.outcome and p["end"] < str(_utcnow().date())),
+            "completed": bool(row and row.outcome)}
+
+
+@router.get("/api/offer-study/{profile_id}")
+def study_status(profile_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _, row, eligible = _study_owner(db, user, profile_id)
+    return _status(row, eligible, user)
+
+
+@router.post("/api/offer-study/{profile_id}")
+def study_join(profile_id: int, body: Enrolment, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    profile, row, eligible = _study_owner(db, user, profile_id)
+    if not eligible or row:
+        raise HTTPException(409, "Study unavailable or already enrolled")
+    now = _utcnow()
+    if body.scheduled and (body.stage != "interviewing" or
+                           not now.date() < body.scheduled <= now.date()+timedelta(days=90)):
+        raise HTTPException(422, "Use an upcoming interview within the study period")
+    earlier = db.query(ForecastTrial).filter(ForecastTrial.outcome_at < now).order_by(ForecastTrial.id)
+    payload = offer_trial.freeze(profile, now, body.stage, body.scheduled, earlier)
+    row = ForecastTrial(profile_id=profile.id, user_id=user.id, event_type="job_offer", registered_at=now,
+                        payload_json=preregistration.canonical(payload), payload_sha256=preregistration.sha256(payload))
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Already enrolled")
+    return _status(row, eligible, user)
+
+
+@router.put("/api/offer-study/{profile_id}")
+def study_checkin(profile_id: int, body: StudyOutcome, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _, row, eligible = _study_owner(db, user, profile_id)
+    status = _status(row, eligible, user)
+    if not status["due"]:
+        raise HTTPException(409, "No check-in due")
+    if ((body.outcome == "happened") != bool(body.event_date) or
+            (body.event_date and not status["start"] <= str(body.event_date) <= status["end"])):
+        raise HTTPException(422, "Enter the first written offer date within this period only if it happened.")
+    changed = db.query(ForecastTrial).filter_by(id=row.id, outcome=None).update(
+        {"outcome": body.outcome, "event_date": body.event_date, "outcome_at": _utcnow()})
+    if not changed:
+        raise HTTPException(409, "Check-in already recorded")
+    db.commit()
+    return _status(row, eligible, user)
+
+
+@router.delete("/api/offer-study/{profile_id}")
+def study_withdraw(profile_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _, row, eligible = _study_owner(db, user, profile_id)
+    if row:
+        db.delete(row)
+        db.commit()
+    return _status(None, eligible, user)
+
+
+@router.get("/api/admin/offer-study")
+def study_report(admin: User = Depends(_require_admin), db: Session = Depends(get_db)):
+    return offer_trial.report(db.query(ForecastTrial).all(), _utcnow().date())

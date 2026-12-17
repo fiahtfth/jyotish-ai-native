@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 import swisseph as swe
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import example, HealthCheck, given, settings, strategies as st
 from jhora import utils
 from jhora.panchanga import drik
 
@@ -96,6 +96,7 @@ def test_sun_times_and_day_windows_match_pyjhora(cs, m):
 
 @pytest.mark.parametrize("cs", FRAMES, ids=FRAME_IDS)
 @HYP
+@example((1950, 12, 14, 0, 66.75, 0.0, -5.0, 1))
 @given(polar_moments)
 def test_polar_days_match_pyjhora_including_the_garbage(cs, m):
     y, mo, d, h, lat, lon, tz, hemi = m
@@ -111,7 +112,15 @@ def test_polar_days_match_pyjhora_including_the_garbage(cs, m):
                 ("polar_chog", almanac.gauri_choghadiya, drik.gauri_choghadiya),
                 ("polar_tithi", almanac.tithi, drik.tithi), ("polar_nak", almanac.nakshatra, drik.nakshatra),
                 ("polar_yogam", almanac.yogam, drik.yogam), ("polar_karana", almanac.karana, drik.karana)):
-            _same(name, lambda: nat(jd, place), lambda: ora(jd, jp))
+            # A missing polar sunrise can send a legacy follow-up calculation
+            # thousands of years backwards. Reset the Swiss cache before BOTH
+            # sides so the second call cannot inherit that extreme epoch.
+            def isolated(fn, location):
+                if cs.center == "topocentric":
+                    ephem.configure()
+                    ephem.apply_frame(cs)
+                return fn(jd, location)
+            _same(name, lambda: isolated(nat, place), lambda: isolated(ora, jp))
 
 
 @pytest.mark.parametrize("cs", FRAMES, ids=FRAME_IDS)

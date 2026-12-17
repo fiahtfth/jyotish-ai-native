@@ -115,7 +115,7 @@ def _limit(a, lang):
         return ("The transit search found no distinct period to test more closely.",
                 "गोचर में ऐसी अलग अवधि नहीं मिली जिसकी और बारीकी से जाँच की जा सके।",
                 "Transits mein koi alag period nahi mila jise aur closely check kar sakein.")[lang]
-    if prec.get("calibrated") is False:
+    if sens.get("assumed_precision") == "approximate":
         return ("A more precise estimate depends on verifying the recorded birth time.",
                 "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
                 "Zyada specific dates ke liye birth time verify hona zaroori hai.")[lang]
@@ -248,11 +248,17 @@ def reading(a, question="", *, phase=None, followup=False):
         parts = []
     if not issued:
         if event:
-            parts.append((f"The timing for {event} is still unclear.",
+            parts.insert(0, (f"The timing for {event} is still unclear.",
                           f"{event} का समय अभी साफ़ नहीं दिखता।",
                           f"{event[:1].upper() + event[1:]} ka waqt abhi clear nahi hai.")[lang])
         if phase:
-            parts.append(_phase_text(phase, area, lang))
+            if re.search(r"\b(?:dasha|antardasha|planetary periods?|chart (?:period|phase)s?)\b|दशा", question, re.I):
+                parts.append(_phase_text(phase, area, lang))
+            else:
+                lord = phase["ruler"]
+                parts.append((f"{lord} highlights {area} in your chart.",
+                              f"कुंडली में {forecast_reply._HI_PLANETS[lord]} का संबंध {area} से है।",
+                              f"Kundli mein {lord} ka sambandh {area} se hai.")[lang])
         parts.append(_limit(a, lang))
         stage = (a.get("career_context") or {}).get("stage")
         if not followup and stage in forecast_reply._TIPS:
@@ -266,15 +272,15 @@ def reading(a, question="", *, phase=None, followup=False):
 
 # Explain what would actually count when the writer supplies no useful detail.
 _CHECKPOINTS = {
-    "promotion": ("The clearest sign to watch for is an effective date for a new title. Extra duties alone can come earlier.",
-                  "बढ़ी हुई ज़िम्मेदारियाँ पहले मिल सकती हैं। नए पद की लिखित तारीख पर ध्यान दीजिए।",
-                  "Zimmedari pehle badh sakti hai. Naye title ki written effective date par dhyan dijiye."),
-    "job_offer": ("If you’ve had a final interview, it’s reasonable to ask when you might hear back in writing.",
-                  "अंतिम इंटरव्यू के बाद भी प्रस्ताव बाकी हो सकता है। लिखित मंज़ूरी कब मिलेगी, यह पूछिए।",
-                  "Final interview ke baad bhi offer pending ho sakta hai. Written approval kab milega, ye poochhiye."),
-    "job_change": ("For a job switch, the key date is the first day with the new employer. An offer can precede it by a full notice period.",
-                   "नौकरी बदलने में नई जगह काम शुरू करने की तारीख अहम है। प्रस्ताव और शुरुआत के बीच नोटिस अवधि हो सकती है।",
-                   "Job switch mein joining date important hai. Offer aur joining ke beech notice period ho sakta hai."),
+    "promotion": ("Has your manager set a review date or discussed a new title?",
+                  "क्या आपके मैनेजर ने समीक्षा की तारीख तय की है या नए पद की बात की है?",
+                  "Kya manager ne review date tay ki hai ya naye title ki baat ki hai?"),
+    "job_offer": ("Are you still applying, or is a final interview already scheduled?",
+                  "क्या आप अभी आवेदन कर रहे हैं या अंतिम इंटरव्यू तय हो गया है?",
+                  "Abhi apply kar rahe hain ya final interview tay ho gaya hai?"),
+    "job_change": ("Do you already have a written offer with a joining date?",
+                   "क्या आपको काम शुरू करने की तारीख के साथ लिखित प्रस्ताव मिला है?",
+                   "Kya joining date ke saath written offer mila hai?"),
     "marriage": ("If marriage is already under discussion, you could talk about what each of you needs to feel ready.",
                  "अगर शादी की चर्चा चल रही है, तो आप दोनों आराम से बात कर सकते हैं कि आगे बढ़ने के लिए क्या ज़रूरी है।",
                  "Agar shaadi ki baat chal rahi hai, toh aaram se baat kijiye ki aage badhne ke liye aap dono ko kya chahiye."),
