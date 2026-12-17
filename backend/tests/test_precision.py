@@ -234,13 +234,19 @@ def test_prediction_record_stores_layer_verdicts():
     assert "kakshya_timing" in lv and "eclipse" in lv
 
 
-def test_why_reply_shows_precision_layers():
+def test_why_reply_shows_precision_layers(monkeypatch):
+    from app.chat import orchestrator
+    monkeypatch.setattr(orchestrator, "_today_at", lambda b: date(2026, 12, 17))
     c, h = _calibrated_client()
-    c.post("/api/chat/send",
-           json={"text": "Will I get a promotion in 2027?"}, headers=h)
+    original = c.post("/api/chat/send",
+                      json={"text": "Will I get a promotion in 2027?"}, headers=h)
+    analysis = original.json()[-1]["meta"]["analysis"]
+    assert analysis["precision"]["confirmation"] == "Hidden friction"
     r = c.post("/api/chat/send", json={"text": "why"}, headers=h)
-    body = " ".join(m["content"] for m in r.json())
-    assert "Confirmation:" in body
+    body = r.json()[-1]["content"]
+    assert "moderate indications of career progress" in body
+    assert "planetary periods contradicts the broader trend" in body
+    assert "/4" not in body and "of 4" not in body
 
 
 def test_track_record_endpoint_includes_layer_verdicts():
