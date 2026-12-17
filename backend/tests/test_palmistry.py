@@ -495,18 +495,16 @@ def test_scan_uses_cached_chart_and_keeps_palm_evidence_separate(palm_user, monk
     h, pid = palm_user
     seen = []
     def scan(*args, **kwargs):
-        seen.append(kwargs["chart_context"])
-        return {**READING, "reading": "Your chart and head line suggest patience."}
+        seen.append(kwargs)
+        return {**READING, "sections": {**READING["sections"], "fate_line": "Independent initiative."}}
     monkeypatch.setattr(providers, "palm_reading", scan)
     monkeypatch.setattr(api_extra.orchestrator.engine, "compute",
                         lambda *a, **kw: pytest.fail("scan recalculated chart"))
     body = _scan(h, pid, focus="Career direction").json()
-    assert "chart and head line" in body["reading"]
-    assert seen[0]["placements"]["Sun"]["house"]
-    assert set(seen[0]) == {"placements", "time_precision"}
-    assert "chart" not in _profile(pid).palm_analysis
-    assert _scan(h, pid, focus="What about my health?").status_code == 200
-    assert seen[1] == {}
+    assert "Mars in house 10" in body["reading"] and "fate line" in body["reading"]
+    assert "chart_context" not in seen[0] and "number_context" not in seen[0]
+    assert "Mars" not in _profile(pid).palm_analysis
+    assert "Mars" not in _scan(h, pid, focus="What about my health?").json()["reading"]
 
 
 def test_palm_chart_rejects_stale_cache_and_uncertain_houses(palm_user):
@@ -543,22 +541,21 @@ def test_saved_palm_does_not_cross_profiles(two_palms):
         assert "patient nature" not in api_extra.orchestrator._palm_context(partner)
 
 
-def test_vision_receives_only_supplied_chart_and_returns_one_reading(monkeypatch):
+def test_vision_is_independent_of_chart_and_birth_numbers(monkeypatch):
     monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "test")
     monkeypatch.setattr(settings, "LLM_EXTERNAL_CONSENT", True)
     seen = []
     def respond(*args, **kwargs):
         seen.append(kwargs["json"]["system_instruction"]["parts"][0]["text"])
-        data = json.dumps({"reading": "The chart and palm suggest careful planning.",
+        data = json.dumps({"reading": "The palm suggests careful planning.",
                            "head_line": "Clear and straight."})
         payload = {"candidates": [{"content": {"parts": [{"text": data}]}}]}
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
     monkeypatch.setattr(providers.httpx, "post", respond)
-    result = providers.palm_reading(b"photo", "image/jpeg", "right", "Career",
-                                    chart_context={"placements": {"Saturn": {"sign": "Capricorn"}}})
-    assert "Capricorn" in seen[0] and "palm alone" in seen[0]
-    assert "chart and palm" in result["reading"]
+    result = providers.palm_reading(b"photo", "image/jpeg", "right", "Career")
+    assert "KUNDALI" not in seen[0] and "palm alone" in seen[0]
+    assert "palm suggests" in result["reading"]
     assert "chart" not in str(result["sections"])
     providers.palm_reading(b"photo", "image/jpeg", "right", "")
     assert "KUNDALI" not in seen[1]

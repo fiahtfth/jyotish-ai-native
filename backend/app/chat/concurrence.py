@@ -4,7 +4,7 @@ import json
 import re
 
 from ..reply_language import choose
-from ..astro import numerology
+from ..astro import numerology, palm_library
 
 @dataclass(frozen=True)
 class Evidence:
@@ -20,64 +20,120 @@ class Comparison:
     scope: str = ""
 
 
-# Reviewed mappings are intentionally narrow. Placement alone does not
-# support a prediction, disability assessment, or a relationship judgment.
+# These mappings describe approaches to a topic. They carry no event weight.
 _CHART_RULES = {
-    "career": (("Saturn", 10, 4), ("Mercury", 10, 3), ("Mars", 10, 1)),
+    "career": (("Saturn", 10, 4), ("Mercury", 10, 3), ("Mars", 10, 1), ("Sun", 10, 1)),
     "education": (("Mercury", 5, 3), ("Saturn", 5, 4), ("Jupiter", 9, 7)),
-    "relationship": (("Venus", 7, 2), ("Mercury", 7, 3), ("Saturn", 7, 4)),
+    "relationship": (("Venus", 7, 2), ("Mercury", 7, 3), ("Saturn", 7, 4), ("Moon", 7, 6)),
+    "finance": (("Saturn", 2, 4), ("Mercury", 2, 8), ("Saturn", 11, 4)),
+    "property": (("Saturn", 4, 4), ("Mars", 4, 1)),
+    "relocation": (("Mercury", 9, 5), ("Mercury", 12, 5), ("Saturn", 9, 4)),
+    "business": (("Mercury", 7, 3), ("Mars", 10, 1), ("Saturn", 10, 4)),
+    "direction": (("Mars", 1, 1), ("Mercury", 1, 3), ("Saturn", 1, 4), ("Moon", 1, 6)),
+    "debt": (("Saturn", 6, 4), ("Mercury", 6, 8)),
 }
 _PALM_RULES = {
-    "career": (("head_line", 4, r"practical planning|structured thinking|methodical thinking|व्यावहारिक योजना"),
-               ("fate_line", 1, r"independent initiative|self.directed initiative|स्वतंत्र पहल")),
-    "education": (("head_line", 4, r"practical planning|structured thinking|methodical thinking|व्यावहारिक योजना"),
-                  ("head_line", 7, r"reflective thinking|careful reflection|चिंतनशील")),
-    "relationship": (("heart_line", 2, r"cooperative approach|seeks mutual understanding|सहयोगी"),
-                     ("heart_line", 3, r"open communication|open expression|खुला संवाद")),
+    1: (("fate_line", "head_line"), r"independent initiative|self.directed initiative|takes? (?:the )?initiative|स्वतंत्र पहल|khud pehal"),
+    2: (("heart_line",), r"cooperative approach|seeks? mutual understanding|सहयोगी|milkar kaam"),
+    3: (("heart_line", "head_line"), r"open communication|open expression|express\w* ideas clearly|खुला संवाद|khul kar baat"),
+    4: (("head_line",), r"(?:practical|careful|methodical|structured|organised|organized) (?:approach to )?(?:planning|thinking)|व्यावहारिक योजना|योजनाबद्ध सोच|soch samajh kar planning"),
+    5: (("head_line",), r"adaptability|adaptable thinking|adapts? easily|लचीली सोच|लचीलापन"),
+    6: (("heart_line",), r"caring nature|care for others|दूसरों की देखभाल"),
+    7: (("head_line",), r"reflective thinking|careful reflection|चिंतनशील|गहन विचार"),
+    8: (("head_line", "fate_line"), r"organisational skills|organizational skills|managing resources|प्रबंधन कौशल"),
 }
-_UNCERTAIN = re.compile(
-    r"\b(?:no|not|never|without|unclear|unsure|unreliable|unknown|cannot|can.t|could|may|might|maybe|blur\w*|obscur\w*)\b|नहीं|अस्पष्ट|शायद",
-    re.I,
-)
 _LABELS = {"chart": ("the birth chart", "कुंडली", "Kundali"),
            "palm": ("the saved palm observations", "सहेजी गई हस्तरेखा", "saved palm observations"),
            "numbers": ("the birth numbers", "जन्म अंक", "birth numbers")}
 
 
-def for_profile(profile, facts, domain, *, include_palm=True) -> Comparison:
-    if domain not in _CHART_RULES:
+def for_profile(profile, facts, domain, *, include_palm=True, record=None) -> Comparison:
+    rules = _CHART_RULES.get(domain)
+    if not rules:
         return Comparison((), {})
     evidence = []
     scope = str(getattr(profile, "calc_fingerprint", "") or "")
     planets = (facts or {}).get("planets") or {}
-    # D1 whole-sign facts retain their frame in every reference.
-    for planet, house, theme in _CHART_RULES[domain]:
-        if planets.get(planet, {}).get("house") == house:
-            evidence.append(Evidence("chart", f"D1.{planet}.house.{house}", theme))
+    if getattr(profile, "birth_time_precision", "exact") == "exact":
+        for planet, house, theme in rules:
+            if planets.get(planet, {}).get("house") == house:
+                evidence.append(Evidence("chart", f"D1.{planet}.house.{house}", theme))
     if include_palm and getattr(profile, "palm_enabled", True):
-        try:
-            sections = json.loads(getattr(profile, "palm_analysis", "") or "{}").get("sections", {})
-        except (AttributeError, TypeError, ValueError):
-            sections = {}
-        if isinstance(sections, dict):
-            for key, theme, pattern in _PALM_RULES[domain]:
-                observation = sections.get(key, "")
-                if isinstance(observation, str) and not _UNCERTAIN.search(observation) and re.search(pattern, observation, re.I):
+        data = palm_library.saved(profile) if record is None else palm_library.clean_record(record)
+        sections = data.get("sections", {})
+        for theme in dict.fromkeys(t for _, _, t in rules):
+            fields, pattern = _PALM_RULES[theme]
+            for key in fields:
+                if re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", sections.get(key, ""), re.I):
                     evidence.append(Evidence("palm", f"palm.{key}", theme))
+                    break
     try:
         dob = numerology.profile_birth(profile)
-        numbers = numerology.birth(dob, dob)
     except (AttributeError, TypeError, ValueError):
-        numbers = {}
-    for key in ("mulank", "bhagyank"):
-        row = numbers.get(key)
-        if row:
-            evidence.append(Evidence("numbers", key, row["root"]))
+        pass
+    else:
+        for key, total in (("mulank", dob.day), ("bhagyank", numerology.digit_sum(dob.strftime("%Y%m%d")))):
+            evidence.append(Evidence("numbers", key, numerology.reduce_number(total)["root"]))
     grouped = {}
     for item in evidence:
-        grouped.setdefault(item.theme, {})[item.method] = item
+        grouped.setdefault(item.theme, {}).setdefault(item.method, item)
     agreement = {theme: tuple(methods.values()) for theme, methods in grouped.items() if len(methods) >= 2}
     return Comparison(tuple(evidence), agreement, scope)
+
+
+def _best(result, require_palm=False):
+    matches = [items for items in result.agreement.values()
+               if not require_palm or any(e.method == "palm" for e in items)]
+    return max(matches, key=lambda rows: (len(rows), any(e.method == "chart" for e in rows)), default=())
+
+
+def promotion_step(result, lang):
+    items = _best(result)
+    if not items:
+        return ""
+    steps = {
+        1: ("Ask which project you could lead and how its results would count at your promotion review.",
+            "पूछिए कि किस प्रोजेक्ट का नेतृत्व आपको मिल सकता है और पदोन्नति की समीक्षा में उसके नतीजे कैसे देखे जाएँगे।",
+            "Poochhiye ki aap kaunsa project lead kar sakte hain aur promotion review mein uska result kaise dekha jayega."),
+        3: ("Bring a specific example of a decision you influenced and ask how that fits the next role.",
+            "ऐसा उदाहरण दीजिए जहाँ आपकी बात से कोई फ़ैसला बदला हो और पूछिए कि अगली भूमिका में इसकी क्या अहमियत है।",
+            "Ek example dijiye jahan aapki baat se decision badla aur poochhiye ki next role mein ye kitna zaroori hai."),
+        4: ("Document a process you improved and ask which results would justify a change in title.",
+            "आपने जिस काम का तरीका सुधारा है उसका नतीजा दिखाकर पूछिए कि पद बदलने के लिए और क्या चाहिए।",
+            "Aapne jo process sudhaara uska result dikhaiye aur poochhiye ki title change ke liye aur kya chahiye."),
+    }
+    return steps.get(items[0].theme, ("", "", ""))[lang]
+
+
+def personal_detail(result, lang=0, *, require_palm=False):
+    """Render an auditable symbolic connection even when provider prose is discarded."""
+    from .forecast_reply import _HI_PLANETS
+
+    if not result:
+        return ""
+    items = _best(result, require_palm)
+    if not items:
+        return ""
+    labels = []
+    for item in items:
+        if item.method == "chart":
+            _, planet, _, house = item.reference.split(".")
+            labels.append((f"{planet} in house {house}", f"भाव {house} में {_HI_PLANETS[planet]}",
+                           f"house {house} mein {planet}")[lang])
+        elif item.method == "palm":
+            labels.append({"palm.head_line": ("the palm’s head line", "हथेली की मस्तिष्क रेखा", "palm ki head line"),
+                           "palm.heart_line": ("the palm’s heart line", "हथेली की हृदय रेखा", "palm ki heart line"),
+                           "palm.fate_line": ("the palm’s fate line", "हथेली की भाग्य रेखा", "palm ki fate line")
+                           }[item.reference][lang])
+        else:
+            key = ("मूलांक" if item.reference == "mulank" else "भाग्यांक") if lang == 1 else item.reference.title()
+            labels.append(f"{key} {item.theme}")
+    joined = ", ".join(labels[:-1]) + (" and ", " और ", " aur ")[lang] + labels[-1]
+    en, hi = numerology.THEMES[items[0].theme]
+    emphasis = "all" if len(items) == 3 else "both"
+    return (f"{joined[0].upper() + joined[1:]} {emphasis} highlight {en}.",
+            f"{joined} में {hi} का साझा संकेत मिलता है।",
+            f"{joined} mein {en} ka common theme dikhta hai.")[lang]
 
 
 def prompt(result: Comparison) -> str:

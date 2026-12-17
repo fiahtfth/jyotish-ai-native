@@ -76,10 +76,6 @@ def _limit(a, lang):
         return ("The birth chart gives little support for this particular outcome.",
                 "जन्म कुंडली में इस परिणाम के संकेत कमज़ोर हैं।",
                 "Kundli mein is outcome ke sanket kamzor hain.")[lang]
-    if prec.get("calibrated") is False:
-        return ("A more precise estimate depends on verifying the recorded birth time.",
-                "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
-                "Zyada specific dates ke liye birth time verify hona zaroori hai.")[lang]
     if prec.get("confirmation") == "Hidden friction":
         return ("A second check of the planetary periods contradicts the broader trend.",
                 "समय की दूसरी जाँचों में विपरीत संकेत मिले।",
@@ -88,13 +84,39 @@ def _limit(a, lang):
         return ("The career periods don’t meet the conditions for this particular step.",
                 "करियर में बदलाव के संकेत इस खास कदम की पुष्टि नहीं करते।",
                 "Career mein badlav ke sanket is specific step ko confirm nahi karte.")[lang]
+    # Only candidate samples describe tested windows. The first row is a background sample.
+    candidates = audit.get("scores", [])[1:]
+    if any(not row.get("complete") for row in candidates):
+        return ("Some of the proposed periods could not be checked completely.",
+                "कुछ अवधियों की पूरी जाँच नहीं हो सकी।",
+                "Kuch periods ke saare checks poore nahi ho sake.")[lang]
+    if candidates and not any(r["dasha_aligned"] and r["micro_aligned"] for r in candidates):
+        if any(r["dasha_aligned"] for r in candidates) and not any(r["micro_aligned"] for r in candidates):
+            return ("The planetary periods show a possible opening, but the shorter transits don’t confirm it.",
+                    "दशा में अवसर दिखता है, लेकिन छोटे गोचर उसकी पुष्टि नहीं करते।",
+                    "Dasha mein mauka dikhta hai, lekin short-term transits uski pushti nahi karte.")[lang]
+        if any(r["micro_aligned"] for r in candidates) and not any(r["dasha_aligned"] for r in candidates):
+            return ("The short transits look supportive, but the longer planetary periods don’t back them up.",
+                    "छोटे गोचर अनुकूल हैं, लेकिन लंबी दशाओं से पुष्टि नहीं मिलती।",
+                    "Short-term transits favourable hain, lekin lambi dasha se confirmation nahi milta.")[lang]
+        return ("The planetary periods and shorter transits don’t line up in any of the windows checked.",
+                "जाँची गई किसी भी अवधि में दशा और छोटे गोचर एक साथ अनुकूल नहीं हैं।",
+                "Check kiye gaye kisi bhi period mein dasha aur short-term transits saath nahi aa rahe.")[lang]
+    if "scores" in audit and not candidates:
+        return ("The transit search found no distinct period to test more closely.",
+                "गोचर में ऐसी अलग अवधि नहीं मिली जिसकी और बारीकी से जाँच की जा सके।",
+                "Transits mein koi alag period nahi mila jise aur closely check kar sakein.")[lang]
+    if prec.get("calibrated") is False:
+        return ("A more precise estimate depends on verifying the recorded birth time.",
+                "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
+                "Zyada specific dates ke liye birth time verify hona zaroori hai.")[lang]
     return ("The timing checks don’t agree closely enough to pick a date.",
             "दशा और गोचर से एक ही समय की पुष्टि नहीं होती।",
             "Dasha aur gochar ek hi waqt ki taraf ishara nahi karte.")[lang]
 
 
 def chart_phase(a, facts):
-    """A month-level illustration of the topic ruler's period, never a ranked candidate."""
+    """Illustrate a topic-linked chart period without ranking event dates."""
     sens, audit, prec = a["sensitivity"], a["classical"], a["precision"]
     if (a["domain"] not in _AREAS or a["decision"]["disposition"] != "abstain"
             or sens.get("assumed_precision") != "exact" or not sens.get("timing_stable")
@@ -112,8 +134,14 @@ def chart_phase(a, facts):
     # or imply that a whole-year phase singles out one month.
     excluded = [*prec.get("timing_windows", []), *prec.get("excluded_windows", []),
                 *audit.get("scores", [])[1:]]
-    for row in [*facts.get("window_pratyantar", []), *facts.get("window_vimshottari", [])]:
-        if row["lords"][-1] != ruler:
+    # A period of a planet occupying the same natal house can illustrate the
+    # topic too. Prefer rulership and retain the exclusion checks for either link.
+    occupants = {name for name, placement in facts.get("planets", {}).items()
+                 if placement.get("house") == house and name in forecast_reply._HI_PLANETS}
+    rows = [*facts.get("window_pratyantar", []), *facts.get("window_vimshottari", [])]
+    for row in sorted(rows, key=lambda row: row["lords"][-1] != ruler):
+        lord = row["lords"][-1]
+        if lord != ruler and lord not in occupants:
             continue
         start, end = max(lo, row["start"]), min(hi, row["end"])
         if (date.fromisoformat(end) - date.fromisoformat(start)).days < 7:
@@ -122,7 +150,8 @@ def chart_phase(a, facts):
             continue
         if any(start[:7] <= x["end"][:7] and x["start"][:7] <= end[:7] for x in excluded):
             continue
-        return {"ruler": ruler, "start": start, "end": end}
+        return {"ruler": lord, "start": start, "end": end,
+                **({"occupies": house} if lord != ruler else {})}
     return None
 
 
@@ -134,7 +163,11 @@ def _phase_text(phase, area, lang):
     first, last = month("start"), month("end")
     span = first if first == last else f"{first}–{last}"
     ruler = phase["ruler"]
-    return (f"Around {span}, the chart shows a short period ruled by {ruler}, which also governs {area} here.",
+    if house := phase.get("occupies"):
+        return (f"The {ruler} subperiod in {span} highlights {area} through house {house}.",
+                f"{span} में {forecast_reply._HI_PLANETS[ruler]} की दशा का संबंध {area} से है क्योंकि यह ग्रह जन्म कुंडली के भाव {house} में है।",
+                f"{span} mein {ruler} ka period {area} se juda hai kyunki {ruler} birth chart ke house {house} mein hai.")[lang]
+    return (f"The {ruler} subperiod in {span} highlights {area} because {ruler} rules the relevant house.",
             f"इस कुंडली में {area} का संबंध {forecast_reply._HI_PLANETS[ruler]} से है, जिसकी दशा लगभग {span} में आती है।",
             f"Kundli mein {area} ka sambandh {ruler} se hai, jiski dasha {span} ke aas-paas hai.")[lang]
 
@@ -164,7 +197,15 @@ def _indication(a, span, area, lang, issued):
                 return (f"The timing indications are {level} because the planetary periods and short-term transits align.",
                         f"दशा और गोचर के मेल से इस समय के संकेत {level} हैं।",
                         f"Dasha aur gochar ke mel se is waqt ke indications {level} hain.")[lang]
-    level = _strength(a["support_count"], a.get("conflict_count", 0), lang)
+    support = a["support_count"]
+    audit, sens = a.get("classical", {}), a.get("sensitivity", {})
+    if not issued and audit.get("promise") == "Weak":
+        support = min(support, 1)
+    if not issued and (audit.get("timing_sensitive") or sens.get("verdict_stable") is False
+                       or sens.get("timing_stable") is False
+                       or a.get("precision", {}).get("confirmation") == "Hidden friction"):
+        support = min(support, 2)
+    level = _strength(support, a.get("conflict_count", 0), lang)
     if issued:
         span = ("the broader period", "पूरी अवधि", "poore period")[lang]
     return (f"For {span}, the chart shows {level} indications of {area}.",
@@ -197,12 +238,15 @@ def reading(a, question="", *, phase=None, followup=False):
     if followup and not issued and not ODDS.search(question) and not a.get("unavailable_count"):
         parts = []
     if not issued:
+        if event:
+            if lang == 0 and parts and not a.get("unavailable_count"):
+                parts[0] = indication.rstrip(".") + f", but the timing for {event} remains uncertain."
+            else:
+                parts.insert(0, (f"The timing for {event} remains uncertain.",
+                                 f"{event} का समय अभी साफ़ नहीं है।",
+                                 f"{event} ki timing abhi clear nahi hai.")[lang])
         if phase:
             parts.append(_phase_text(phase, area, lang))
-        if event:
-            parts.append((f"I can’t narrow down the timing for {event}.",
-                          f"{event} का समय अभी साफ़ नहीं है।",
-                          f"{event} ki timing abhi clear nahi hai.")[lang])
         parts.append(_limit(a, lang))
         stage = (a.get("career_context") or {}).get("stage")
         if not followup and stage in forecast_reply._TIPS:
@@ -243,7 +287,9 @@ def checkpoint(a, question):
 
 
 DETAIL_PROMPT = (
-    "The app already provides the timing and strength. Do not give another strength rating. "
+    "The app already provides the timing, strength and any validated shared theme. "
+    "Do not repeat the sources or give another strength rating. Translate the most relevant "
+    "verified tendency or a conditional book insight into a practical observation. "
     "Write ONLY one additional sentence under 35 words. Connect a specific detail from their situation "
     "or chart to a concrete sign of progress they can check. Distinguish the milestone they asked about "
     "from an earlier step. Skip generic advice. Do not repeat the conclusion, discuss birth time, give "

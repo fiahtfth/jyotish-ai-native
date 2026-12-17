@@ -21,14 +21,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import geo
-from .astro import constants as K, numerology, number_library
+from .astro import constants as K, numerology, number_library, palm_library
 from .astro import jaimini as J
 from .astro import ephem, matching, muhurta, prashna, saham, varsha
 from .astro import palm as palm_cv
 from .astro import vimshottari as native_vimshottari
 from .astro.engine import BirthInput, _rasi_positions, apply, calc_lock, dasha_year_days, engine
 from .auth import current_user
-from .chat import number_requests, orchestrator, palm_controls
+from .chat import concurrence, forecast_reply, number_requests, orchestrator, palm_controls
 from .db import BirthProfile, SynthesisCache, User, get_db
 from .llm import providers
 
@@ -483,14 +483,11 @@ def palmistry_reading(image: UploadFile = File(...),
     if not free_scan:
         _main()._check_question_credits(db, user.id)
     chart = orchestrator.palm_chart_context(profile, focus or "")
-    numbers = (number_library.context(profile, orchestrator._today_at(orchestrator.birth_input(profile)),
-                                      orchestrator.detect_domain(focus or ""), palm=True) if chart else "")
     try:
         result = providers.palm_reading(image_bytes, "image/jpeg", hand or "",
                                         focus or "", measurements=measurements,
                                         overlay_bytes=overlay_bytes, quality=quality,
                                         hand_geometry=hand_geometry,
-                                        chart_context=chart, number_context=numbers,
                                         language=language or "")
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))
@@ -502,6 +499,16 @@ def palmistry_reading(image: UploadFile = File(...),
     palm_controls.reserve_completed_scan(db, profile, revision)
     if profile.relation != "self" and not profile.permission_confirmed_at:
         raise HTTPException(409, "Confirm permission for this birth profile.")
+    # Compare only after vision has finished. Never save this synthesis as a palm feature.
+    if chart:
+        domain = orchestrator.detect_domain(focus) or "direction"
+        comparison = concurrence.for_profile(
+            profile, {"planets": chart["placements"]}, domain,
+            record={"sections": result["sections"], "cv_status": quality.get("status")})
+        lang = {"hi": 1, "hinglish": 2, "en": 0}.get(language, forecast_reply.language_index(focus))
+        connection = concurrence.personal_detail(comparison, lang, require_palm=True)
+        if connection:
+            result = {**result, "reading": result["reading"].rstrip() + "\n\n" + connection}
     messages = _store_palm_reading(db, profile, hand or "", focus or "", result, quality, free_scan)
     if not free_scan:
         balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
@@ -531,13 +538,7 @@ class PalmCompatIn(BaseModel):
 
 
 def _palm_record(profile: BirthProfile) -> dict | None:
-    if not profile.palm_analysis or not profile.palm_enabled:
-        return None
-    try:
-        data = json.loads(profile.palm_analysis)
-    except (ValueError, TypeError):
-        return None
-    return data if isinstance(data, dict) else None
+    return palm_library.saved(profile) or None
 
 
 def _kundli_note(db: Session, user: User, pa: BirthProfile, pb: BirthProfile) -> str:

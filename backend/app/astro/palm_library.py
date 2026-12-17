@@ -1,30 +1,85 @@
-"""Reviewed palmistry paraphrases keyed to clear recorded observations."""
+"""Shared admission policy and reviewed, feature-specific palm tradition notes."""
+import json
 import re
 
-# Everybody's Book of Luck, Project Gutenberg edition 55082. Line numbers
-# follow the plain-text edition indexed by number_library.SOURCES.
-_HEAD = (
-    (846, 847, r"branches? (?:early )?(?:away )?from (?:the )?life line|separates early from (?:the )?life line",
-     "An early separation of the head line from the life line is traditionally associated with an independent approach."),
-    (848, 855, r"(?:firm|clearly defined) head line|head line (?:is|looks) firm",
-     "A firm head line is traditionally associated with a purposeful approach. Treat this as a reflection prompt."),
+
+_UNCLEAR = re.compile(
+    r"\b(?:faint\w*|unclear|blurr?\w*|indistinct|obscur\w*|unreadable|invisible|unreliable|"
+    r"unknown|unsure|uncertain|uncertainty|possibly|maybe|could|may|might|weak|poor|barely|"
+    r"no|not|never|without|little|lack\w*|cannot|can['’]t|\w+n['’]t|"
+    r"(?:hard|difficult|impossible) to (?:trace|see|read|discern)|"
+    r"dhundhl\w*|aspasht|nahi[n]?|shayad|kamzor)\b|"
+    r"अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
+_FIELDS = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+
+
+def approved(sections, status=None):
+    """Check the entire section before truncation. A summary may repeat a rejected claim."""
+    if not isinstance(sections, dict) or status in ("failed", "rejected", "unusable", "poor"):
+        return {}
+    kept = {}
+    for field in _FIELDS:
+        text = sections.get(field)
+        if isinstance(text, str) and text.strip() and not _UNCLEAR.search(text):
+            kept[field] = text.strip()[:400]
+    if any(sections.get(k) and k not in kept for k in _FIELDS) or status == "partial":
+        kept.pop("summary", None)
+    return kept
+
+
+def clean_record(record):
+    if not isinstance(record, dict):
+        return {}
+    sections = approved(record.get("sections"), record.get("cv_status"))
+    if not sections:
+        return {}
+    metadata = {k: record[k] for k in ("hand", "analyzed_at", "cv_status") if isinstance(record.get(k), str)}
+    return {**metadata, "sections": sections, "summary": sections.get("summary", "")}
+
+
+def saved(profile):
+    if not getattr(profile, "palm_enabled", True):
+        return {}
+    try:
+        return clean_record(json.loads(getattr(profile, "palm_analysis", "") or "{}"))
+    except (ValueError, TypeError):
+        return {}
+
+
+# Everybody's Book of Luck, Project Gutenberg 55082, indexed in number_library.
+# Each entry is a symbolic paraphrase restricted to its recorded feature and topic.
+_WORK = {"career", "education", "direction", "business"}
+_RULES = (
+    ("head_line", _WORK | {"relocation"}, 846, 847,
+     r"branches? (?:early |off )?(?:away )?from (?:the )?life line|separates early from (?:the )?life line",
+     "An early separation from the life line is associated with an independent approach."),
+    ("head_line", _WORK | {"property", "finance", "debt"}, 848, 855,
+     r"(?:firm|clearly defined) head line|head line (?:is|looks) firm|स्पष्ट मस्तिष्क रेखा",
+     "A firm head line suggests a purposeful approach to a task."),
+    ("head_line", _WORK, 848, 855, r"curv\w* towards? (?:the )?(?:mount of )?apollo",
+     "A curve toward Apollo is associated with creative expression."),
+    ("head_line", _WORK, 848, 855, r"(?:starts?|begins?|originates?) near (?:the )?mount (?:of )?jupiter",
+     "A start near Jupiter is associated with taking the lead."),
+    ("head_line", {"finance", "business", "career"}, 846, 855, r"curv\w* towards? (?:the )?(?:mount of )?saturn",
+     "A curve toward Saturn is associated with a focus on practical resources."),
+    ("heart_line", {"relationship", "direction"}, 869, 877,
+     r"(?:starts?|begins?|rises?|originates?) (?:from )?between (?:saturn and jupiter|jupiter and saturn)",
+     "A start between Saturn and Jupiter suggests weighing practical considerations in close relationships."),
+    ("heart_line", {"relationship", "direction"}, 875, 883,
+     r"(?:crosses|spans) (?:the )?(?:entire|whole) palm|crosses the palm entirely",
+     "A heart line spanning the whole palm is associated with giving feelings a prominent role."),
+    ("fate_line", _WORK | {"relocation"}, 911, 922,
+     r"(?=.*\bfull[- ]length\b)(?=.*\b(?:central|centred|centered|middle)\b)",
+     "A full-length central fate line is associated with determination in making decisions."),
 )
-_UNCERTAIN = re.compile(r"\b(?:unclear|unsure|blur\w*|cannot|may|might|not|poor|no)\b|अस्पष्ट|नहीं", re.I)
 
 
 def retrieve(sections, domain):
-    """Select only exact observation matches. Unclear scans contribute no notes."""
-    if domain not in {"career", "education"} or not isinstance(sections, dict):
-        return []
-    text = sections.get("head_line")
-    if not isinstance(text, str) or _UNCERTAIN.search(text):
-        return []
-    hits = []
-    for start, end, pattern, note in _HEAD:
-        if re.search(pattern, text, re.I):
-            hits.append({"source": "luck", "edition": "55082", "lines": [start, end],
-                         "observation": "head_line", "text": note})
-    return hits
+    clear = approved(sections)
+    return [{"source": "luck", "edition": "55082", "lines": [start, end],
+             "observation": key, "text": note}
+            for key, topics, start, end, pattern, note in _RULES
+            if domain in topics and key in clear and re.search(pattern, clear[key], re.I)]
 
 
 def prompt_context(sections, domain):
@@ -32,4 +87,4 @@ def prompt_context(sections, domain):
     if not notes:
         return ""
     return "\nReviewed palm tradition notes (symbolic, conditional on the recorded line): " + " ".join(
-        item["text"] for item in notes)
+        item["text"] for item in notes[:3])

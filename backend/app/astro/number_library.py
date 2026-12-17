@@ -3,6 +3,7 @@
 Line ranges refer to the pinned plain-text editions. Only the reviewed paraphrase
 is supplied to a model. OCR, examples and unsupported claims stay out of prompts.
 """
+from datetime import date
 from pathlib import Path
 from functools import lru_cache
 from contextlib import closing
@@ -179,7 +180,42 @@ def request_notes(fields, facts, limit=6):
     return retrieve(keys, limit=limit)
 
 
-def context(profile, on, domain, palm=False, include_cycle=True):
+# Reviewed paraphrases of the vocation section of Numerology Made Plain.
+# Use one applicable root only. Keep example lives, occupational stereotypes
+# and raw OCR out of model prompts. The source span must exist in the archive.
+_WORK = {
+    1: (3627, "inventor", "For one, explore the difference between originating a project and carrying someone else's plan."),
+    2: (3641, "arbitrator", "For two, look for a concrete example of reconciling different interests at work."),
+    3: (3655, "expression", "For three, explore how much room a role leaves for communicating original ideas."),
+    4: (3655, "builder", "For four, look for work that combines technical skill with sustained follow-through."),
+    5: (3669, "schedule", "For five, compare the freedom to set a schedule with the demands of routine work."),
+    6: (3669, "educator", "For six, explore the mentoring and service responsibilities of the role."),
+    7: (3683, "quality", "For seven, compare a specialist role focused on quality with one measured by volume."),
+    8: (3697, "organizer", "For eight, consider who actually coordinates people and makes resource decisions."),
+    9: (3697, "humanitarian", "For nine, explore how creative work could serve a wider community."),
+}
+
+
+@lru_cache(maxsize=32)
+def _work_note(index, version, root):
+    start, anchor, note = _WORK[root]
+    try:
+        with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
+            hit = db.execute("SELECT 1 FROM passages WHERE passages MATCH ? "
+                             "AND source = 'taylor' AND start = ? LIMIT 1", (anchor, start)).fetchone()
+            return note if hit else ""
+    except (sqlite3.Error, OSError):
+        return ""
+
+
+def work_note(root):
+    try:
+        return _work_note(INDEX, INDEX.stat().st_mtime_ns, root) if root in _WORK else ""
+    except OSError:
+        return ""
+
+
+def context(profile, on, domain, palm=False, include_cycle=True, *, window=None):
     """Derived numbers only. No name, birth date, phone, photo or source titles."""
     try:
         dob = num.profile_birth(profile)
@@ -196,14 +232,41 @@ def context(profile, on, domain, palm=False, include_cycle=True):
     keys += ["m" + str(n["master"]) for n in values.values() if n["master"]]
     keys += ["concurrence", "name" if "chaldean" in values else "birth"]
     data = {k: n["steps"] for k, n in values.items()}
-    if include_cycle:
+    # Scope the cycles to the resolved question. Never use today's month for an annual reading.
+    if window:
+        first, last = window
+        if 0 <= last.year - first.year <= 1 and first <= last:
+            years = [[yr, num.cycles(dob, date(yr, 1, 1))["year"]["root"]]
+                     for yr in range(first.year, last.year + 1)]
+            if len(years) == 1:
+                data["calendar_year"] = years[0]
+            else:
+                data["calendar_years"] = years
+            roots = [v for _, v in years]
+            if first.replace(day=1) == last.replace(day=1):
+                cycles = num.cycles(dob, first)
+                data["personal_month"] = [first.strftime("%Y-%m"), cycles["month"]["root"]]
+                roots.insert(0, cycles["month"]["root"])
+                if first == last:
+                    data["personal_day"] = [first.isoformat(), cycles["day"]["root"]]
+                    roots.insert(0, cycles["day"]["root"])
+            keys.extend(["cycles", *("r" + str(root) for root in roots)])
+    elif include_cycle:
         data["calendar_year"] = [on.year, b["cycles"]["year"]["root"]]
+        keys.extend(["cycles", "r" + str(b["cycles"]["year"]["root"])])
+    if any(row["debt"] for row in values.values()):
+        keys.append("debt")
     keys += ["r" + str(n["root"]) for n in values.values()]
     if "chaldean" in values:
         keys += ["chaldean", "pythagorean"]
     data["missing_digits"] = b["missing"]
     data["repeated_digits"] = b["repeated"]
-    data["reference_notes"] = [p["text"] for p in retrieve(keys, limit=8)]
+    if domain in {"direction", "education", "career"}:
+        keys.append("grid")
+    data["reference_notes"] = [p["text"] for p in retrieve(keys, limit=10)]
+    if domain in {"business", "career"}:
+        if insight := work_note(b["bhagyank"]["root"]):
+            data["bhagyank_work_reflection"] = insight
     return ("\nNUMEROLOGY (calculated symbolic context, each sequence ends in its root): "
             + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             + "\nGive one integrated reading. Keep the Kundali verdict, dates and uncertainty fixed. "
@@ -212,7 +275,8 @@ def context(profile, on, domain, palm=False, include_cycle=True):
             + "When relevant, name one specific shared tendency or tension in everyday language. "
             "Distinguish the sources. Do not claim agreement without evidence, count votes, change "
             "confidence, infer events from numbers or give citations. Do not infer missing values. "
-            "Use the personal year only for the stated calendar year. Missing digits are never deficits. Skip symbolism for factual lookups.\n")
+            "Treat name values as the display spelling only. Use calendar cycles only within their labelled dates. "
+            "Use the applicable reviewed note to connect a strength with a specific trade-off. Missing digits are never deficits. Skip symbolism for factual lookups.\n")
 
 
 def report_notes(data):
@@ -247,16 +311,11 @@ def comparison(profile, domain, reply):
     Never derive personality from a line's shape or infer confirmation of a date.
     """
     from .. import reply_language
-    from ..llm.providers import _UNCLEAR_PALM
+    from . import palm_library
     fields = {"career": ("head_line", "fate_line"), "education": ("head_line",),
               "relationship": ("heart_line",)}.get(domain)
-    if not fields or not profile.palm_analysis:
-        return ""
-    try:
-        sections = json.loads(profile.palm_analysis)["sections"]
-    except (KeyError, TypeError, ValueError):
-        return ""
-    if not isinstance(sections, dict):
+    sections = palm_library.saved(profile).get("sections")
+    if not fields or not sections:
         return ""
     # This vocabulary is deliberately small. Unsupported descriptions are skipped.
     terms = {
@@ -274,7 +333,7 @@ def comparison(profile, domain, reply):
         return re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", text, re.I)
 
     def themes(text):
-        if (not isinstance(text, str) or _UNCLEAR_PALM.search(text)
+        if (not isinstance(text, str) or palm_library._UNCLEAR.search(text)
                 or contains(text, r"no|not|never|without|lack\w*|little|poor|weak|isn't|doesn't|cannot|नहीं|कमी|नही|nahi")):
             return []
         return [k for k, pattern in terms.items() if contains(text, pattern)]
