@@ -396,9 +396,14 @@ def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: st
     for key in ("observations", "photo_stats"):
         if key in result:
             record[key] = result[key]
-    from .astro.palm_library import repeatability
-    if repeated := repeatability(profile.palm_analysis, record):
-        record["repeatability"] = repeated
+    hands = palm_library.prior_hands(profile.palm_analysis)
+    if hand in ("left", "right"):
+        previous = hands.get(hand)
+        if repeated := palm_library.repeatability(json.dumps(previous), record):
+            record["repeatability"] = repeated
+        other = hands.get("right" if hand == "left" else "left")
+        if other:
+            record["other_hand"] = other
     profile.palm_analysis = json.dumps(record, ensure_ascii=False)
     conv = _main()._profile_conversation(db, profile)
     photos = "a photo" if photo_count == 1 else f"{photo_count} photos"
@@ -428,6 +433,8 @@ def _clean_palm_photo(image: UploadFile) -> bytes:
         with Image.open(io.BytesIO(image_bytes)) as photo:
             if photo.format not in {"JPEG", "PNG", "WEBP"}:
                 raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
+            if min(photo.size) < 96 or max(photo.size) > 5 * min(photo.size):
+                raise HTTPException(422, "Use a larger photo with clear palm lines. No charge was made.")
             if photo.width * photo.height > 24_000_000 or getattr(photo, "n_frames", 1) != 1:
                 raise HTTPException(422, "Each photo must be a still image of at most 24 megapixels.")
             photo.load()
@@ -478,6 +485,21 @@ def palmistry_reading(image: list[UploadFile] = File(...),
         raise HTTPException(413, "Palm photos must total at most 8MB.")
     # Decode sequentially so only one full-resolution bitmap is needed at a time.
     photos = [_clean_palm_photo(upload) for upload in image]
+    photo_stats, bad_view = palm_library.preflight(dict(zip(labels, photos)))
+    if bad_view:
+        view, reason = bad_view
+        lang = {"hi": 1, "hinglish": 2}.get(language, 0)
+        label = {"full": ("full hand", "पूरी हथेली", "full hand"),
+                 "centre": ("palm centre", "हथेली का बीच", "palm centre"),
+                 "edge": ("little-finger edge", "छोटी उँगली का किनारा", "little finger edge")}[view][lang]
+        help_text = {
+            "duplicate": ("Use a different angle.", "दूसरे कोण से लें।", "Doosre angle se lein."),
+            "lighting": ("Use even daylight without glare.", "समान रोशनी में चमक से बचें।", "Barabar roshni mein lein, glare se bachein."),
+            "focus": ("Hold still and tap to focus on the lines.", "हाथ स्थिर रखकर रेखाओं पर फ़ोकस करें।", "Haath stable rakhein aur lines par focus karein.")
+        }[reason][lang]
+        raise HTTPException(422, (f"Retake the {label} photo. {help_text} No charge was made.",
+                                  f"फिर से फ़ोटो लें ({label})। {help_text} कोई शुल्क नहीं लगा।",
+                                  f"{label} ki photo dobara lein. {help_text} Koi charge nahi laga.")[lang])
     image_bytes = photos[0]
     # The detector expects the entire hand. Only vision interprets close-ups.
     # Deterministic CV pass — non-fatal: fall back to pure vision on any failure.
@@ -529,8 +551,7 @@ def palmistry_reading(image: list[UploadFile] = File(...),
     palm_controls.reserve_completed_scan(db, profile, revision)
     if profile.relation != "self" and not profile.permission_confirmed_at:
         raise HTTPException(409, "Confirm permission for this birth profile.")
-    from .astro.palm_library import photo_stats
-    result["photo_stats"] = {view: photo_stats(data) for view, data in zip(labels, photos)}
+    result["photo_stats"] = photo_stats
     # Compare only after vision has finished. Never save this synthesis as a palm feature.
     if chart:
         domain = orchestrator.detect_domain(focus) or "direction"

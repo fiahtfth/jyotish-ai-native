@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import json
 
 from . import career_events, core, event_topics, preregistration
-from ..db import BirthProfile, PredictionRecord
+from ..db import BirthProfile, PredictionRecord, _utcnow
 
 
 def comparison(facts, card):
@@ -65,12 +65,13 @@ def record(db, profile, birth, facts, card, domain, event, question, reply, toda
                                      "end": str(date.fromisoformat(card.range["end"]) - timedelta(days=1))},
                 "display_label": card.confidence, "sensitivity": {"assumed_precision": birth.birth_time_precision},
                 "classical": {"promise": card.details["promise"]["grade"]}, "core": evidence}
-    payload = preregistration.build(analysis, question=question, reply=reply, settings_dict=birth.settings.fingerprint_dict(),
+    registered_at = _utcnow()
+    payload = preregistration.build(analysis, question=question, reply=reply, settings_dict=birth.settings.fingerprint_dict(), now=registered_at,
                                     calc_fingerprint=fingerprint, protocol=event_topics.VERSION)
     payload["core"] = evidence
     payload["core_rule_hash"] = preregistration.sha256(core.topic(card.topic))
     payload["rule_pack"]["version"] = event_topics.VERSION
-    rec = PredictionRecord(profile_id=profile.id, domain=domain, question=question, window_start=lo,
+    rec = PredictionRecord(created_at=registered_at, profile_id=profile.id, domain=domain, question=question, window_start=lo,
                            window_end=hi, protocol=event_topics.VERSION, forecast=disposition,
                            event_type=event["event_type"], success_criteria=criteria,
                            convergence=card.confidence, layer_verdicts=preregistration.canonical({"core": card.verdict}),

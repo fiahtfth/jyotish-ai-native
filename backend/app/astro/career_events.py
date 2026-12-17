@@ -19,15 +19,15 @@ RULES = {
 _SEARCH_STAGES = {
     "not_searching": r"i(?: am|'m) not (?:applying|looking for (?:a )?(?:new )?job)|i stopped (?:applying|my job search)",
     "applying": r"i(?: am|'m| have been|'ve been) (?:actively )?applying (?:for|to) (?:new )?(?:jobs?|roles?)",
-    "interviewing": r"i(?: am|'m) (?:currently )?interviewing for (?:a |new )?(?:job|role)|i have (?:an?|a job) interview (?:scheduled|booked)",
+    "interviewing": r"i(?: am|'m) (?:currently )?interviewing for (?:a |new )?(?:job|role)|i have (?:an?|a job) (?:final )?interview (?:scheduled|booked|on)|my (?:final )?interview (?:is )?(?:scheduled|booked|on)",
 }
 _STAGES = {
     "promotion": {
         "no_review_scheduled": r"i (?:have no|don.t have a) (?:performance )?review scheduled",
-        "review_scheduled": r"i have a (?:performance )?review scheduled|my (?:performance )?review is (?:scheduled|booked)",
+        "review_scheduled": r"i have a (?:performance )?review scheduled|my (?:performance )?review is (?:scheduled|booked)|my manager scheduled my (?:performance )?review",
         "promotion_discussed": r"my (?:manager|boss) (?:has )?(?:discussed|raised) (?:a |my )?promotion",
     },
-    "job_change": {**_SEARCH_STAGES, "offer_received": r"i(?: have|'ve) received a (?:written|formal) (?:job )?offer"},
+    "job_change": {**_SEARCH_STAGES, "offer_received": r"i(?: have|'ve)? (?:already )?(?:received|got|accepted) (?:a |my )?(?:written|formal) (?:job )?offer"},
     "job_offer": _SEARCH_STAGES,
 }
 
@@ -36,7 +36,7 @@ def reported_stage(event_type, user_messages):
     """Recognize explicit current statements. Unknown facts stay unspecified."""
     rules = _STAGES.get(event_type, {})
     for message in reversed(user_messages[-6:]):
-        clauses = re.split(r"(?<=[.!?])\s+|[;\n]", message.replace("’", "'"))
+        clauses = re.split(r"(?<=[.!?।])\s+|[;\n]|,\s+(?=when|will i|can i)", message.replace("’", "'"))
         for clause in reversed(clauses):
             if clause.rstrip().endswith("?") or re.search(r"\b(?:if|might|maybe|suppose|example)\b", clause, re.I):
                 continue

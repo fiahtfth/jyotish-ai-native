@@ -118,9 +118,24 @@ def verify(reg, record=None) -> bool:
         return False
     if record is not None:
         if payload.get("schema") == 2 and hasattr(record, "protocol"):
+            if (getattr(record, "domain", None) and payload.get("domain")
+                    and record.domain != payload["domain"]):
+                return False
+            if (getattr(record, "created_at", None) and payload.get("registered_at") and payload.get("protocol")):
+                try:
+                    registered = datetime.fromisoformat(payload["registered_at"]).replace(tzinfo=None)
+                    if abs((record.created_at.replace(tzinfo=None) - registered).total_seconds()) >= 2:
+                        return False
+                except (ValueError, TypeError, AttributeError):
+                    return False
             if (getattr(record, "snapshot_json", None) and payload.get("protocol")):
                 try:
-                    reply = json.loads(record.snapshot_json)["reply"]
+                    snapshot = json.loads(record.snapshot_json)
+                    if not isinstance(snapshot, dict):
+                        return False
+                    if payload.get("calc_fingerprint") and snapshot.get("fingerprint") != payload["calc_fingerprint"]:
+                        return False
+                    reply = snapshot["reply"]
                 except (KeyError, TypeError, ValueError):
                     return False
                 if sha256(reply) != payload.get("reply_hash") or sha256(record.question) != payload.get("question_hash"):

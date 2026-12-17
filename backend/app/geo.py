@@ -79,6 +79,31 @@ def search_places(query: str, limit: int = 8) -> list[dict]:
     return out
 
 
+def forecast_calendar(birth):
+    """Freeze the zone independently of the historical birth-time UTC offset."""
+    name = _tf.timezone_at(lat=birth.lat, lng=birth.lon)
+    try:
+        if name:
+            return {"zone": ZoneInfo(name).key}
+    except ZoneInfoNotFoundError:
+        pass
+    return {"offset": birth.tz_offset}
+
+
+def forecast_zone(calendar):
+    if calendar.get("zone"):
+        return ZoneInfo(calendar["zone"])
+    return timezone(timedelta(hours=calendar.get("offset", 0)))
+
+
+def forecast_day(instant, calendar):
+    """Map a UTC instant to the same local day for chat, enrolment and check-in."""
+    zone = forecast_zone(calendar)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    return instant.astimezone(zone).date()
+
+
 def historical_utc_offset(lat: float, lon: float, when: datetime, fallback: float) -> float:
     """UTC offset (hours) at lat/lon for the local datetime `when`."""
     tzname = _tf.timezone_at(lat=lat, lng=lon)

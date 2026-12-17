@@ -37,6 +37,12 @@ def test_study_is_private_optional_and_frozen(monkeypatch):
         assert "birth_input" not in row.payload_json
     assert client.post(url, headers=h, json=body).status_code == 409
     assert client.put(url, headers=h, json={"outcome":"did_not"}).status_code == 409
+    from datetime import timezone
+    due_instant = datetime.fromisoformat(info["checkin_at"].replace("Z", "+00:00")).astimezone(timezone.utc).replace(tzinfo=None)
+    monkeypatch.setattr(api_outcomes, "_utcnow", lambda: due_instant - timedelta(seconds=1))
+    assert not client.get(url, headers=h).json()["due"]
+    monkeypatch.setattr(api_outcomes, "_utcnow", lambda: due_instant)
+    assert client.get(url, headers=h).json()["due"]
     later = datetime.fromisoformat(info["end"]) + timedelta(days=1)
     monkeypatch.setattr(api_outcomes, "_utcnow", lambda: later)
     assert client.get(url, headers=h).json()["due"]

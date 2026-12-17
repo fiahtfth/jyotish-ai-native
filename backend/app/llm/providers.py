@@ -501,9 +501,13 @@ def _palm_result(response, keys, failure_message, empty_message, *, retake_messa
     if issues("", reading) or not any(sections[key] for key in keys if key != "summary"):
         raise RuntimeError(failure_message)
     output = {"reading": reading, "sections": sections}
-    if views and "observations" in result:
+    if views:
         from ..astro.palm_library import observations
-        output["observations"] = observations(result["observations"], views)
+        output["observations"] = observations(result.get("observations"), views)
+        if retake_message and (not any(sections.get(k) and v["visibility"] == "clear"
+                                       for k, v in output["observations"].items())
+                               or (len(views) > 1 and result.get("same_hand") is not True)):
+            raise PalmRetake(retake_message)
     return output
 
 
@@ -583,7 +587,8 @@ event dates or predictions, or infer anything from an uncertain feature."""
                + ", ".join(SECTION_KEYS) + " and reading. Each section should be a short paragraph. "
                'Use "" for unseen features. Include each clearly visible minor line in minor_lines. '
                "The reading is the full narrative including hand shape when visible and the interpretive caveat.")
-    prompt += (" Also include observations, an object keyed by visible section except summary. "
+    prompt += (" Include same_hand as a boolean. Set it true only if all submitted images match the same palm."
+               " Also include observations, an object keyed by visible section except summary. "
                "Each entry must have feature (visible shape only, under 160 characters), "
                "views (array using only supplied full, centre, edge), visibility (clear/unclear/hidden), "
                "polarity of interpretation (positive/negative/mixed/neutral), confidence (high/medium/low), "

@@ -125,7 +125,9 @@ def test_saved_palm_refines_issued_event_without_retiming(library, monkeypatch, 
     pid = client.get("/api/auth/me", headers=h).json()["active_profile_id"]
     with SessionLocal() as db:
         db.get(BirthProfile, pid).palm_analysis = json.dumps(
-            {"hand": "left", "sections": {"head_line": "A long, clear line."}})
+            {"hand": "left", "sections": {"head_line": "A long, clear line suggests patience."},
+             "observations": {"head_line": {"feature": "long clear crease", "confidence": "high",
+                "polarity": "positive", "visibility": "clear", "views": ["full"], "agreement": "single"}}})
         db.commit()
     monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
     monkeypatch.setattr(providers, "_classify", lambda *a, **kw: "")

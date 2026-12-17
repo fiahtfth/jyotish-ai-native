@@ -6,12 +6,13 @@ import re
 _UNCLEAR = re.compile(
     r"\b(?:faint\w*|unclear|blurr?\w*|indistinct|obscur\w*|unreadable|invisible|unreliable|"
     r"unknown|unsure|uncertain|uncertainty|possibly|maybe|could|may|might|weak|poor|barely|"
+    r"rarely|seldom|hard for|hardly|needs? to improve|not yet|still developing|"
     r"struggl\w*|difficult\w*|challeng\w*|inconsistent|conflict\w*|contradict\w*|absent|limited|"
     r"avoid\w*|unable|uncomfortable|trouble|dikkat|mushkil|kami|kamjor|pareshani|"
     r"no|not|never|without|little|lack\w*|cannot|can['’]t|\w+n['’]t|"
     r"(?:hard|difficult|impossible) to (?:trace|see|read|discern)|"
     r"dhundhl\w*|aspasht|nahi[n]?|shayad|kamzor)\b|"
-    r"संघर्ष|दिक्कत|कठिन|मुश्किल|परेशानी|अभाव|विरोध|अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
+    r"बाधा|संघर्ष|दिक्कत|कठिन|मुश्किल|परेशानी|अभाव|विरोध|अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
 SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "minor_lines", "mounts", "summary")
 
 
@@ -41,7 +42,7 @@ def observations(raw, views):
         seen = item.get("views")
         feature = item.get("feature")
         if (not isinstance(seen, list) or not seen or len(seen) > 3
-                or not all(isinstance(v, str) and v in views for v in seen)
+                or not all(isinstance(v, str) and v in views for v in seen) or len(set(seen)) != len(seen)
                 or not isinstance(feature, str) or not feature.strip() or len(feature) > 160
                 or item.get("polarity") not in ("positive", "negative", "neutral", "mixed")
                 or item.get("visibility") not in ("clear", "unclear", "hidden")
@@ -59,8 +60,57 @@ def photo_stats(data):
     with Image.open(BytesIO(data)) as src:
         gray = src.convert("L")
         gray.thumbnail((384, 384))
-        return {"brightness": round(ImageStat.Stat(gray).mean[0], 1),
-                "edge_contrast": round(ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0], 1)}
+        if min(gray.size) < 4:
+            return {"brightness": 0, "contrast": 0, "edge_contrast": 0}
+        stats = ImageStat.Stat(gray)
+        edges = gray.filter(ImageFilter.FIND_EDGES).crop((1, 1, gray.width-1, gray.height-1))
+        return {"brightness": round(stats.mean[0], 1), "contrast": round(stats.stddev[0], 1),
+                "edge_contrast": round(ImageStat.Stat(edges).stddev[0], 1)}
+
+
+def preflight(views):
+    """Cheap gross defects only. Never infer readability from a sharpness score alone."""
+    stats, seen = {}, set()
+    from hashlib import sha256
+    for label, image in views.items():
+        digest = sha256(image).digest()
+        stats[label] = s = photo_stats(image)
+        if digest in seen:
+            return {}, (label, "duplicate")
+        seen.add(digest)
+        if s["brightness"] < 16 or s["brightness"] > 247 or s["contrast"] < 6:
+            return {}, (label, "lighting")
+        if s["edge_contrast"] < 2:
+            return {}, (label, "focus")
+    return stats, None
+
+
+def prior_hands(raw):
+    """At most one structured record per side. No old images, nested history or orphaned summaries."""
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    previous = data.get("other_hand")
+    return {x["hand"]: {k: v for k, v in x.items() if k != "other_hand"}
+            for x in (previous, data) if isinstance(x, dict) and x.get("hand") in ("left", "right")
+            and x.get("observations")}
+
+
+def evidence_record(profile, record=None, hand=None):
+    if not getattr(profile, "palm_enabled", True):
+        return {}
+    if record is None:
+        raw = getattr(profile, "palm_analysis", None)
+        try:
+            record = prior_hands(raw).get(hand) if hand else json.loads(raw or "{}")
+        except (ValueError, TypeError):
+            return {}
+    if not isinstance(record, dict) or not record.get("observations"):
+        return {}
+    return clean_record(record)
 
 
 def repeatability(previous, current):

@@ -48,7 +48,7 @@ _LABELS = {"chart": ("the birth chart", "कुंडली", "Kundali"),
            "numbers": ("the birth numbers", "जन्म अंक", "birth numbers")}
 
 
-def for_profile(profile, facts, domain, *, include_palm=True, record=None, window=None) -> Comparison:
+def for_profile(profile, facts, domain, *, include_palm=True, record=None, window=None, hand=None) -> Comparison:
     rules = _CHART_RULES.get(domain)
     if not rules:
         return Comparison((), {})
@@ -60,12 +60,12 @@ def for_profile(profile, facts, domain, *, include_palm=True, record=None, windo
             if planets.get(planet, {}).get("house") == house:
                 evidence.append(Evidence("chart", f"D1.{planet}.house.{house}", theme))
     if include_palm and getattr(profile, "palm_enabled", True):
-        data = palm_library.saved(profile) if record is None else palm_library.clean_record(record)
-        sections = data.get("sections", {})
+        sides = ("left", "right") if hand == "both" else (hand,)
+        views = [palm_library.evidence_record(profile, record, side).get("sections", {}) for side in sides]
         for theme in dict.fromkeys(t for _, _, t in rules):
             fields, pattern = _PALM_RULES[theme]
-            for key in (*fields, "minor_lines"):
-                if re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", sections.get(key, ""), re.I):
+            for key in fields:
+                if all(re.search(r"(?<!\w)(?:" + pattern + r")(?!\w)", s.get(key, ""), re.I) for s in views):
                     evidence.append(Evidence("palm", f"palm.{key}", theme))
                     break
     try:
@@ -75,20 +75,9 @@ def for_profile(profile, facts, domain, *, include_palm=True, record=None, windo
     else:
         for key, total in (("mulank", dob.day), ("bhagyank", numerology.digit_sum(dob.strftime("%Y%m%d")))):
             evidence.append(Evidence("numbers", key, numerology.reduce_number(total)["root"]))
-        # One method per theme. Only use a name when both systems agree.
-        try:
-            roots = {v["root"] for v in numerology.name_numbers(getattr(profile, "display_name", "")).values()}
-            if len(roots) == 1:
-                evidence.append(Evidence("numbers", "name", roots.pop()))
-        except (TypeError, ValueError):
-            pass
-        for digit, count in numerology.grid(dob.isoformat().replace("-", ""))["repeated"].items():
-            if count >= 3:
-                evidence.append(Evidence("numbers", "grid", digit))
-        if window and window[0] <= window[1] and window[0].year == window[1].year:
-            first, last = window
-            scope_key = "day" if first == last else "month" if first.month == last.month else "year"
-            evidence.append(Evidence("numbers", scope_key, numerology.cycles(dob, first)[scope_key]["root"]))
+        # Only the primary birth roots are preselected for automatic comparison.
+        # Name spelling, grid repetitions and current cycles remain available in
+        # their own reading. Searching them all for a match biases agreement.
     grouped = {}
     for item in evidence:
         grouped.setdefault(item.theme, {}).setdefault(item.method, item)

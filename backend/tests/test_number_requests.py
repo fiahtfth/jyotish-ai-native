@@ -7,7 +7,9 @@ import pytest
 from app.chat import number_requests as nr, concurrence
 
 PROFILE = SimpleNamespace(year=1990, month=5, day=15, display_name="Arjun",
-                          palm_analysis='{"sections":{"head_line":"Practical planning."}}')
+                          palm_analysis='{"sections":{"head_line":"Practical planning."},'
+                                        '"observations":{"head_line":{"feature":"straight","views":["full"],'
+                                        '"visibility":"clear","polarity":"positive","confidence":"high","agreement":"single"}}}')
 ON = date(2026, 12, 17)
 
 

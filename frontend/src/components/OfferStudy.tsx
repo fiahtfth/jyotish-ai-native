@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errMsg } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
@@ -11,22 +11,62 @@ type Actions = { data: Status; pending: boolean; change: (method: string, body?:
 export function useOfferStudy(id: number | undefined, busy: boolean) {
   const { lang } = useI18n();
   const [state, setState] = useState<{ id: number; data: Status }>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ id: number; message: string }>();
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<number>();
+  const [retry, setRetry] = useState(0);
+  const version = useRef(0);
+  const data = state?.id === id ? state?.data : undefined;
+  const checkinAt = !data?.due && data?.checkin_at;
   useEffect(() => {
-    let active = true;
-    if (id) void api.offerStudy(id).then(data => {
-      if (active) setState({ id, data });
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [id]);
-  if (!id || !state || state.id !== id) return {};
-  const data = state.data;
-  const text = (en: string, hi: string, mixed: string) => lang === "hi" ? hi : lang === "hinglish" ? mixed : en;
-  async function change(method: string, body?: object) {
     if (!id || pending) return;
+    let loading = false, active = true;
+    async function refresh() {
+      if (!id || loading || document.hidden) return;
+      loading = true;
+      const request = ++version.current;
+      try {
+        const data = await api.offerStudy(id);
+        if (active && version.current === request) {
+          setState({ id, data });
+          setFailed(undefined);
+        }
+      } catch {
+        if (active && version.current === request) setFailed(id);
+      } finally { loading = false; }
+    }
+    void refresh();
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [id, pending, retry]);
+  useEffect(() => {
+    if (!checkinAt || pending || failed === id) return;
+    const delay = Date.parse(checkinAt) - Date.now();
+    if (!Number.isFinite(delay)) return;
+    const timer = window.setTimeout(() => setRetry(v => v + 1), delay < 0 ? 30_000 : Math.min(delay + 1000, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [checkinAt, pending, id, failed, retry]);
+  const text = (en: string, hi: string, mixed: string) => lang === "hi" ? hi : lang === "hinglish" ? mixed : en;
+  if (!id) return {};
+  if (failed === id) return { preferences: <div className="mt-3 text-sm" role="alert">
+    {text("Couldn’t load follow-ups.", "फ़ॉलो-अप लोड नहीं हुए।", "Follow-ups load nahi hue.")}
+    <button className={button} onClick={() => setRetry(v => v + 1)}>{text("Retry", "फिर कोशिश करें", "Phir try karein")}</button>
+  </div> };
+  if (!data) return {};
+  async function change(method: string, body?: object) {
+    if (!id || !data || pending) return;
+    version.current++;
     setPending(true);
-    setError("");
+    setError(undefined);
     try {
       if (method === "reminders") {
         const res = await api.predictionFollowups(!data.followups);
@@ -34,11 +74,11 @@ export function useOfferStudy(id: number | undefined, busy: boolean) {
       } else {
         setState({ id, data: await api.offerStudy(id, method, body) });
       }
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setError({ id, message: errMsg(e) }); }
     finally { setPending(false); }
   }
   const props = { data, change, text, pending: pending || busy };
-  const alert = error && <p className="text-sm" role="alert">{error}</p>;
+  const alert = error?.id === id && <p className="text-sm" role="alert">{error.message}</p>;
   return {
     preferences: <div className="mt-3 space-y-3 text-sm">
       <label className="flex gap-2 items-center">
@@ -80,6 +120,7 @@ function Study({ data, pending, change, text }: Actions) {
           <option value="not_searching">{text("Not looking", "तलाश में नहीं", "Job nahi dhoondh raha/rahi")}</option>
           <option value="applying">{text("Applying", "आवेदन कर रहे हैं", "Apply kar raha/rahi hoon")}</option>
           <option value="interviewing">{text("Interviewing", "इंटरव्यू चल रहे हैं", "Interviews chal rahe hain")}</option>
+          <option value="awaiting_approval">{text("Final interview done, awaiting approval", "अंतिम इंटरव्यू के बाद मंज़ूरी का इंतज़ार", "Final interview ho gaya, approval ka intezar hai")}</option>
         </select>
       </label>
       {stage === "interviewing" && <label className="block">

@@ -206,12 +206,17 @@ def _new_factors(gates):
     return additions
 
 
+def timing_targets(facts, domain):
+    target = facts["houses"][K.DOMAINS[domain]["houses"][0]]["sign"]
+    return {target, facts["planets"][lord(target)]["sign"]}
+
+
 def window_audit(facts, birth, domain, when, calibrated):
     spec, planets = K.DOMAINS[domain], facts["planets"]
     h = spec["houses"][0]
     target = facts["houses"][h]["sign"]
     ruler = lord(target)
-    targets = {target, planets[ruler]["sign"]}
+    targets = timing_targets(facts, domain)
     stamp = (when.year, when.month, when.day)
     transits = engine.transit_positions(stamp, precision._place(birth), birth.settings)
     vim = engine.running_vimshottari(birth, stamp)
@@ -361,6 +366,7 @@ def apply(analysis, facts, birth, domain, start, end, calibrated, prec, natal):
         log.exception("Classical chart audit unavailable for %s", domain)
         audit = {"promise": "Unavailable", "timing_sensitive": True, "scores": [], "tables": [],
                  "note": "The classical calculations are unavailable for this reading."}
+    audit["screen"] = prec["timing"].get("screen", {})
     analysis["classical"] = audit
     eclipses = prec["fast_triggers"]
     if eclipses.get("eclipses"):

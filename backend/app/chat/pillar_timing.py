@@ -29,7 +29,7 @@ _AREAS = {
 _EVENTS = {
     "promotion": ("a formal promotion", "पदोन्नति", "promotion"),
     "job_change": ("starting work with a new employer", "दूसरी कंपनी में नौकरी शुरू करने", "nayi company join karne"),
-    "job_offer": ("a formal job offer", "नौकरी का प्रस्ताव", "job offer"),
+    "job_offer": ("a written job offer", "लिखित नौकरी का प्रस्ताव", "written job offer"),
     "business_launch": ("opening a business", "व्यवसाय शुरू करने", "business shuru karne"),
     "marriage": ("a wedding", "शादी", "shaadi"),
     "property_purchase": ("completing a property purchase", "संपत्ति खरीदने", "property khareedne"),
@@ -112,9 +112,9 @@ def _limit(a, lang):
                 "जाँची गई किसी भी अवधि में दशा और छोटे गोचर एक साथ अनुकूल नहीं हैं।",
                 "Check kiye gaye kisi bhi period mein dasha aur short-term transits saath nahi aa rahe.")[lang]
     if "scores" in audit and not candidates:
-        return ("The transit search found no distinct period to test more closely.",
-                "गोचर में ऐसी अलग अवधि नहीं मिली जिसकी और बारीकी से जाँच की जा सके।",
-                "Transits mein koi alag period nahi mila jise aur closely check kar sakein.")[lang]
+        return ("The transits don’t narrow it to a particular stretch of time.",
+                "गोचर से किसी खास अवधि का संकेत साफ़ नहीं है।",
+                "Transits se koi khaas period clear nahi hota.")[lang]
     if sens.get("assumed_precision") == "approximate":
         return ("A more precise estimate depends on verifying the recorded birth time.",
                 "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
@@ -190,6 +190,85 @@ def _strength(support, conflicts, lang):
     return ("weak", "कमज़ोर", "weak")[lang]
 
 
+def display_label(a, *, timing=False):
+    """Keep the broad-domain label separate from an issued window's strength."""
+    if a.get("unavailable_count") or "support_count" not in a:
+        return None
+    audit, sens = a.get("classical", {}), a.get("sensitivity", {})
+    if timing and a["decision"]["disposition"] == "event_indicated":
+        window = a["decision"]["window"]
+        for score in audit.get("scores", [])[1:]:
+            if (score.get("complete") and score.get("dasha_aligned") and score.get("micro_aligned")
+                    and all(score.get(k) == window[k] for k in ("start", "end"))
+                    and score.get("count") in (3, 4)):
+                return _strength(score["count"], 0, 0)
+        return None
+    support = a["support_count"]
+    if audit.get("promise") == "Weak":
+        support = min(support, 1)
+    if (audit.get("timing_sensitive") or sens.get("verdict_stable") is False
+            or sens.get("timing_stable") is False
+            or a.get("precision", {}).get("confirmation") == "Hidden friction"):
+        support = min(support, 2)
+    return _strength(support, a.get("conflict_count", 0), 0)
+
+
+_EVENT_FOCUS = {
+    "job_offer": ("a written offer", "लिखित प्रस्ताव", "written offer"),
+    "promotion": ("a formal change in title", "औपचारिक पदोन्नति", "formal promotion"),
+    "job_change": ("a move to another employer", "नई कंपनी में काम शुरू करने", "nayi company join karne"),
+}
+
+
+def event_detail(a, lang):
+    key = ((a.get("decision") or {}).get("event") or {}).get("event_type")
+    sample = (a.get("career_event_method") or {}).get("background_sample")
+    if key == "exam_pass":
+        ruler = a.get("book_conditions", {}).get("lords", {}).get("4")
+        if ruler:
+            return (f"{ruler} rules your house of learning. I’d weigh your practice results more heavily for the pass mark.",
+                    f"आपकी कुंडली में शिक्षा के भाव का स्वामी {forecast_reply._HI_PLANETS.get(ruler, ruler)} है। पास होने का अंदाज़ा लगाने में अभ्यास के अंक ज़्यादा मदद करेंगे।",
+                    f"Aapke learning house ka ruler {ruler} hai. Pass mark ka andaaza lagane ke liye mock scores ko zyada weight dijiye.")[lang]
+    if key not in _EVENT_FOCUS or not sample:
+        return ""
+    goal = _EVENT_FOCUS[key][lang]
+    # A midpoint sample gives context only. It cannot support a new date.
+    contacts = sample.get("contacts", [])
+    missing = sample.get("missing", [])
+    if (a.get("classical", {}).get("timing_sensitive") or
+            a.get("sensitivity", {}).get("assumed_precision") in {"approximate", "unknown"}):
+        return {
+            "job_offer": ("An encouraging interview can still leave the written offer undecided.",
+                          "अच्छे इंटरव्यू के बाद भी लिखित प्रस्ताव का फ़ैसला बाकी हो सकता है।",
+                          "Achhe interview ke baad bhi written offer ka decision baaki ho sakta hai."),
+            "promotion": ("More responsibility can come before a change in title or pay.",
+                          "पद या वेतन बदलने से पहले ज़िम्मेदारियाँ बढ़ सकती हैं।",
+                          "Title ya pay badalne se pehle zimmedariyan badh sakti hain."),
+            "job_change": ("A start with another employer also depends on notice and release terms.",
+                           "नई जगह काम शुरू करने का समय नोटिस और कार्यमुक्ति की शर्तों पर भी निर्भर है।",
+                           "Nayi job ki joining notice aur release terms par bhi depend karti hai."),
+        }[key][lang]
+    if sample.get("qualifies") and contacts:
+        planets = list(dict.fromkeys(item["planet"] for item in contacts))
+        name = (" and ", " और ", " aur ")[lang].join(
+            forecast_reply._HI_PLANETS.get(p, p) if lang == 1 else p for p in planets)
+        verb = "links" if len(planets) == 1 else "link"
+        return (f"{name} {verb} the houses associated with {goal} in both your birth and career charts.",
+                f"{goal} के लिए जन्म और करियर कुंडली के संबंधित भावों से {name} का संबंध दिखता है।",
+                f"{goal} ke liye {name} ka sambandh birth aur career charts ke relevant houses se dikhta hai.")[lang]
+    if "corroboration in D10" in missing:
+        return (f"The career chart gives little extra support for {goal}.",
+                f"करियर कुंडली में {goal} का अलग से स्पष्ट संकेत नहीं है।",
+                f"Career chart mein {goal} ka alag sanket clear nahi hai.")[lang]
+    if "work-house contact in D1" in missing:
+        return (f"The planetary periods I checked give limited support for {goal}.",
+                f"सक्रिय दशाओं में {goal} के लिए कामकाज से जुड़ा संकेत हल्का है।",
+                f"Active dasha mein {goal} ke liye work ka link halka hai.")[lang]
+    return (f"The chart highlights work, but the link to {goal} is less clear.",
+            f"कामकाज के संकेत हैं, पर {goal} की बात अभी स्पष्ट नहीं है।",
+            f"Kaam ke sanket hain, par {goal} ka link abhi clear nahi hai.")[lang]
+
+
 def _indication(a, span, area, lang, issued):
     if a.get("unavailable_count"):
         return (f"There isn’t enough information to assess {area} for {span}.",
@@ -206,15 +285,8 @@ def _indication(a, span, area, lang, issued):
                 return (f"The timing indications are {level} because the planetary periods and short-term transits align.",
                         f"दशा और गोचर के मेल से इस समय के संकेत {level} हैं।",
                         f"Dasha aur gochar ke mel se is waqt ke indications {level} hain.")[lang]
-    support = a["support_count"]
-    audit, sens = a.get("classical", {}), a.get("sensitivity", {})
-    if not issued and audit.get("promise") == "Weak":
-        support = min(support, 1)
-    if not issued and (audit.get("timing_sensitive") or sens.get("verdict_stable") is False
-                       or sens.get("timing_stable") is False
-                       or a.get("precision", {}).get("confirmation") == "Hidden friction"):
-        support = min(support, 2)
-    level = _strength(support, a.get("conflict_count", 0), lang)
+    level = {"strong": ("strong", "प्रबल", "strong"), "moderate": ("moderate", "मध्यम", "moderate"),
+             "weak": ("weak", "कमज़ोर", "weak")}[display_label(a)][lang]
     if issued:
         span = ("the broader period", "पूरी अवधि", "poore period")[lang]
     return (f"For {span}, the chart shows {level} indications of {area}.",
@@ -260,8 +332,16 @@ def reading(a, question="", *, phase=None, followup=False):
                               f"कुंडली में {forecast_reply._HI_PLANETS[lord]} का संबंध {area} से है।",
                               f"Kundli mein {lord} ka sambandh {area} se hai.")[lang])
         parts.append(_limit(a, lang))
-        stage = (a.get("career_context") or {}).get("stage")
-        if not followup and stage in forecast_reply._TIPS:
+        context = a.get("career_context") or {}
+        stage = context.get("stage")
+        if not followup and (detail := event_detail(a, lang)):
+            parts.append(detail)
+        if not followup and context.get("scheduled") and stage == "interviewing":
+            day = _date_label(dict.fromkeys(("start", "end"), context["scheduled"]), lang)
+            parts.append((f"For the interview you mentioned on {day}, ask which approvals remain before a written offer.",
+                          f"आपने {day} के इंटरव्यू का ज़िक्र किया था। पूछिए कि लिखित प्रस्ताव से पहले कौन सी मंज़ूरी बाकी है।",
+                          f"Aapne {day} ke interview ka zikr kiya tha. Poochhiye ki written offer se pehle kya approval baaki hai.")[lang])
+        elif not followup and stage in forecast_reply._TIPS:
             parts.append(forecast_reply._TIPS[stage][lang])
     if ODDS.search(question):
         parts.append(("The chart can’t give a reliable percentage.",
@@ -298,16 +378,99 @@ def checkpoint(a, question):
     return line[forecast_reply.language_index(question)] if line else ""
 
 
-DETAIL_PROMPT = (
-    "The app already provides the timing, strength and any validated shared theme. "
-    "Keep the next step optional and kind. Respect the client’s pace. "
-    "Do not repeat the sources or give another strength rating. Translate the most relevant "
-    "verified tendency or a conditional book insight into a practical observation. "
-    "Write ONLY one additional sentence under 35 words. Connect a specific detail from their situation "
-    "or chart to a concrete sign of progress they can check. Distinguish the milestone they asked about "
-    "from an earlier step. Skip generic advice. Do not repeat the conclusion, discuss birth time, give "
-    "dates or percentages, predict an outcome, or mention the timing. Return SKIP if nothing useful remains."
-)
+# The model may choose a relevant observation. Only these local strings are
+# eligible for display, including when a request combines multiple readings.
+_MILESTONES = {
+    "job_offer": {
+        "terms": ("Check the responsibilities of the role before making a decision.",
+                  "फ़ैसला करने से पहले पद की ज़िम्मेदारियाँ साफ़ कर लीजिए।",
+                  "Faisla lene se pehle role ki responsibilities samajh lijiye."),
+        "process": ("You could ask the recruiter about the next steps.",
+                    "भर्ती करने वाले से आगे के चरणों के बारे में पूछ सकते हैं।",
+                    "Recruiter se agle steps poochh sakte hain."),
+        "response": ("You could ask the recruiter when to expect a written response.",
+                     "भर्ती करने वाले से पूछ सकते हैं कि लिखित जवाब कब तक आएगा।",
+                     "Recruiter se poochh sakte hain ki written reply kab tak aayega."),
+        "approval": ("Ask the recruiter which approvals remain before a written decision.",
+                     "भर्ती करने वाले से पूछिए कि लिखित निर्णय से पहले कौन सी मंज़ूरी बाकी है।",
+                     "Recruiter se poochhiye ki written decision se pehle kya approval baaki hai."),
+    },
+    "promotion": {
+        "scope": ("Extra responsibility can precede formal recognition.",
+                  "कभी-कभी पद बदलने से पहले नई ज़िम्मेदारियाँ मिलती हैं।",
+                  "Kabhi kabhi title badalne se pehle zimmedariyan badhti hain."),
+        "terms": ("Ask whether the new title and pay take effect together.",
+                  "पूछिए कि नया पद और वेतन एक साथ लागू होंगे या अलग-अलग।",
+                  "Poochhiye ki naya title aur pay saath lagu honge ya alag."),
+    },
+    "job_change": {
+        "transition": ("Check how your notice period fits with the proposed start.",
+                       "नोटिस की अवधि और नई नौकरी शुरू करने के बीच का अंतर देख लीजिए।",
+                       "Apna notice period aur joining plan saath mein check kijiye."),
+    },
+    "business_launch": {
+        "customer": ("Try the offer with a small group of potential customers before committing to a launch.",
+                     "शुरुआत करने से पहले कुछ संभावित ग्राहकों से अपनी पेशकश पर राय लीजिए।",
+                     "Launch se pehle kuch potential customers se feedback lijiye."),
+    },
+    "exam_pass": {
+        "gap": ("Compare your last two practice papers with the pass mark and look for repeated mistakes.",
+                "पिछले दो अभ्यास पेपर में पास अंक से अपना अंतर और बार-बार होने वाली गलतियाँ देखिए।",
+                "Pichhle do mock papers mein pass marks ka gap aur repeated mistakes dekhiye."),
+    },
+    "foreign_settlement": {
+        "home": ("Separate the travel plan from the arrangements for a longer stay.",
+                 "यात्रा की तैयारी और लंबे समय तक रहने के इंतज़ाम अलग-अलग देखिए।",
+                 "Travel plan aur lambe stay ki taiyari alag se dekhiye."),
+    },
+    "marriage": {
+        "readiness": ("Talk through what feeling ready for marriage means to each of you.",
+                      "आप दोनों के लिए शादी की तैयारी का क्या अर्थ है, इस पर आराम से बात कीजिए।",
+                      "Shaadi ke liye ready hone ka matlab dono ke liye kya hai, is par baat kijiye."),
+    },
+}
+
+
+def detail_options(a, question, palm="", *, references=()):
+    event = (a["decision"].get("event") or {}).get("event_type")
+    lang = forecast_reply.language_index(question)
+    choices = {key: lines[lang] for key, lines in _MILESTONES.get(event, {}).items()}
+    stage = (a.get("career_context") or {}).get("stage")
+    if event in forecast_reply._TIPS and not stage:
+        choices["step"] = forecast_reply._TIPS[event][lang]
+    if event == "job_offer":
+        if stage in ("not_searching", "applying"):
+            for key in ("approval", "process", "response"):
+                choices.pop(key, None)
+        if stage == "interviewing" and a["career_context"].get("scheduled"):
+            choices.pop("approval", None)  # The base answer already describes this approval.
+    if event == "promotion":
+        # Admit the reviewed exception only after retrieval and placement checks.
+        planets = a.get("book_conditions", {}).get("d1_debilitated_d9_exalted", [])
+        if planets and any(r.get("rule") == "d1_d9_recognition" for r in references):
+            name = planets[0]
+            choices["recognition"] = (
+                f"{name} is weaker in the birth chart and stronger in the Navamsha, so I’d keep recognition separate from a formal title change.",
+                f"जन्म कुंडली में {forecast_reply._HI_PLANETS.get(name, name)} कमजोर और नवांश में प्रबल है। काम की सराहना और औपचारिक पदोन्नति अलग हो सकती हैं।",
+                f"{name} birth chart mein kamzor aur Navamsha mein mazboot hai. Kaam ki pehchaan aur formal promotion alag ho sakte hain.")[lang]
+        if (display_label(a) in ("strong", "moderate") and a["decision"]["disposition"] == "abstain"):
+            choices["distinction"] = ("Career growth looks more supported than a formal title change.",
+                                      "पद बदलने की तुलना में काम में आगे बढ़ने के संकेत साफ़ हैं।",
+                                      "Title change se zyada career growth ke sanket hain.")[lang]
+        if re.search(r'"head_line"\s*:\s*"[^"]*\b(?:patience|patient)\b', palm, re.I):
+            choices["palm"] = ("Your palm’s head line suggests patience as responsibilities grow.",
+                               "हथेली की मस्तिष्क रेखा बढ़ती ज़िम्मेदारियों में धैर्य का संकेत देती है।",
+                               "Head line badhti zimmedariyon ke saath patience ka sanket deti hai.")[lang]
+    return choices
+
+
+def select_detail(raw, choices):
+    """Never promote untrusted model output to a forecast, even after translation."""
+    answer = raw.strip()
+    if answer in choices:
+        return choices[answer]
+    # Some providers echo the entire option. Exact match only, no trailing prose.
+    return next((text for text in choices.values() if answer == text), "")
 
 
 def interpretation(text):
@@ -322,6 +485,8 @@ def interpretation(text):
 def extra_forecast(text):
     """An optional interpretation must leave the deterministic timing untouched."""
     return ODDS.search(text) or re.search(
-        r"\b(?:likely|unlikely|expect|soon|odds|definitely|certain|destined|inevitable|"
+        r"\b(?:sure|no hope|no chance|never|bound to|destined|guarantee\w*|certain\w*|confirmed|"
+        r"diwali|deepavali|eid|holi|christmas|easter|navratri|dussehra|fortnight|quarter|festiv\w*|"
+        r"likely|unlikely|expect|soon|odds|definitely|certain|destined|inevitable|"
         r"birth time|immediate(?:ly)?|jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec|spring|autumn|summer|winter|months?|weeks?|years?|days?|timing|dates?|"
-        r"pakka|zaroor|mahine|saal|din|janam|samay)\b|पक्का|निश्चित|दिन|हफ़्त|समय|तारीख", text, re.I)
+        r"pakka|zaroor|mahine|saal|din|janam|samay)\b|पक्का|निश्चित|दिन|हफ़्त|समय|तारीख|दिवाली|दीपावली|होली|ईद|ज़रूर|असंभव", text, re.I)

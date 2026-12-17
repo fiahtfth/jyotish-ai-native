@@ -52,11 +52,7 @@ ADVERSE_TARAS = {3, 5, 7}                  # Vipat, Pratyari, Naidhana
 
 ECLIPSE_HIT_ORB = 3.0
 _MAX_ECLIPSES_PER_WINDOW = 12
-_TIMING_STEP_DAYS = 7
 _WINDOW_MAX_DAYS = 28
-_MERGE_GAP_DAYS = 14
-_TIMING_MIN_SCORE = 3        # charged slow planet (2) + fast trigger (1)
-_TIMING_FALLBACK_SCORE = 2   # charged slow planet only
 
 # magnitude thresholds (shadbala ratio x ishta phala out of 60)
 _MAG_MAJOR = (1.3, 40)
@@ -383,19 +379,19 @@ def confirmation(facts, birth: BirthInput, domain: str,
 
 # ------------------------------------------------------------------ timing
 
-def _week_scores(facts, birth: BirthInput, domain_signs: set,
+def _contact_days(facts, birth: BirthInput, domain_signs: set,
                  start: date, end: date, calibrated: bool) -> list[dict]:
-    """Weekly sample of slow-kakshya + fast-trigger scores over the window."""
+    """Require independent charged slow and fast contacts on the same calendar date."""
     prastara = _prastara(facts, birth)
     if prastara is None:
         raise ValueError("contributor-level Ashtakavarga unavailable")
     place = _place(birth)
     pid_of = {v: k for k, v in K.PLANET_NAMES.items()}
-    weeks = []
+    days = []
     t = start
     while t <= end:
         pos = engine.transit_positions((t.year, t.month, t.day), place, birth.settings)
-        score, reasons = 0, []
+        slow, fast, reasons = [], [], []
         for name in _SLOW:
             rec = pos.get(name)
             if not rec or rec["sign"] not in domain_signs:
@@ -410,18 +406,20 @@ def _week_scores(facts, birth: BirthInput, domain_signs: set,
                     prastara, pid_of[name], rec["sign"], rec["degree"])
             sav, bav = facts.get("sarvastakavarga"), facts.get("binnashtakavarga")
             if charged and sav and bav and sav[rec["sign"]] >= 28 and bav[pid_of[name]][rec["sign"]] >= 5:
-                score += 2
+                slow.append(name)
                 reasons.append(f"{name} in bindu-charged kakshya of "
                                f"{kakshya_lord(k)} in {K.SIGN_NAMES[rec['sign']]}")
         for name in _FAST:
             rec = pos.get(name)
             if rec and rec["sign"] in domain_signs:
-                score += 1
+                fast.append(name)
                 reasons.append(f"{name} transiting {K.SIGN_NAMES[rec['sign']]} "
                                f"— fast trigger")
-        weeks.append({"date": t, "score": score, "reasons": reasons})
-        t += timedelta(days=_TIMING_STEP_DAYS)
-    return weeks
+        if slow and fast:
+            days.append({"date": t, "score": 2 * len(slow) + len(fast), "reasons": reasons,
+                         "slow": slow, "fast": fast})
+        t += timedelta(days=1)
+    return days
 
 
 def _adverse_tara_days(facts, birth: BirthInput, start: date, end: date) -> dict:
@@ -442,63 +440,63 @@ def _adverse_tara_days(facts, birth: BirthInput, start: date, end: date) -> dict
     return {"adverse_days": bad, "by_tara": seen}
 
 
-def _cluster_weeks(weeks: list[dict], threshold: int) -> list[dict]:
-    """Merge consecutive qualifying weeks into spans (allowing small gaps)."""
-    clusters, cur = [], None
-    for w in weeks:
-        if w["score"] >= threshold:
-            if cur is None or (w["date"] - cur["end"]).days > _MERGE_GAP_DAYS:
-                cur = {"start": w["date"], "end": w["date"],
-                       "peak": w["score"], "peak_date": w["date"],
-                       "reasons": list(w["reasons"])}
-                clusters.append(cur)
-            else:
-                cur["end"] = w["date"]
-                if w["score"] > cur["peak"]:
-                    cur["peak"], cur["peak_date"] = w["score"], w["date"]
-                cur["reasons"] += w["reasons"]
-    return clusters
+def _runs(days):
+    """Never bridge gaps. Cap an inclusive interval and choose the central tied maximum."""
+    run = []
+    for item in days:
+        if run and ((item["date"] - run[-1]["date"]).days != 1 or len(run) == _WINDOW_MAX_DAYS):
+            yield run
+            run = []
+        run.append(item)
+    if run:
+        yield run
 
 
-def _trim(cluster: dict, max_days: int) -> dict:
-    """Bound a cluster to max_days centred on its peak week."""
-    if (cluster["end"] - cluster["start"]).days <= max_days:
-        return cluster
-    half = timedelta(days=max_days // 2)
-    s, e = cluster["peak_date"] - half, cluster["peak_date"] + half
-    if s < cluster["start"]:
-        e += cluster["start"] - s
-        s = cluster["start"]
-    if e > cluster["end"]:
-        s -= e - cluster["end"]
-        e = cluster["end"]
-    return {**cluster, "start": s, "end": e}
+def _cluster(run):
+    centre = run[len(run) // 2]["date"]
+    peak = max(run, key=lambda d: (d["score"], -abs((centre - d["date"]).days)))
+    return dict(start=run[0]["date"], end=run[-1]["date"], peak=peak["score"],
+                peak_date=peak["date"], reasons=peak["reasons"], slow=peak["slow"], fast=peak["fast"])
 
 
 def timing_windows(facts, birth: BirthInput, domain: str,
                    start: date, end: date, calibrated: bool,
                    max_windows: int = 3) -> dict:
-    """Top week-windows where traditional indicators concentrate.
+    """Search exact charts on the same signs and dates required by the final audit.
 
-    Step 1: Jupiter/Saturn in a domain-relevant sign while passing a kakshya
-    its lord backed with a bindu (narrows the period to months).
-    Step 2: Sun or Mars in the same signs (narrows to weeks).
-    Weeks where adverse Tara days (Vipat/Pratyari/Naidhana) dominate are
-    excluded, not hidden: they are reported under excluded.
+    The uncalibrated Lagna contributor remains disabled. For uncertain times we
+    retain the Moon screen, which cannot issue exact windows.
     """
+    from . import classical
     domain_signs, ref = _domain_signs(facts, domain, calibrated)
-    weeks = _week_scores(facts, birth, domain_signs, start, end, calibrated)
-    clusters = _cluster_weeks(weeks, _TIMING_MIN_SCORE)
-    fallback = False
-    if not clusters:
-        clusters = _cluster_weeks(weeks, _TIMING_FALLBACK_SCORE)
-        fallback = bool(clusters)
-
+    if birth.birth_time_precision == "exact":
+        domain_signs = classical.timing_targets(facts, domain)
+        ref = "primary_house_and_lord"
+    days = _contact_days(facts, birth, domain_signs, start, end, calibrated)
+    screened, reasons = [], {"days": (end-start).days + 1, "both_contacts": len(days),
+                             "incomplete": 0, "dasha": 0, "micro": 0, "independent": 0}
+    # Evaluate each eligible day before ranking. A tie or a cap on displayed
+    # windows must not hide a valid peak later in the same transit.
+    if birth.birth_time_precision == "exact":
+        for item in days:
+            count, _, gates = classical.window_audit(facts, birth, domain, item["date"], calibrated)
+            if any(g[1] == "Unavailable" for g in gates):
+                reasons["incomplete"] += 1
+            elif gates[0][1] != "Aligned":
+                reasons["dasha"] += 1
+            elif gates[-1][1] != "Aligned":
+                reasons["micro"] += 1
+            elif count < 3:
+                reasons["independent"] += 1
+            else:
+                screened.append(item)
+    reasons["qualified_days"] = len(screened)
+    # Keep diagnostic candidates when no day passes, for explanations only.
+    clusters = [_cluster(run) for run in _runs(screened or days)]
     windows, excluded = [], []
     for c in sorted(clusters, key=lambda c: (-c["peak"], c["start"])):
         if len(windows) >= max_windows:
             break
-        c = _trim(c, _WINDOW_MAX_DAYS)
         c["start"] = max(start, c["start"])
         c["end"] = min(end, c["end"])
         tara = _adverse_tara_days(facts, birth, c["start"], c["end"])
@@ -509,15 +507,15 @@ def timing_windows(facts, birth: BirthInput, domain: str,
                              "reason": f"adverse Tara ({', '.join(tara['by_tara'])}) "
                                        f"on {tara['adverse_days']} of {span_days} days"})
             continue
-        reasons = list(dict.fromkeys(c["reasons"]))
+        why = list(dict.fromkeys(c["reasons"]))
         if tara["adverse_days"]:
-            reasons.append(f"{tara['adverse_days']} adverse-Tara day(s) inside — "
+            why.append(f"{tara['adverse_days']} adverse-Tara day(s) inside — "
                            "the clearer days carry the indication")
         windows.append({"start": c["start"].isoformat(), "end": c["end"].isoformat(),
-                        "why": reasons,
-                        "peak_date": c["peak_date"].isoformat(), "fast_trigger": not fallback})
+                        "why": why, "slow_contacts": c["slow"], "fast_contacts": c["fast"],
+                        "peak_date": c["peak_date"].isoformat(), "fast_trigger": bool(c["fast"])})
     return {"status": "applied", "reference": ref, "windows": windows, "excluded": excluded,
-            "note": ("top weeks where traditional indicators concentrate — "
+            "screen": reasons, "note": ("periods where traditional indicators concentrate — "
                      "not a claim the event must occur then")}
 
 

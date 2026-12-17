@@ -1,4 +1,4 @@
-"""Prepare randomized four-arm review packets from fictional answers, then score them."""
+"""Prepare randomized six-arm review packets from fictional answers, then score them."""
 import argparse
 import hashlib
 import json
@@ -24,7 +24,7 @@ def prepare(rows):
         public.append(dict(answer_id=key, question=r["question"], answer=r["reply"],
                            **{k: None for k in (*CRITERIA, "useful", "false_agreement")}))
     if not seen or any(len(item[1]) != len(MODES) for item in seen.values()):
-        raise ValueError("Require one answer in each of four modes.")
+        raise ValueError("Require one answer in every mode.")
     secrets.SystemRandom().shuffle(public)
     return public, private
 

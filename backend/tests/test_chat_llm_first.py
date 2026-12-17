@@ -142,9 +142,13 @@ def test_complaint_is_recorded_and_answered_by_the_model(model):
 def test_life_timing_questions_are_readings_not_day_lists(model, question):
     h = _calibrated()
     out = send(question, h)[-1]
-    assert out["kind"] != "timing" and out["content"].endswith("Model reply.")
+    assert out["kind"] != "timing"
     if "marry" in question:
         assert "wedding" in out["content"] and "indications" in out["content"]
+        assert "Model reply." not in out["content"]  # only an approved choice may be appended
+        assert out["meta"]["service_free"] and out["meta"]["forecast_receipt"]["verification"] == "fallback"
+    else:
+        assert out["content"].endswith("Model reply.")
 
 
 # ---- M2: explanations are written in plain words ----

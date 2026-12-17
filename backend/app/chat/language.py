@@ -143,7 +143,7 @@ def is_long_window(window):
 
 def default_window(today):
     """The coming twelve months, used when a timing question names no period."""
-    return today, _shift_months(today, 12) - timedelta(days=1)
+    return today + timedelta(days=1), _shift_months(today, 12)
 
 
 _CLAUSE_SPLIT = re.compile(r"(?<=[,;.!?।])\s+|\s+(?:and|but|then)\s+", re.I)
@@ -166,6 +166,26 @@ def strip_past_statements(text, today):
     return " ".join(kept).strip()
 
 
+_CONTEXT_CLAUSE = re.compile(
+    r"(?:my (?:wife|husband|partner|brother|sister|friend|child|son|daughter)\b|"
+    r"(?:interview|review|joining|start date|offer letter|written offer|promot\w*|"
+    r"इंटरव्यू|प्रस्ताव|ऑफर|रिव्यू|naukri|interview)\b)", re.I)
+_CURRENT_ASK = re.compile(r"(?:when|will i|can i|how (?:soon|likely)|what (?:are|is)|"
+                          r"mujhe|kab|मुझे|कब|क्या)\s", re.I)
+
+
+def target_question(text):
+    """Keep reported facts in history but parse the event and its dates from the ask."""
+    clauses = re.split(r"(?<=[.!।;])\s+|,\s+(?=(?:when|will i|how soon|can i|मुझे|mujhe)\b)"
+                       r"|\s+(?:and|but|so)\s+(?=(?:when|will i|can i)\b)", text, flags=re.I)
+    for i in range(len(clauses)-1, 0, -1):
+        earlier = " ".join(clauses[:i])
+        if (_CURRENT_ASK.match(clauses[i]) and _CONTEXT_CLAUSE.search(earlier)
+                and not _ASKING.match(earlier)):
+            return " ".join(clauses[i:]).strip()
+    return text
+
+
 def resolve_window(text, today, prior=None):
     """Like requested_window, but never fails: past-year statements are
     ignored, two candidate periods ("May or June", "2026 and 2028") become one
@@ -173,7 +193,28 @@ def resolve_window(text, today, prior=None):
     can use the default window. Returns (window, note) where note explains an
     adjustment for the model, or None."""
     try:
-        return requested_window(text, today, prior), None
+        # Numeric durations in Hindi and Hinglish use the same future convention.
+        duration_text = re.sub(r"(?:अगले|आने वाले|agle|agale|aane wale)\s+(\d{1,3})\s*"
+                               r"(दिनों|दिन|हफ़्तों|हफ्ते|महीनों|महीने|साल|din(?:on)?|hafte|mahine|saal)",
+                               lambda m: "next " + m[1] + " " + (
+                                   "days" if m[2].lower().startswith(("दिन", "din")) else
+                                   "weeks" if m[2].lower().startswith(("हफ", "hafte")) else
+                                   "months" if m[2].lower().startswith(("मही", "mahine")) else "years"),
+                               text, flags=re.I)
+        window = requested_window(duration_text, today, prior)
+        if window:
+            # Calendar lookups include today. A prospective duration contains N complete future days.
+            tomorrow = today + timedelta(days=1)
+            if window[0] == today and re.search(
+                    r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+"
+                    r"(?:days?|weeks?|months?|years?)\b", duration_text, re.I):
+                window = tomorrow, window[1] + timedelta(days=1)
+            elif deadline := re.search(r"\b(before|by|until|through)\s+(?:the\s+)?"
+                                       r"(?=\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", text, re.I):
+                end = window[0] - timedelta(days=1) if deadline[1].lower() == "before" else window[1]
+                if end >= tomorrow:
+                    window = tomorrow, end
+        return window, None
     except ValueError as exc:
         reason = str(exc)
     question = strip_past_statements(text, today)

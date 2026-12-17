@@ -948,6 +948,9 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
             m.meta_json = json.dumps({**json.loads(m.meta_json or "{}"), "turn_id": body.turn_id})
     billable = not followup and not _nonbillable_reply(messages)
     trace["charged"] = billable
+    if answer is not None and (receipt := json.loads(answer.meta_json or "{}").get("forecast_receipt")):
+        receipt["charged"] = billable
+        answer.meta_json = json.dumps({**json.loads(answer.meta_json or "{}"), "forecast_receipt": receipt})
     if answer is not None:
         answer.meta_json = json.dumps({**json.loads(answer.meta_json or "{}"), "quality": trace})
     if billable:

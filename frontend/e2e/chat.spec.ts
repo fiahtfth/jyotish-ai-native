@@ -353,3 +353,34 @@ test("adult can opt into the private study and check in from chat for free", asy
   expect(completed).toBeTruthy();
   expect(turns).toBe(0);
 });
+
+test("study retry and return from background refresh one due prompt without reloading chat", async ({ page }) => {
+  await page.route("**/api/auth/me", route => route.fulfill({ json: {
+    id: 1, email: "test@example.com", display_name: "Tester", has_profile: true, active_profile_id: 7,
+    profiles: [{ id: 7, relation: "self", display_name: "Tester" }], llm_consent: true, email_verified: true,
+  } }));
+  await page.route("**/api/chat/history**", route => route.fulfill({ json: [message(1, "assistant", "Welcome")] }));
+  let offline = true, due = false;
+  await page.route("**/api/offer-study/7", route => offline ? route.abort() : route.fulfill({ json: {
+    eligible: true, enrolled: true, due, completed: false, followups: false, start: "2027-01-01", end: "2027-03-31",
+  } }));
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Account settings" }).click();
+  await page.getByText("Preferences", { exact: true }).click();
+  await expect(page.getByText(/Couldn’t load follow-ups/)).toBeVisible();
+  offline = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Job offer study · Optional")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const box = page.getByPlaceholder(/ask anything/i);
+  await box.fill("My unsent draft");
+  await expect(page.getByText(/Free check-in/)).toHaveCount(0);
+  due = true;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  await expect(page.getByText(/Free check-in/)).toHaveCount(1);
+  await expect(box).toHaveValue("My unsent draft");
+});

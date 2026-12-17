@@ -45,7 +45,7 @@ def test_stream_and_record_do_not_accept_fabricated_probability_or_dates(headers
         "text": "What is the probability of getting a job in 2027?"}))
     result = events[-1]["messages"][-1]
     assert "85%" not in str(events)
-    assert "May" not in result["content"] and "formal job offer" in result["content"]
+    assert "May" not in result["content"] and "written job offer" in result["content"]
     assert "moderate indications" in result["content"] and "percentage" in result["content"]
     assert "methods" not in result["content"] and "of 4" not in result["content"]
 

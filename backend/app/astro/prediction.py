@@ -3,7 +3,7 @@ import re
 import math
 from datetime import date
 
-VERSION = "2026-12-17.2"
+VERSION = "2026-12-18.1"
 # These definitions are prospective scoring targets, not generated event promises.
 EVENTS = [
     ("career", r"first (?:ever )?job|pehli naukri|पहली नौकरी", "first_job", "The first paid job begins"),
@@ -11,8 +11,8 @@ EVENTS = [
     ("career", r"(?:get into|start|begin|enter|take up) (?:teaching|mentoring)|become a (?:teacher|mentor)", "teaching_role", "A teaching or mentoring position begins"),
     ("career", r"become (?:a )?(?:team lead|manager)|start leading a team", "leadership_role", "A role with direct reports begins"),
     ("career", r"promot|move up (?:at work|the ladder)|higher role|पदोन्नति", "promotion", "A formal promotion to a higher role takes effect"),
-    ("career", r"job (?:change|switch)|chang(?:e|ing).{0,15}jobs?|switch.{0,15}(?:jobs?|companies|employers?)|different employer|(?:new role|new job) at (?:a different|another) company|leave my (?:job|company)|naukri badal|नौकरी बदल|नई कंपनी|nayi company join|joining date|start (?:my )?new job", "job_change", "A new job with a different employer begins"),
-    ("career", r"\boffer\b|लिखित प्रस्ताव|ऑफर|get.{0,12}job|find.{0,12}job|naukri.{0,15}(?:lag|mil)|नौकरी.{0,15}(?:लग|मिल)", "job_offer", "A formal job offer is received"),
+    ("career", r"job (?:change|switch)|chang(?:e|ing).{0,15}jobs?|switch.{0,15}(?:jobs?|companies|employers?)|different employer|(?:new role|new job) at (?:a different|another) company|leave my (?:job|company)|naukri badal|नौकरी बदल|नई कंपनी|nayi company join|joining date|\bwhen (?:do|can|will|should) i join\b|join (?:the |my |a )?(?:new |another |different )(?:company|employer|team)|start (?:my )?new job", "job_change", "A new job with a different employer begins"),
+    ("career", r"\boffer\b|लिखित प्रस्ताव|ऑफर|get.{0,12}job|find.{0,12}job|naukri.{0,15}(?:lag|mil)|नौकरी.{0,15}(?:लग|मिल)", "job_offer", "A written job offer is received"),
     ("career", r"start.{0,15}business|launch.{0,15}business", "business_launch", "The stated business starts trading"),
     ("relationship", r"engag|sagai|सगाई", "engagement", "A mutually agreed formal engagement occurs"),
     ("relationship", r"meet (?:my |a )?(?:future |life )?(?:partner|wife|husband|spouse)|जीवनसाथी.{0,15}मिल", "meet_partner", "A first meeting with a subsequently confirmed romantic partner occurs"),
@@ -62,7 +62,8 @@ def is_field_question(question):
     return bool(_FIELD_QUESTION.search(question) and not _WHEN_WORDS.search(question))
 
 
-MARRIED_LIFE = re.compile(r"married life|marital (?:life|relationship)|life after marriage|shaadi ke baad|वैवाहिक जीवन|शादीशुदा|शादी के बाद", re.I)
+MARRIED_LIFE = re.compile(r"already married|(?:my|our|this) marriage (?:improve|last|work|get|change|survive)|"
+                           r"marriage (?:improv\w*|problem\w*|counsel\w*)|married life|marital (?:life|relationship)|life after marriage|shaadi ke baad|वैवाहिक जीवन|शादीशुदा|शादी के बाद", re.I)
 
 
 def event_spec(question, domain):
@@ -102,7 +103,7 @@ def decide(question, analysis, event=None, *, as_of=None):
         if audit["promise"] not in ("Strong", "Moderate"):
             reasons.append("The natal and divisional checks give limited or unavailable support.")
         if audit["timing_sensitive"]:
-            reasons.append("The relevant divisional ascendant changes within five minutes.")
+            reasons.append("The relevant divisional ascendant changes within the stated birth-time uncertainty.")
         candidates = [w for w in prec.get("timing_windows", [])
                       if today < w["start"] and requested["start"] <= w["start"] <= w["end"] <= requested["end"]]
         if not candidates:
@@ -148,18 +149,31 @@ def consistent(r):
     return not when
 
 
+class Opportunities:
+    """Assign overlapping forecasts to the earliest forecast for the same person and event."""
+    def __init__(self):
+        self.intervals = {}
+
+    def accept(self, row):
+        person, version, event, criteria, start, end = observation_key(row)
+        key = (person, version, event or criteria)
+        spans = self.intervals.setdefault(key, [])
+        if any(start <= b and a <= end for a, b in spans):
+            return False
+        spans.append((start, end))
+        return True
+
+
 def prospective_rows(rows):
     candidates = [r for r in rows if r.get("forecast") in ("event_indicated", "no_event_indicated")
                  and r.get("protocol") and r.get("success_criteria") and consistent(r)
                  and r.get("created_at") and r.get("window_start")
                  and str(r["created_at"])[:10] < str(r["window_start"])[:10]]
     # Repeated wording of the same event/window must not multiply its score.
-    qualified, seen = [], set()
-    for r in sorted(candidates, key=lambda row: str(row["created_at"])):
-        key = observation_key(r)
-        if key not in seen:
+    qualified, seen = [], Opportunities()
+    for r in sorted(candidates, key=lambda row: (str(row["created_at"]), row.get("id") or 0)):
+        if seen.accept(r):
             qualified.append(r)
-            seen.add(key)
     return qualified, len(candidates) - len(qualified)
 
 

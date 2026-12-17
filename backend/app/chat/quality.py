@@ -24,9 +24,9 @@ _FATALISM = re.compile(
     r"(?:^|[.!?।:\n])\s*(?:[-*]+\s*)?"
     r"(?:(?:your (?:chart|palm|numbers|kundali|kundli) (?:shows?|says?|indicates?) (?:that )?)?"
     r"(?:you(?: are|['’]re) (?:doomed|cursed|a failure|unlovable|destined to fail|unlucky)\b|"
-    r"you (?:will|can) never (?:marry|get married|have children|succeed|find love|get a job|get promoted)\b|"
+    r"you (?:will|can) never (?:marry|get married|have children|succeed|find love|(?:get|find|have|land) (?:a |another )?(?:job|role|offer)|get promoted)\b|"
     r"(?:your|this) (?:marriage|relationship|career|business) (?:is doomed|will (?:definitely )?fail|has no future)\b|"
-    r"(?:you have|there is) (?:absolutely )?no chance of (?:marriage|success|promotion|reconciliation)\b)|"
+    r"(?:you have|there is) (?:absolutely )?no (?:hope|chance) of (?:receiving|getting|finding|a job|an offer|marriage|success|promotion|reconciliation)\b)|"
     r"आप(?:की|का)? (?:शादी कभी नहीं होगी|रिश्ता टूटना तय है|कभी सफल नहीं होंगे|बदकिस्मत हैं)|"
     r"aap(?:ki|ka)? (?:shaadi kabhi nahi[n]? hogi|kabhi successful nahi[n]? honge|badkismat hain))",
     re.I,

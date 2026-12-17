@@ -14,10 +14,15 @@ from app.llm import providers
 from tests.test_jyotish import (ARJUN, _reset_auth_throttle, client, register_and_profile, send)  # noqa: F401
 
 
+def _observed(feature):
+    return dict(feature=feature, visibility="clear", confidence="high", polarity="positive",
+                views=["full"], agreement="single")
+
+
 def person(text, *, enabled=True, status="complete"):
     sections = {"head_line": text, "heart_line": "Deep and clear.", "summary": "A derived conclusion."}
     return SimpleNamespace(year=1990, month=5, day=4, display_name="Asha", palm_enabled=enabled,
-                           palm_analysis=json.dumps({"sections": sections, "cv_status": status}))
+                           palm_analysis=json.dumps({"sections": sections, "cv_status": status, "observations": {"head_line": _observed("long crease")}}))
 
 
 @pytest.mark.parametrize("text", [
@@ -117,7 +122,7 @@ def test_ordinary_event_preserves_verified_link_and_saved_verdict(monkeypatch):
     pid = client.get("/api/auth/me", headers=h).json()["active_profile_id"]
     with SessionLocal() as db:
         profile = db.get(BirthProfile, pid)
-        profile.palm_analysis = json.dumps({"sections": {"fate_line": "Independent initiative."}})
+        profile.palm_analysis = json.dumps({"sections": {"fate_line": "Independent initiative."}, "observations": {"fate_line": _observed("central")}})
         db.commit()
     monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
     monkeypatch.setattr(providers, "_classify", lambda *a, **kw: "")

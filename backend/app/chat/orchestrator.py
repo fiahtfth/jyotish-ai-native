@@ -88,11 +88,12 @@ def is_minor(profile: BirthProfile, today: date | None = None) -> bool:
     return age is not None and age < 18
 
 
-def residence_birth(profile: BirthProfile) -> BirthInput:
+def residence_birth(profile: BirthProfile, birth=None) -> BirthInput:
     """BirthInput with the current residence as the place (for panchang and 'today'); the birthplace
     when no residence is set. Never used for the chart itself."""
-    b = birth_input(profile)
-    if profile.residence_lat is None or profile.residence_lon is None or not profile.residence_name:
+    b = birth or birth_input(profile)
+    if (getattr(profile, "residence_lat", None) is None or getattr(profile, "residence_lon", None) is None
+            or not getattr(profile, "residence_name", None)):
         return b
     now = _utcnow()
     tz = geo.historical_utc_offset(profile.residence_lat, profile.residence_lon,
@@ -115,7 +116,7 @@ def _precision_analysis(facts, birth, domain, start, end, profile, question="", 
     key the existing consumers read (pillars/convergence/evidence) and
     adds a compact 'precision' block for the model."""
     # Elapsed portions of a year cannot be credited as prospective forecasts.
-    today = as_of or _today_at(birth)
+    today = as_of or _today_at(residence_birth(profile, birth))
     requested = {"start": str(start), "end": str(end)}
     if start <= today <= end:
         start = min(end, today + timedelta(days=1))
@@ -146,6 +147,7 @@ def _precision_analysis(facts, birth, domain, start, end, profile, question="", 
         classical.apply(analysis, facts, birth, domain, start, end, _calibrated(profile), prec, natal)
     analysis["engine"] = "convergence_v2" if prec is None else "pillars"
     analysis["requested_window"] = requested
+    analysis["book_conditions"] = book_library.chart_conditions(facts)
     analysis["calibration_state"] = getattr(profile, "calibration_state", None)
     audit = analysis["classical"]
     spec = event or prediction.event_spec(question, domain) or {}
@@ -230,8 +232,9 @@ def _save_prediction(db, profile, question, analysis, reply):
     decision = analysis["decision"]
     event = decision.get("event") or {}
     birth = birth_input(profile)
+    registered_at = _utcnow()
     rec = PredictionRecord(
-        profile_id=profile.id, domain=analysis["domain"], question=question,
+        created_at=registered_at, profile_id=profile.id, domain=analysis["domain"], question=question,
         window_start=date.fromisoformat(decision["window"]["start"]),
         window_end=date.fromisoformat(decision["window"]["end"]),
         convergence=analysis["convergence"], layer_verdicts=json.dumps(analysis["precision"]["layer_verdicts"]),
@@ -241,7 +244,7 @@ def _save_prediction(db, profile, question, analysis, reply):
                                   "birth_input": asdict(birth)}))
     rec.registration = preregistration.make_registration(preregistration.build(
         analysis, question=question, reply=reply, settings_dict=birth.settings.fingerprint_dict(),
-        calc_fingerprint=profile.calc_fingerprint, protocol=prediction.VERSION))
+        calc_fingerprint=profile.calc_fingerprint, protocol=prediction.VERSION, now=registered_at))
     if rec.event_type:
         locked = db.query(BirthProfile.calc_fingerprint).filter_by(id=profile.id).with_for_update().scalar()
         if locked != profile.calc_fingerprint:
@@ -252,15 +255,16 @@ def _save_prediction(db, profile, question, analysis, reply):
                 success_criteria=rec.success_criteria):
             if (prev.registration and preregistration.verify(prev.registration, prev)
                     and json.loads(prev.registration.payload_json).get("calc_fingerprint") == locked):
-                return
+                return prev.registration.payload_sha256
     db.add(rec)
+    return rec.registration.payload_sha256
 
 
 def reading_facts(profile: BirthProfile) -> dict:
     """Chart facts for reading and display: the Moon chart (Chandra Lagna) when the birth time is unknown."""
     facts = chart_facts(profile)
     if moonmode.is_unknown(profile):
-        return moonmode.chandra_facts(facts, birth_input(profile), _today_at(birth_input(profile)))
+        return moonmode.chandra_facts(facts, birth_input(profile), _today_at(residence_birth(profile)))
     return facts
 
 
@@ -495,7 +499,7 @@ def timing_followup(conv, profile, text):
     if (not saved.get("classical") or not saved.get("sensitivity")
             or prior.get("fingerprint") != profile.calc_fingerprint or is_minor(profile)):
         return ""
-    today = _today_at(birth_input(profile)).isoformat()
+    today = _today_at(residence_birth(profile)).isoformat()
     decision = saved.get("decision") or {}
     if (decision.get("window") or {}).get("end", "") < today:
         return ""
@@ -507,11 +511,7 @@ def timing_followup(conv, profile, text):
 
 def _today_at(birth: BirthInput) -> date:
     """'Today' in the chart's own timezone (DST-aware)."""
-    now = _utcnow()
-    approx_local = now + timedelta(hours=birth.tz_offset)
-    tz = geo.historical_utc_offset(birth.lat, birth.lon, approx_local,
-                                 birth.tz_offset)
-    return (now + timedelta(hours=tz)).date()
+    return geo.forecast_day(_utcnow(), geo.forecast_calendar(birth))
 
 
 def _panchang_day(t: str, today: date) -> date:
@@ -1013,7 +1013,7 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
         return conv.messages[start_len:]
     text = number_request.safe_text
     if number_request.route != "ordinary" and not number_request.combined:
-        result = number_requests.resolve(number_request, profile, _today_at(birth_input(profile)))
+        result = number_requests.resolve(number_request, profile, _today_at(residence_birth(profile)))
         if result is not None:
             _add_msg(db, conv, "assistant", result.text,
                      meta={"service": "numerology", "service_free": result.free})
@@ -1055,9 +1055,12 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
         return conv.messages[start_len:]
 
     if followup := timing_followup(conv, profile, text):
+        link = (_previous_reading(conv, profile).get("forecast_receipt") or {}).get("registration")
+        receipt = {"registration": link, "reply_hash": preregistration.sha256(followup),
+                   "verification": "clarification", "sources": {"reused_decision": True}}
         _add_msg(db, conv, "assistant", followup, kind="analysis",
                  meta={"provider": "computed", "explained": True, "service_free": True,
-                       "fingerprint": profile.calc_fingerprint})
+                       "forecast_receipt": receipt, "fingerprint": profile.calc_fingerprint})
         db.flush()
         return conv.messages[start_len:]
 
@@ -1956,9 +1959,33 @@ _AGREEMENT = re.compile(r"\b(?:agree|agrees|concur|converge|(?:both|all|together
                         r"highlight(?:s|ed)?) (?:the )?same|(?:are |is )?aligned|align(?:s|ed)?)\b|सहमत|साझा संकेत", re.I)
 _COMPARISON_METHODS = {
     "chart": re.compile(r"kund[al]+i|(?:birth |natal )?chart|कुंडली", re.I),
-    "palm": re.compile(r"palm|head line|heart line|fate line|हस्तरेखा|हथेली|भाग्य रेखा|हृदय रेखा|मस्तिष्क रेखा", re.I),
-    "numbers": re.compile(r"numerolog|birth numbers?|mulank|bhagyank|lo shu|मूलांक|भाग्यांक|जन्म अंक|अंक ज्योतिष|लो शू", re.I),
+    "palm": re.compile(r"palm|(?:head|heart|life|fate|sun|marriage|money) line|हस्तरेखा|हथेली|भाग्य रेखा|हृदय रेखा|मस्तिष्क रेखा", re.I),
+    "numbers": re.compile(r"numerolog|birth numbers?|mulank|bhagyank|personal year|lo shu|मूलांक|भाग्यांक|जन्म अंक|व्यक्तिगत वर्ष|अंक ज्योतिष|लो शू", re.I),
 }
+
+
+_MISSING_PALM = re.compile(
+    r"(?:no |without |don.t have |cannot see |can.t see |need |upload |share |missing |no clear ).{0,45}"
+    r"(?:palm|hand|photo)|(?:palm|photo|हथेली|हस्तरेखा).{0,42}(?:missing|unavailable|not available|नहीं|nahi)", re.I)
+
+
+def _unverified_source(reply, sources, *, detail=False):
+    """Validate writer prose before appending computed evidence, including cross-sentence claims."""
+    for sentence, _ in verify.split_sentences(reply):
+        if _COMPARISON_METHODS["palm"].search(sentence) and not _MISSING_PALM.search(sentence):
+            if not sources.palm:
+                return True
+            for match in re.finditer(r"\b(head|heart|life|fate|sun|money|marriage) line\b", sentence, re.I):
+                if match[1].lower() + "_line" not in sources.palm:
+                    return True
+        if _COMPARISON_METHODS["numbers"].search(sentence) or re.search(
+                r"personal (?:year|month|day)|name number|life path|birth number|व्यक्तिगत (?:वर्ष|दिन|माह)", sentence, re.I):
+            if detail or re.search(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine)\b|एक|दो|तीन|चार|पाँच|छह|सात|आठ|नौ", sentence, re.I):
+                return True
+        if re.search(r"(?:palm|numbers?|numerology|हथेली|अंक ज्योतिष).{0,22}"
+                     r"(?:confirms? (?:it|this|the same)|agrees? with this|भी यही)", sentence, re.I):
+            return True
+    return False
 
 
 def _comparison_issues(reply, result):
@@ -2015,11 +2042,14 @@ def _number_context(profile, today, domain, history, analysis, palm, *, bounds=N
                                   include_cycle=len(years) == 1, window=bounds)
 
 
-def _palm_context(profile, domain=None) -> str:
+def _palm_context(profile, domain=None, hand=None, *, structured=False) -> str:
     """Assembled palmistry prompt block when this profile has a stored palm scan."""
     if is_minor(profile) or domain == "health":
         return ""
-    data = palm_library.saved(profile)
+    if hand == "both":
+        pair = [_palm_context(profile, domain, side) for side in ("left", "right")]
+        return "\n".join(pair) if all(pair) else ""
+    data = palm_library.evidence_record(profile, hand=hand) if hand or structured else palm_library.saved(profile)
     context = providers.palm_prompt_block(data)
     if context:
         context += palm_library.prompt_context(data["sections"], domain)
@@ -2041,14 +2071,20 @@ def _reading_sources(profile, today, domain, history, analysis, facts, *, bounds
     grid = _is_grid_comparison(question)
     event = ((analysis or {}).get("decision") or {}).get("event") or {}
     topic = "business" if event.get("event_type") == "business_launch" else domain
-    palm = _palm_context(profile, topic) if not grid or _COMPARISON_METHODS["palm"].search(question) else ""
+    side = re.search(r"\b(left|right|both) (?:my )?(?:hands?|palms?)\b", question, re.I)
+    hand = side[1].lower() if side else None
+    if re.search(r"दोनों (?:हाथ|हथेल)|dono(?:n)? (?:haath|palm)", question, re.I):
+        hand = "both"
+    palm = ""
+    if not grid or _COMPARISON_METHODS["palm"].search(question):
+        palm = _palm_context(profile, topic, hand, structured=bool(analysis and analysis.get("decision")))
     numbers = _number_context(profile, today, topic, history, analysis, palm, bounds=bounds)
     comparison = None
     if numbers and not grid:
         period = (analysis or {}).get("analysis_window") or {}
         if not bounds and period.get("start") and period.get("end"):
             bounds = tuple(date.fromisoformat(period[k]) for k in ("start", "end"))
-        comparison = concurrence.for_profile(profile, facts, topic, include_palm=bool(palm), window=bounds)
+        comparison = concurrence.for_profile(profile, facts, topic, include_palm=bool(palm), window=bounds, hand=hand)
         numbers += concurrence.prompt(comparison)
     return _ReadingSources(palm, numbers, comparison)
 
@@ -2111,6 +2147,8 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
             check = verify.verify_response(reply, facts, {"grounding_text": grounding, "citations_provided": False})
             errors = [issue["message"] for issue in quality.final_issues(
                 question, reply, completion=providers.last_completion())]
+            if _unverified_source(reply, sources, detail=bool(system_suffix)):
+                errors.append("Omit unverified palm claims and numerical values. The app renders verified facts.")
             if comparison:
                 errors.extend(_comparison_issues(reply, comparison))
             if not check["ok"]:
@@ -2343,8 +2381,15 @@ def _relationship_turn(db, conv, profile, facts, birth, today, text):
             conv, profile, facts, birth, today, history, domain="relationship", remembered=remembered,
             note="Focus on life within marriage. Do not predict a wedding or assume marital status. "
                  "Answer the specific concern in context. If unclear, ask one question before reading.")
-        if provider == "offline" and bare:
-            reply = question
+        if (provider == "offline" or re.search(
+                r"\bwedding\b|\bget(?:ting)? married\b|\bmarriage (?:date|timing)|शादी की तारीख|shaadi kab", reply, re.I)
+                or ("improve" in text.lower() and not re.search(
+                    r"marri|partner|spouse|together|relationship|you both|रिश्त|साथी|risht|shaadi", reply, re.I))):
+            reply = question if bare else reply_language.choose(
+                "What would you most like to improve between you and your partner, communication, trust or time together?",
+                "आप दोनों के बीच किस चीज़ में सबसे ज़्यादा सुधार चाहते हैं, बातचीत, भरोसा या साथ बिताया समय?",
+                "Aap dono ke beech kya behtar karna chahte hain, baatcheet, bharosa ya saath bitaya waqt?")
+            provider = "clarification"
     _add_msg(db, conv, "assistant", reply, meta={"provider": provider, "reading_domain": "relationship",
              "domain": "relationship", "fingerprint": profile.calc_fingerprint, "clarifying": provider == "clarification" or reply == question})
     return conv.messages[-2:]
@@ -2352,7 +2397,7 @@ def _relationship_turn(db, conv, profile, facts, birth, today, text):
 
 def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> list[Message]:
     t = text.lower()
-    today = _today_at(birth)
+    today = _today_at(residence_birth(profile, birth))
     prior = _previous_reading(conv, profile)
 
     if re.fullmatch(r"compare my past milestones[.!? ]*", t.strip()) and not is_minor(profile):
@@ -2382,7 +2427,9 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
                  "fingerprint": profile.calc_fingerprint})
         return conv.messages[-2:]
 
-    if _MARRIED_LIFE.search(text) and not (REPORT_PAT.search(t) or is_minor(profile)):
+    if (_MARRIED_LIFE.search(text) or re.search(
+            r"\b(?:my|our|this) marriage (?:improve|last|work|get|change|survive)\b", t)
+            ) and not (REPORT_PAT.search(t) or is_minor(profile)):
         return _relationship_turn(db, conv, profile, facts, birth, today, text)
 
     # Sade Sati is a transit lookup. A pending "which dates?" applies only to a
@@ -2759,44 +2806,34 @@ def _pillar_books(profile, analysis, history):
     return ""
 
 
-def _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, sources):
-    """An optional qualification of an already issued forecast. No chart or digest rebuild."""
-    palm_context, numbers = sources.palm, sources.numbers
-    note = (_context_prefix(profile) + "The event and its dates are already rendered. Write only one "
-            "short sentence explaining a specific condition or limitation of that outlook in everyday "
-            "language. Use the supplied pillar evidence. No dates, new outcomes, guarantees, advice, "
-            "or citations. Return SKIP if the evidence does not clarify this particular forecast.")
-    if palm_context:
-        note += (" When relevant, connect one visible palm feature to the chart outlook in that same "
-                 "sentence. Name the palm feature and explain the practical overlap or tension. "
-                 "The palm cannot confirm an event, change confidence or supply timing.")
-    if numbers:
-        note += ("This single sentence qualifies an existing forecast. Describe agreement or "
-                           "tension without digits or a second outcome. Keep it under 240 characters.")
+def _pillar_detail(profile, history, analysis, book_context, routing_seconds, sources, question, context):
+    """Choose from registered, local explanations. Free prose never overrides timing."""
+    choices = pillar_timing.detail_options(analysis, question, sources.palm,
+                                           references=getattr(book_context, "refs", ()))
+    if not choices:
+        return ""
+    note = ("The forecast has already been rendered. Use the situation, chart and relevant reference "
+            "material to select the single most helpful additional practical observation. "
+            "Reply with its key alone or SKIP. Do not write any other text. Available options "
+            + json.dumps(choices, ensure_ascii=False))
     try:
-        # The evidence is already in analysis. Giving generate() raw chart facts here
-        # would also run its general chart digest (including fresh transit lookups).
-        line, provider = providers.generate(
-            history, analysis=analysis, context_note=note, book_context=book_context,
+        raw, provider = providers.generate(
+            history, analysis=analysis, context_note=_context_prefix(profile) + context, book_context=book_context,
             allow_external=_external_ok(profile), routing_seconds=routing_seconds,
-            **_generate_extras(palm_context=palm_context or None, number_context=numbers or None,
-                               system_suffix=("Return only a single short sentence for an existing answer. "
-                                              "Name the overlapping or contrasting tendencies in numerology, "
-                                              + ("the palm and " if palm_context else "") +
-                                              "the Kundali. No chart details, timings, digits, predictions "
-                                              "or guarantees. If irrelevant, return SKIP.") if numbers else None))
-        if (provider == "offline" or not forecast_reply.interpretive_line(line)
-                or quality.final_issues("", line, completion=providers.last_completion())):
+            **_generate_extras(palm_context=sources.palm or None, number_context=sources.numbers or None,
+                               system_suffix=note))
+        if provider == "offline":
+            if settings.LLM_PROVIDER != "offline" and _external_ok(profile):
+                providers.trace_quality("unsafe_detail")
             return ""
-        if sources.comparison and _comparison_issues(line, sources.comparison):
+        if raw.strip().upper() == "SKIP":
             return ""
-        if prediction.find_reply_issues(line, analysis, facts, history):
-            return ""
-        if verify.verify_response(line, facts, {"grounding_text": json.dumps(analysis, default=str),
-                                               "citations_provided": False})["ok"]:
-            return line.strip()
+        selected = pillar_timing.select_detail(raw, choices)
+        if selected:
+            return selected
     except Exception:
         log.exception("Optional four-pillar interpretation unavailable")
+    providers.trace_quality("unsafe_detail")
     return ""
 
 
@@ -2812,21 +2849,26 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     prior_window = tuple(date.fromisoformat(d) for d in dates) if dates else None
     selected_prior_window = bool(prior_window and (
         previous.get("period_requested") or (not previous and prior.get("requested_window"))))
-    today = _today_at(birth)
+    today = _today_at(residence_birth(profile, birth))
     focus = language.focus_text(text)
     # A past year inside a statement ("I married in 2015 and moved in 2019")
     # is a fact, not the period asked about.
-    question = language.strip_past_statements(focus, today)
+    target = language.target_question(focus)
+    question = language.strip_past_statements(target, today)
     statement_only = not question
-    topic_text = question or focus
+    topic_text = question or target
     domain = detect_domain(topic_text)
     if route is not None:
         domain = route.topic if route.topic in DOMAINS else (domain if route.topic == "continue" else None)
+    if (not domain and re.search(r"\bwhen (?:do|can|will|should) i join\b", topic_text, re.I)
+            and career_events.reported_stage("job_change", [focus]) == "offer_received"):
+        domain = "career"
     descriptive = (not statement_only and not (route and (route.is_feedback or route.is_statement))
                    and language.asks_for_interpretation(topic_text))
     general = not descriptive and not (domain or varga) and language.general_outlook(topic_text)
     period, window_note = (language.resolve_window(question, today, prior_window) if question else (None, None))
-    if period is None and route is not None and route.window and not statement_only and not descriptive:
+    if (period is None and route is not None and route.window and not statement_only and not descriptive
+            and not (target != focus and language.resolve_window(focus, today)[0] == route.window)):
         period, window_note = route.window, None
     if general:
         window = period or language.default_window(today)
@@ -2947,6 +2989,14 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     # for a date. Discard stale event and window hints from earlier readings.
     interpret = period is None and not explicit_reuse and (
         descriptive or (route and route.tense == "natal" and not route.event and not references_reading))
+    if (domain == "relationship" and re.search(r"\b(?:i am|i'm|i’m) (?:already )?married\b", topic_text, re.I)
+            and not re.search(r"\b(?:how|when|why|what|will|can|could)\b|\?", topic_text, re.I)):
+        _add_msg(db, conv, "assistant", reply_language.choose(
+            "I understand you’re already married. What would you like to explore about your relationship?",
+            "समझ गया, आपकी शादी हो चुकी है। अपने रिश्ते के बारे में क्या जानना चाहेंगे?",
+            "Samajh gaya, aapki shaadi ho chuki hai. Apne rishte mein kya samajhna chahenge?"),
+            meta={"reading_domain": "relationship", "service_free": True, "married": True})
+        return conv.messages[-2:]
     if domain == "relationship" and prediction.MARRIED_LIFE.search(topic_text):
         event = None
         if period is None:
@@ -3005,7 +3055,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             and (not selected or event or period or default_used)):
         # An accepted domain-only correction must survive the engine's event
         # inference even if the original message names the rejected event.
-        question_text = f"{domain} outlook" if domain_only else focus
+        question_text = f"{domain} outlook" if domain_only else topic_text
         # Wait for the resolved event and window. A speculative run for a guessed
         # topic could duplicate this work or compute an entirely different forecast.
         analysis, _prec = _precision_analysis(facts, birth, domain, *window, profile,
@@ -3018,6 +3068,18 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             user_messages = [m["content"] for m in history if m["role"] == "user"]
             if stage := career_events.reported_stage(career_event, user_messages):
                 analysis["career_context"] = {"stage": stage, "source": "user_reported"}
+                if stage in ("review_scheduled", "interviewing"):
+                    for message in reversed(user_messages[-6:]):
+                        if career_events.reported_stage(career_event, [message]) != stage:
+                            continue
+                        fact = re.split(r"(?<=[.!?।])\s+|,\s+(?=when|will i|can i)", message, flags=re.I)
+                        for clause in reversed(fact):
+                            if career_events.reported_stage(career_event, [clause]) == stage:
+                                known = language.resolve_window(clause, today)[0]
+                                if known and known[0] == known[1]:
+                                    analysis["career_context"]["scheduled"] = known[0].isoformat()
+                                break
+                        break
     career_audit = None
     notes = []
     if career_fit and not moon_mode:
@@ -3146,41 +3208,52 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             and not (feedback or statement_only or (route and (route.is_feedback or route.is_statement)))
             and analysis["analysis_window"]["start"] > today.isoformat()
             and analysis["decision"]["disposition"] == "abstain"
-            and (event or pillar_timing.ODDS.search(text)) and not selected
-            and not (number_requests.classify(text).combined or quality.EXCEPTIONAL.search(text)
-                     or _LONG_READING.search(text) or window_note)
+            and ((analysis["decision"].get("event") or pillar_timing.ODDS.search(text))
+                 or (number_requests.classify(text).combined and wants_forecast))
             and not providers._health_relevant(history, analysis)):
         phase = pillar_timing.chart_phase(analysis, facts)
         timing = pillar_timing.reading(analysis, text, phase=phase)
     issued = analysis and analysis["decision"]["disposition"] == "event_indicated"
-    sources = None
+    sources = _reading_sources(profile, today, domain, history, analysis, facts)
+    combined = number_requests.classify(text).combined
     if timing or issued:
-        sources = _reading_sources(profile, today, domain, history, analysis, facts)
-        connection = concurrence.personal_detail(sources.comparison, forecast_reply.language_index(text))
-    if issued:
-        reply, provider = prediction.issued_reading(analysis, text), "computed"
-        if settings.LLM_PROVIDER != "offline" and (book_context or sources.palm or sources.numbers):
-            detail = _pillar_detail(profile, history, facts, analysis, book_context, routing_seconds, sources)
-        if not connection and not detail and sources.comparison and number_requests.classify(text).combined:
-            connection = concurrence.line(sources.comparison, include_timing=True, explain_limits=True)
-    else:
+        lang = forecast_reply.language_index(text)
+        connection = concurrence.personal_detail(sources.comparison, lang)
+        if combined and sources.comparison and not connection:
+            connection = concurrence.line(sources.comparison, explain_limits=True)
+        if combined and sources.numbers and not _is_grid_comparison(text):
+            period = analysis["analysis_window"]
+            if (period["start"][:4] == period["end"][:4]
+                    and _COMPARISON_METHODS["numbers"].search(text)):
+                year = int(period["start"][:4])
+                cycle = numerology.cycles(numerology.profile_birth(profile), date(year, 1, 1))["year"]["root"]
+                en, hi = numerology.THEMES[cycle]
+                context = (f"Personal year {cycle} in {year} highlights {en} as a theme for reflection.",
+                           f"{year} में व्यक्तिगत वर्ष {cycle} का विषय {hi} है, इसे आत्मचिंतन के लिए लें।",
+                           f"{year} ka personal year {cycle} hai, jiska symbolic theme {en} hai.")[lang]
+                connection = (connection + " " + context).strip()
+        if (combined and _COMPARISON_METHODS["palm"].search(text) and not sources.palm
+                and getattr(profile, "palm_enabled", True) and _external_ok(profile)):
+            note = ("To include your palm, use the hand icon to share a clear photo of each hand you want me to read.",
+                    "इस प्रोफ़ाइल में हथेली का साफ़ रिकॉर्ड नहीं है। हाथ के आइकन से फ़ोटो भेज सकते हैं।",
+                    "Is profile par clear palm reading nahi hai. Hand icon se photo bhej sakte hain.")[lang]
+            connection = (connection + " " + note).strip()
+    if not timing and not issued:
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
                                           remembered=remembered, domain=domain, book_context=book_context,
-                                          system_suffix=pillar_timing.DETAIL_PROMPT if timing else "",
                                           sources=sources)
-        if timing:
-            detail = pillar_timing.interpretation(reply) if provider != "offline" else ""
-            reply = timing
-        elif (book_context and (provider == "offline" or not reply.strip())
+        if (book_context and (provider == "offline" or not reply.strip())
                 and "incomplete_fallback" not in (providers.turn_trace.get() or {}).get("checks", [])):
             reply = providers.offline_response(history, facts, analysis)
             provider = "computed"
-    if timing or issued:
-        # A provider qualification cannot displace a verified personal link, or
-        # reintroduce an unverified line through an earlier chat message.
-        if detail and ((connection and any(_COMPARISON_METHODS[m].search(detail) for m in ("numbers", "palm")))
-                       or (not sources.palm and _COMPARISON_METHODS["palm"].search(detail))):
+    else:
+        reply = prediction.issued_reading(analysis, text) if issued else timing
+        provider = "computed"
+        if timing or (settings.LLM_PROVIDER != "offline" and (book_context or sources.palm or sources.numbers)):
+            detail = _pillar_detail(profile, history, analysis, book_context, routing_seconds, sources, text,
+                                    " ".join(notes))
+        if connection and _COMPARISON_METHODS["palm"].search(detail):
             detail = ""
         if connection:
             reply += "\n\n" + connection
@@ -3194,20 +3267,33 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     if domain != "health" and not is_minor(profile) and not providers._health_relevant(history, analysis):
         if grid := _requested_grid(text, profile, today):
             reply = grid.text + "\n\n" + reply
-    reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
+    reply = providers.visible_reply(_apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain)))
     if on_delta and provider != "computed":
         for chunk in _reply_chunks(reply):
             on_delta(chunk)
     checks = (providers.turn_trace.get() or {}).get("checks", [])
+    rejected = any(code in checks for code in ("unsafe_detail", "incomplete_fallback"))
+    receipt = {}
     if analysis and (timing or issued or "incomplete_fallback" not in checks):
+        supplied = {"books": bool(book_context), "palm": bool(sources.palm), "numbers": bool(sources.numbers)}
+        rendered = {k: bool(supplied[k] and _COMPARISON_METHODS[k].search(reply)) for k in ("palm", "numbers")}
+        refs = getattr(book_context, "refs", [])
+        rendered["books"] = bool(detail and any(r.get("rule") == "d1_d9_recognition" for r in refs)
+                                 and re.search("navamsha|नवांश", detail, re.I))
+        methods = {e.method for e in sources.comparison.evidence} if sources.comparison else set()
+        verified = {"palm": "palm" in methods, "numbers": "numbers" in methods, "books": bool(refs)}
+        audit = {**supplied, "supplied": supplied, "verified": verified, "references": refs,
+                 "verified_refs": [e.reference for e in sources.comparison.evidence] if sources.comparison else [],
+                 "rendered": rendered, "writer_detail_retained": bool(detail)}
         logged = dict(analysis, reported_stage=(analysis.get("career_context") or {}).get("stage"),
-                      source_audit={"books": bool(book_context), "references": getattr(book_context, "refs", []),
-                                    "palm": bool(sources and sources.palm), "numbers": bool(sources and sources.numbers)},
-                      display_label=next((word for word in ("strong", "moderate", "weak", "प्रबल", "मध्यम", "कमज़ोर")
-                                          if word in reply.casefold()), None))
-        _save_prediction(db, profile, text, logged, reply)
+                      source_audit=audit, display_label=pillar_timing.display_label(analysis, timing=bool(issued))
+                      if timing or issued else None)
+        registration = _save_prediction(db, profile, text, logged, reply)
+        receipt = {"forecast_receipt": {"registration": registration, "reply_hash": preregistration.sha256(reply),
+                                        "sources": audit, "verification": "fallback" if rejected else "accepted"}}
     _add_msg(db, conv, "assistant", reply,
-             meta={"provider": provider, "fingerprint": profile.calc_fingerprint,
+             meta={"provider": provider, "fingerprint": profile.calc_fingerprint, **receipt,
+                   **({"service_free": True} if rejected else {}),
                    **({"conversation_only": True} if not (analysis or retro or referenced or selected)
                       and (social or statement_only or feedback or (route and (route.is_statement or route.is_feedback))) else {}),
                    **({"vimshottari_lookup": {"lord": lord, "accident": False}} if referenced else {}),
@@ -3531,7 +3617,7 @@ def _record_followup_reply(db: Session, conv: Conversation, profile: BirthProfil
     if awaiting and outcome is None:
         if not re.search(r"\b(?:19|20)\d{2}\b", text) or _QUESTIONISH.search(text):
             return False
-        today = _today_at(birth_input(profile))
+        today = _today_at(residence_birth(profile))
         try:
             supplied = language.requested_window(text, today)
         except ValueError:

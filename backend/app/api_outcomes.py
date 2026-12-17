@@ -2,7 +2,7 @@
 
 Recording an outcome reuses POST /api/predictions/{id}/outcome (main.py).
 """
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, selectinload
 
 from .auth import current_user
+from . import geo
 from .astro import backtest, outcome_summary, offer_trial, preregistration
 from .db import BirthProfile, ForecastTrial, PredictionRecord, User, get_db, _utcnow
 
@@ -87,7 +88,7 @@ def admin_backtest(refresh: bool = Query(default=False), admin: User = Depends(_
 
 class Enrolment(BaseModel):
     consent: Literal[True]
-    stage: Literal["not_searching", "applying", "interviewing"]
+    stage: Literal["not_searching", "applying", "interviewing", "awaiting_approval"]
     scheduled: date | None = None
 
 
@@ -108,9 +109,14 @@ def _study_owner(db, user, profile_id):
 
 def _status(row, eligible, user):
     p = offer_trial.read(row) if row else None
+    checkin_at = None
+    if eligible and p and not row.outcome:
+        day = date.fromisoformat(p["end"]) + timedelta(days=1)
+        checkin_at = datetime.combine(day, datetime.min.time(), geo.forecast_zone(p.get("calendar", {}))).astimezone(timezone.utc)
     return {"eligible": eligible, "enrolled": bool(row), "followups": bool(user.prediction_followups),
             "start": p["start"] if p else None, "end": p["end"] if p else None,
-            "due": bool(eligible and p and not row.outcome and p["end"] < str(_utcnow().date())),
+            "checkin_at": checkin_at,
+            "due": bool(checkin_at and _utcnow().replace(tzinfo=timezone.utc) >= checkin_at),
             "completed": bool(row and row.outcome)}
 
 
@@ -126,8 +132,10 @@ def study_join(profile_id: int, body: Enrolment, user: User = Depends(current_us
     if not eligible or row:
         raise HTTPException(409, "Study unavailable or already enrolled")
     now = _utcnow()
+    from .chat.orchestrator import residence_birth
+    today = geo.forecast_day(now, geo.forecast_calendar(residence_birth(profile)))
     if body.scheduled and (body.stage != "interviewing" or
-                           not now.date() < body.scheduled <= now.date()+timedelta(days=90)):
+                           not today < body.scheduled <= today+timedelta(days=90)):
         raise HTTPException(422, "Use an upcoming interview within the study period")
     earlier = db.query(ForecastTrial).filter(ForecastTrial.outcome_at < now).order_by(ForecastTrial.id)
     payload = offer_trial.freeze(profile, now, body.stage, body.scheduled, earlier)
@@ -170,4 +178,4 @@ def study_withdraw(profile_id: int, user: User = Depends(current_user), db: Sess
 
 @router.get("/api/admin/offer-study")
 def study_report(admin: User = Depends(_require_admin), db: Session = Depends(get_db)):
-    return offer_trial.report(db.query(ForecastTrial).all(), _utcnow().date())
+    return offer_trial.report(db.query(ForecastTrial).all(), _utcnow())

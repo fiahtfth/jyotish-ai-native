@@ -68,7 +68,8 @@ def rows_from_db(db):
     from ..db import PredictionRecord
     from . import preregistration
     ex = defaultdict(int)
-    seen, rows = set(), []
+    from .prediction import prospective_rows, Opportunities
+    seen, rows = Opportunities(), []
     for rec in db.query(PredictionRecord).order_by(PredictionRecord.created_at, PredictionRecord.id).all():
         if rec.forecast != "event_indicated":
             continue
@@ -81,17 +82,14 @@ def rows_from_db(db):
             continue
         p = json.loads(reg.payload_json)
         w = p["window"]
-        from .prediction import prospective_rows, observation_key
         data = {k: getattr(rec, k) for k in ("profile_id", "protocol", "event_type", "success_criteria",
                 "window_start", "window_end", "forecast", "created_at", "event_date", "outcome", "outcome_at")}
         if not prospective_rows([dict(data, require_date=True)])[0] or rec.window_end >= date.today():
             ex["ineligible"] += 1
             continue
-        key = observation_key(data)
-        if key in seen:
+        if not seen.accept(data):
             ex["duplicate"] += 1
             continue
-        seen.add(key)
         if rec.outcome not in HITS | MISSES:
             ex[rec.outcome or "unreported"] += 1
             continue

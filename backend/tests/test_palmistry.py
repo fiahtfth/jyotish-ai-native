@@ -22,9 +22,24 @@ READING = {"reading": "Your palm shows a steady, patient nature.",
                         "summary": "A steady, patient nature."}}
 
 
+def _textured(size):
+    # Gross exposure and contrast checks run before the vision stub.
+    from PIL import ImageDraw
+    image = Image.new("RGB", size, "peru")
+    draw = ImageDraw.Draw(image)
+    for x in range(0, size[0], 32):
+        draw.line((x, 0, x+90, size[1]), fill="maroon", width=5)
+    return image
+
+
+def _observation(feature):
+    return dict(feature=feature, polarity="positive", visibility="clear", views=["full"],
+                confidence="high", agreement="single")
+
+
 def _photo(fmt="JPEG", size=(400, 400)):
     output = io.BytesIO()
-    Image.new("RGB", size, "white").save(output, format=fmt)
+    _textured(size).save(output, format=fmt)
     return output.getvalue()
 
 
@@ -273,7 +288,7 @@ def test_photo_is_resized_and_metadata_removed(palm_user, monkeypatch):
     output = io.BytesIO()
     exif = Image.Exif()
     exif[270] = "private metadata"
-    Image.new("RGB", (2400, 1200), "white").save(output, format="JPEG", exif=exif)
+    _textured((2400, 1200)).save(output, format="JPEG", exif=exif)
 
     def analyze(data):
         with Image.open(io.BytesIO(data)) as photo:
@@ -496,7 +511,8 @@ def test_scan_uses_cached_chart_and_keeps_palm_evidence_separate(palm_user, monk
     seen = []
     def scan(*args, **kwargs):
         seen.append(kwargs)
-        return {**READING, "sections": {**READING["sections"], "fate_line": "Independent initiative."}}
+        return {**READING, "sections": {**READING["sections"], "fate_line": "Independent initiative."},
+                "observations": {"fate_line": _observation("visible central line")}}
     monkeypatch.setattr(providers, "palm_reading", scan)
     monkeypatch.setattr(api_extra.orchestrator.engine, "compute",
                         lambda *a, **kw: pytest.fail("scan recalculated chart"))
@@ -549,7 +565,7 @@ def test_vision_is_independent_of_chart_and_birth_numbers(monkeypatch):
     def respond(*args, **kwargs):
         seen.append(kwargs["json"]["system_instruction"]["parts"][0]["text"])
         data = json.dumps({"reading": "The palm suggests careful planning.",
-                           "head_line": "Clear and straight."})
+                           "head_line": "Clear and straight.", "observations": {"head_line": _observation("straight")}})
         payload = {"candidates": [{"content": {"parts": [{"text": data}]}}]}
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
     monkeypatch.setattr(providers.httpx, "post", respond)
@@ -606,7 +622,7 @@ def test_three_views_one_reading_and_one_charge_on_rescan(palm_user, monkeypatch
         out = io.BytesIO()
         tags = Image.Exif()
         tags[270] = "private location"
-        Image.new("RGB", (width, 400), "yellow").save(out, "JPEG", exif=tags)
+        _textured((width, 400)).save(out, "JPEG", exif=tags)
         photos.append(out.getvalue())
     cv_calls, calls = [], []
 
@@ -617,7 +633,9 @@ def test_three_views_one_reading_and_one_charge_on_rescan(palm_user, monkeypatch
     def vision(*args, **kwargs):
         calls.append(kwargs["json"]["contents"][0]["parts"])
         content = json.dumps({"reading": "Your heart line curves gently.", "heart_line": "Curved.",
-                              "minor_lines": "A short Sun line below the ring finger."})
+                              "minor_lines": "A short Sun line below the ring finger.", "same_hand": True,
+                              "observations": {"heart_line": _observation("curved"),
+                                               "minor_lines": _observation("short line below ring finger")}})
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
             "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": content}]}}]})
 
@@ -669,7 +687,51 @@ def test_retake_preserves_previous_reading_and_credits(palm_user, monkeypatch):
     response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
         "candidates": [{"content": {"parts": [{"text": '{"retake":true}'}]}}]})
     monkeypatch.setattr(providers.httpx, "post", lambda *a, **kw: response)
-    result = _views(h, pid, [_photo(), _photo()], ["full", "centre"])
+    result = _views(h, pid, [_photo(), _photo(size=(500, 400))], ["full", "centre"])
     assert result.status_code == 422 and "No charge" in result.text
     assert _profile(pid).palm_analysis == original
     assert _credits(h) == (settings.DAILY_FREE_CREDITS if balance is None else balance)
+
+
+def test_unreadable_or_duplicate_photo_skips_vision_and_charge(palm_user, monkeypatch):
+    h, pid = palm_user
+    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: pytest.fail("vision should not run"))
+    before = _credits(h)
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 400), "white").save(buf, "JPEG")
+    bad = _scan(h, pid, data=buf.getvalue())
+    assert bad.status_code == 422 and "full hand" in bad.text and "No charge" in bad.text
+    dup = _views(h, pid, [_photo(), _photo()], ["full", "edge"])
+    assert dup.status_code == 422 and "little-finger edge" in dup.text
+    assert not _profile(pid).palm_analysis and _credits(h) == before
+
+
+def test_vision_requires_structured_observation_and_same_hand(monkeypatch):
+    from app.astro.palm_library import SECTION_KEYS
+    value = {"reading": "Your heart line curves gently.", "heart_line": "Curved."}
+    monkeypatch.setattr(providers, "_gemini_completion", lambda raw: json.dumps(value))
+    def decode():
+        return providers._palm_result(SimpleNamespace(json=lambda: {}), SECTION_KEYS, "bad", "empty",
+                                      views=["full", "edge"], retake_message="Retake")
+    with pytest.raises(providers.PalmRetake):
+        decode()
+    value["observations"] = {"heart_line": _observation("curved")}
+    with pytest.raises(providers.PalmRetake):
+        decode()
+    value["same_hand"] = True
+    assert decode()["observations"]["heart_line"]["visibility"] == "clear"
+
+
+def test_two_hands_persist_independently_and_delete_together(palm_user, monkeypatch):
+    from app.astro import palm_library
+    h, pid = palm_user
+    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: {
+        **READING, "observations": {"head_line": _observation("clear crease")}})
+    for hand in ("left", "right", "left"):
+        assert _scan(h, pid, hand=hand).status_code == 200
+    hands = palm_library.prior_hands(_profile(pid).palm_analysis)
+    assert set(hands) == {"left", "right"}
+    assert hands["left"]["repeatability"]["clear_both"] == 1
+    assert all("other_hand" not in side for side in hands.values())
+    assert client.delete(f"/api/palmistry/saved/{pid}", headers=h).is_success
+    assert not _profile(pid).palm_analysis

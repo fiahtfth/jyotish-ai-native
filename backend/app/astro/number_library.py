@@ -223,14 +223,12 @@ def context(profile, on, domain, palm=False, include_cycle=True, *, window=None)
     except (AttributeError, TypeError, ValueError):
         return ""
     values = {k: b[k] for k in ("mulank", "bhagyank")}
-    try:
-        values.update(num.name_numbers(profile.display_name or ""))
-    except ValueError:
-        pass
+    # A display name can be a nickname or a login label. Only the explicit
+    # numerology tool accepts a chosen spelling for a name reading.
     keys = ["r" + str(values[k]["root"]) for k in ("mulank", "bhagyank")]
     keys += [domain or "direction"]
     keys += ["m" + str(n["master"]) for n in values.values() if n["master"]]
-    keys += ["concurrence", "name" if "chaldean" in values else "birth"]
+    keys += ["concurrence", "birth"]
     data = {k: n["steps"] for k, n in values.items()}
     # Scope the cycles to the resolved question. Never use today's month for an annual reading.
     if window:
@@ -257,8 +255,6 @@ def context(profile, on, domain, palm=False, include_cycle=True, *, window=None)
     if any(row["debt"] for row in values.values()):
         keys.append("debt")
     keys += ["r" + str(n["root"]) for n in values.values()]
-    if "chaldean" in values:
-        keys += ["chaldean", "pythagorean"]
     data["missing_digits"] = b["missing"]
     data["repeated_digits"] = b["repeated"]
     if domain in {"direction", "education", "career"}:
@@ -275,7 +271,7 @@ def context(profile, on, domain, palm=False, include_cycle=True, *, window=None)
             + "When relevant, name one specific shared tendency or tension in everyday language. "
             "Distinguish the sources. Do not claim agreement without evidence, count votes, change "
             "confidence, infer events from numbers or give citations. Do not infer missing values. "
-            "Treat name values as the display spelling only. Use calendar cycles only within their labelled dates. "
+            "No name spelling has been confirmed. Do not infer name values. Use calendar cycles only within their labelled dates. "
             "Use the applicable reviewed note to connect a strength with a specific trade-off. Missing digits are never deficits. Skip symbolism for factual lookups.\n")
 
 

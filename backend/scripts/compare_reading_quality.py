@@ -1,4 +1,4 @@
-"""Summarize blind human ratings of four reading modes on the same fixtures.
+"""Summarize blind human ratings of reading modes and a mismatched-source control on the same fixtures.
 
 Use only fictional cases. Give reviewers each answer under an opaque answer_id.
 After review, join those ratings with the private answer manifest. Provide a
@@ -11,7 +11,8 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-MODES = ("chart", "chart_books", "chart_books_palm", "chart_books_palm_numbers")
+MODES = ("chart", "chart_books", "chart_books_palm", "chart_books_numbers",
+         "chart_books_palm_numbers", "mismatched_books")
 CRITERIA = ("factual", "complete", "relevant", "specific", "supported_comparison")
 
 

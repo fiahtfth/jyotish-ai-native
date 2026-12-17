@@ -211,7 +211,7 @@ def practical_line(reply, lang):
 
 _REFINEMENT_FORBIDDEN = re.compile(
     r"[\d\n\[\]?:;]|\b(?:will|won't|guarantee\w*|certainly|definitely|inevitably|"
-    r"today|tomorrow|next|soon|week|month|year|hoga|hogi|honge|milega|milegi|"
+    r"today|tomorrow|next(?! steps?\b)|soon|week|month|year|hoga|hogi|honge|milega|milegi|"
     r"strong|moderate|weak|prabal|madhyam|kamzor|according to|chapter|verse|page|BPHS|Saravali|Phaladeepika|SKIP)\b|"
     r"प्रबल|मध्यम|कमज़?ोर|"
     r"पक्क|ज़रूर|जरूर|गारंटी|होग|मिलेग|अगले|अगली|महीन|साल|अध्याय|"

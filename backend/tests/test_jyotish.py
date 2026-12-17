@@ -2467,13 +2467,14 @@ def test_forecast_without_period_reads_next_twelve_months_then_uses_conversation
     first = send("Will I get a promotion?", h)[-1]
     a = first["meta"]["analysis"]
     assert a["decision"]["event"]["event_type"] == "promotion"
-    assert a["analysis_window"] == {"start": "2026-11-21", "end": "2027-11-19"}
+    # A complete prospective year starts tomorrow and includes the anniversary.
+    assert a["analysis_window"] == {"start": "2026-11-21", "end": "2027-11-20"}
     assert a["default_window"] and not a["period_requested"]
     assert "What period" not in first["content"]
     answer = send("next three months", h)[-1]
     a = answer["meta"]["analysis"]
     assert a["decision"]["event"]["event_type"] == "promotion"
-    assert a["analysis_window"] == {"start": "2026-11-21", "end": "2027-02-19"}
+    assert a["analysis_window"] == {"start": "2026-11-21", "end": "2027-02-20"}
     assert a["period_requested"]
     changed = send("Actually, only March 2027", h)[-1]["meta"]["analysis"]
     assert changed["analysis_window"] == {"start": "2027-03-01", "end": "2027-03-31"}
