@@ -2208,8 +2208,14 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
             a = meta["analysis"]
             model_analysis = a
             if a.get("classical"):
-                fallback = (classical.markdown(a["classical"]) +
-                            f"\n\nConfirmation: {a['precision']['confirmation']}.")
+                # Keep raw check totals in the explicitly requested calculation table.
+                # A failed explanation should still describe the same indication.
+                fallback = ""
+                if a.get("sensitivity") and a.get("precision") and a.get("decision"):
+                    fallback = pillar_timing.reading(a, text, phase=meta.get("chart_phase"))
+                if not fallback:
+                    fallback = (classical.markdown(a["classical"]) +
+                                f"\n\nConfirmation: {a['precision']['confirmation']}.")
                 out_meta = {"classical": a["classical"]}
             else:
                 pillar_line = ", ".join(

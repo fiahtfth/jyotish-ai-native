@@ -212,7 +212,8 @@ def practical_line(reply, lang):
 _REFINEMENT_FORBIDDEN = re.compile(
     r"[\d\n\[\]?:;]|\b(?:will|won't|guarantee\w*|certainly|definitely|inevitably|"
     r"today|tomorrow|next|soon|week|month|year|hoga|hogi|honge|milega|milegi|"
-    r"according to|chapter|verse|page|BPHS|Saravali|Phaladeepika|SKIP)\b|"
+    r"strong|moderate|weak|prabal|madhyam|kamzor|according to|chapter|verse|page|BPHS|Saravali|Phaladeepika|SKIP)\b|"
+    r"प्रबल|मध्यम|कमज़?ोर|"
     r"पक्क|ज़रूर|जरूर|गारंटी|होग|मिलेग|अगले|अगली|महीन|साल|अध्याय|"
     + r"\b(?:in |by |after |before )may\b|\b(?:"
     + "|".join(month for month in _MONTHS if month != "May") + r")\b|" + "|".join(_HI_MONTHS),

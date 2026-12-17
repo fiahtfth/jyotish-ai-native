@@ -25,7 +25,7 @@ def test_timing_and_odds_use_the_same_saved_decision(headers, monkeypatch):
     answer = send("When will I get married?", headers)[-1]
     a = answer["meta"]["analysis"]
     assert a["decision"]["disposition"] == "abstain"
-    assert "4 of 4 methods" in answer["content"] and "wedding" in answer["content"]
+    assert "strong indications" in answer["content"] and "wedding" in answer["content"]
     assert "Mars" in answer["content"] and "August 2027" in answer["content"]
     assert "timing for a wedding" in answer["content"]
     monkeypatch.setattr(orchestrator, "_precision_analysis", lambda *a, **k: pytest.fail("recalculation"))
@@ -46,14 +46,14 @@ def test_stream_and_record_do_not_accept_fabricated_probability_or_dates(headers
     result = events[-1]["messages"][-1]
     assert "85%" not in str(events)
     assert "May" not in result["content"] and "formal job offer" in result["content"]
-    assert "3 of 4 methods" in result["content"] and "percentage" in result["content"]
-    assert "1 points the other way" in result["content"]
+    assert "moderate indications" in result["content"] and "percentage" in result["content"]
+    assert "methods" not in result["content"] and "of 4" not in result["content"]
 
 
 @pytest.mark.parametrize("lang,phrases", [
-    ("hi", ["अगस्त 2027", "शादी", "मंगल", "प्रतिशत"]),
-    ("hinglish", ["August 2027", "shaadi", "Mars", "percentage"]),
-    ("en", ["August 2027", "wedding", "Mars", "percentage"]),
+    ("hi", ["अगस्त 2027", "शादी", "मंगल", "प्रतिशत", "प्रबल"]),
+    ("hinglish", ["August 2027", "shaadi", "Mars", "percentage", "strong"]),
+    ("en", ["August 2027", "wedding", "Mars", "percentage", "strong indications"]),
 ])
 def test_language_choice_for_timing(headers, lang, phrases):
     answer = client.post("/api/chat/send", headers=headers, json={
@@ -76,12 +76,12 @@ def test_sensitive_time_and_rejected_months_never_become_a_phase(headers):
     assert not pillar_timing.chart_phase(analysis, facts)
 
 
-def test_issued_window_and_method_count_are_separate(headers):
+def test_issued_window_and_overall_strength_are_separate(headers):
     a = send("When will I get promoted in 2027?", headers)[-1]["meta"]["analysis"]
     a["decision"].update(disposition="event_indicated", window={"start": "2027-06-17", "end": "2027-06-30"})
     before = deepcopy(a)
     text = prediction.issued_reading(a, "What are my chances?")
-    assert "17 Jun 2027 through 30 Jun 2027" in text and "3 of 4 methods" in text
+    assert "17 Jun 2027 through 30 Jun 2027" in text and "moderate indications" in text
     assert "percentage" in text and "%" not in text and a == before
 
 
@@ -94,7 +94,7 @@ def test_milestone_and_specific_model_detail_survive(headers, monkeypatch):
 
 def test_no_method_votes_on_personality_or_past_readings(headers):
     for q in ("Which career suits me?", "When did I change jobs in 2023?"):
-        assert "of 4 methods" not in send(q, headers)[-1]["content"]
+        assert "indications of" not in send(q, headers)[-1]["content"]
 
 
 def test_only_clarification_of_a_saved_reading_is_free_at_zero_balance(headers, monkeypatch):
@@ -116,7 +116,7 @@ def test_only_the_sample_for_the_issued_window_can_explain_timing(headers):
         {**window, "complete": True, "count": 3, "dasha_aligned": True, "micro_aligned": True},
         {**window, "start": "2027-06-01", "complete": True, "count": 4}]
     text = prediction.issued_reading(a)
-    assert "3 of 4 timing checks" in text and "4 of 4" not in text
+    assert "timing indications are strong" in text and "of 4" not in text
 
 
 def test_qualification_cannot_retime_the_answer():
@@ -127,3 +127,43 @@ def test_qualification_cannot_retime_the_answer():
     detail = "Ask which team will approve the offer."
     assert not pillar_timing.interpretation(detail)
     assert pillar_timing.interpretation("The timing is unclear. Ask who approves the offer.") == "Ask who approves the offer."
+
+
+@pytest.mark.parametrize("support,conflict,level", [
+    (4, 0, "strong"), (3, 0, "strong"), (3, 1, "moderate"),
+    (2, 0, "moderate"), (1, 1, "weak"), (0, 0, "weak")])
+def test_display_strength_keeps_method_totals_private(support, conflict, level):
+    a = {"domain": "career", "pillars": dict.fromkeys(range(4)),
+         "support_count": support, "conflict_count": conflict,
+         "decision": {"disposition": "abstain", "window": {"start": "2027-01-01", "end": "2027-12-31"}},
+         "sensitivity": {"timing_stable": True, "verdict_stable": True}, "classical": {}, "precision": {}}
+    result = pillar_timing.reading(a)
+    assert f"{level} indications of career progress" in result
+    assert "methods" not in result and "of 4" not in result
+    a["unavailable_count"] = 1
+    assert "enough information" in pillar_timing.reading(a)
+
+
+@pytest.mark.parametrize("line", [
+    "Three of the four methods indicate a change.", "3 of 4 timing checks agree.",
+    "चार में से तीन तरीकों से संकेत मिले।", "4 mein se 3 methods agree.",
+])
+def test_generated_detail_cannot_reintroduce_method_counts(line):
+    assert not prediction.constrain_reply(line, {})
+
+
+def test_why_fallback_explains_strength_without_exposing_counts(headers):
+    send("When will I get married?", headers)
+    answer = send("Why?", headers)[-1]["content"]
+    assert "strong indications" in answer and "August 2027" in answer
+    assert "/4" not in answer and "of 4" not in answer
+
+
+
+@pytest.mark.parametrize("sentence", [
+    "The chart shows moderate relationship support.",
+    "यहाँ शादी के संकेत कमज़ोर हैं।",
+    "Yahan shaadi ke strong indications hain.",
+])
+def test_writer_cannot_override_the_indication(sentence):
+    assert not pillar_timing.interpretation(sentence)

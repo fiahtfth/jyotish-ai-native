@@ -14,7 +14,7 @@ FOLLOWUP = re.compile(
     r"when exactly|which month|what month|be more specific|can you be more specific(?: about (?:the )?timing)?|"
     r"kitne chances (?:hai|hain)|kitni sambhavna hai|kab (?:hoga|hogi)|कितनी संभावना है|कब होगा|कब होगी|किस महीने)", re.I)
 
-# The subject of the vote is the broad domain. Only the frozen decision can
+# The overall strength describes the broad domain. Only the frozen decision can
 # narrow it to a particular event.
 _AREAS = {
     "career": ("career progress", "करियर में प्रगति", "career growth"),
@@ -77,7 +77,7 @@ def _limit(a, lang):
                 "जन्म कुंडली में इस परिणाम के संकेत कमज़ोर हैं।",
                 "Kundli mein is outcome ke sanket kamzor hain.")[lang]
     if prec.get("calibrated") is False:
-        return ("The recorded birth time hasn’t been verified closely enough to narrow it down.",
+        return ("A more precise estimate depends on verifying the recorded birth time.",
                 "इससे सटीक समय बताने के लिए जन्म समय की पुष्टि ज़रूरी है।",
                 "Zyada specific dates ke liye birth time verify hona zaroori hai.")[lang]
     if prec.get("confirmation") == "Hidden friction":
@@ -139,6 +139,39 @@ def _phase_text(phase, area, lang):
             f"Kundli mein {area} ka sambandh {ruler} se hai, jiski dasha {span} ke aas-paas hai.")[lang]
 
 
+def _strength(support, conflicts, lang):
+    """Qualitative agreement only. A conflicting signal rules out a strong reading."""
+    if support >= 3 and not conflicts:
+        return ("strong", "प्रबल", "strong")[lang]
+    if support >= 2:
+        return ("moderate", "मध्यम", "moderate")[lang]
+    return ("weak", "कमज़ोर", "weak")[lang]
+
+
+def _indication(a, span, area, lang, issued):
+    if a.get("unavailable_count"):
+        return (f"There isn’t enough information to assess {area} for {span}.",
+                f"{span} में {area} का आकलन करने के लिए पर्याप्त जानकारी नहीं है।",
+                f"{span} mein {area} ka andaaza lagane ke liye kaafi jaankari nahi hai.")[lang]
+    if issued:
+        # Only a sample in the exact issued window can describe its timing.
+        window = a["decision"]["window"]
+        for score in a.get("classical", {}).get("scores", [])[1:]:
+            if (score.get("complete") and score.get("dasha_aligned") and score.get("micro_aligned")
+                    and score.get("start") == window["start"] and score.get("end") == window["end"]
+                    and score.get("count") in (3, 4)):
+                level = _strength(score["count"], 0, lang)
+                return (f"The timing indications are {level} because the planetary periods and short-term transits align.",
+                        f"दशा और गोचर के मेल से इस समय के संकेत {level} हैं।",
+                        f"Dasha aur gochar ke mel se is waqt ke indications {level} hain.")[lang]
+    level = _strength(a["support_count"], a.get("conflict_count", 0), lang)
+    if issued:
+        span = ("the broader period", "पूरी अवधि", "poore period")[lang]
+    return (f"For {span}, the chart shows {level} indications of {area}.",
+            f"{span} में {area} के संकेत {level} हैं।",
+            f"{span} mein {area} ke indications {level} hain.")[lang]
+
+
 def reading(a, question="", *, phase=None, followup=False):
     """Render only a prospective analysis selected by the caller."""
     domain = a.get("domain")
@@ -159,33 +192,8 @@ def reading(a, question="", *, phase=None, followup=False):
                 f"{event} ke liye {span} ka waqt favourable lagta hai.")[lang]
     elif issued:
         return ""
-    n = a["support_count"]
-    conflicts = a.get("conflict_count", 0)
-    context = "the full period checked" if issued else span
-    verb = "points" if n == 1 else "point"
-    votes = (f"For {context}, {n} of 4 methods {verb} to {area}.",
-             f"{'पूरी अवधि' if issued else span} में 4 में से {n} तरीकों से {area} के संकेत मिले।",
-             f"{'Poore period' if issued else span} mein 4 mein se {n} methods {area} ko support karte hain.")[lang]
-    if conflicts:
-        votes = votes.rstrip(".।") + (f", while {conflicts} point{'s' if conflicts == 1 else ''} the other way.",
-                                      f", जबकि {conflicts} में विपरीत संकेत मिले।",
-                                      f", aur {conflicts} mein opposite signals hain.")[lang]
-    if a.get("unavailable_count"):
-        votes = (f"For {span}, I could only check part of the chart.",
-                 f"{span} की जाँच अधूरी है।", f"{span} ke checks adhoore hain.")[lang]
-    if issued:
-        # Only the gates on this exact candidate's sample describe the short
-        # interval. The overall pillar count describes a different horizon.
-        for score in a.get("classical", {}).get("scores", [])[1:]:
-            if (score.get("complete") and score.get("dasha_aligned") and score.get("micro_aligned")
-                    and score.get("start") == window["start"]
-                    and score.get("end") == window["end"] and score.get("count") in (3, 4)):
-                count = score["count"]
-                votes = (f"On the day checked within that window, {count} of 4 timing checks aligned, including the planetary periods and short-term transits.",
-                         f"इस अवधि में जाँचे गए दिन पर दशा और गोचर सहित 4 में से {count} संकेत मिले।",
-                         f"Is period mein check kiye gaye din par dasha aur gochar samet 4 mein se {count} sanket mile.")[lang]
-                break
-    parts = [lead, votes] if issued else [votes]
+    indication = _indication(a, span, area, lang, issued)
+    parts = [lead, indication] if issued else [indication]
     if followup and not issued and not ODDS.search(question) and not a.get("unavailable_count"):
         parts = []
     if not issued:
@@ -200,7 +208,7 @@ def reading(a, question="", *, phase=None, followup=False):
         if not followup and stage in forecast_reply._TIPS:
             parts.append(forecast_reply._TIPS[stage][lang])
     if ODDS.search(question):
-        parts.append(("Agreement between chart methods can’t establish a percentage chance.",
+        parts.append(("The chart can’t give a reliable percentage.",
                       "इन संकेतों से घटना की संभावना का प्रतिशत तय नहीं होता।",
                       "In sanketon se event ka percentage chance nahi nikalta.")[lang])
     return " ".join(parts)
@@ -235,7 +243,7 @@ def checkpoint(a, question):
 
 
 DETAIL_PROMPT = (
-    "The client will see a complete computed timing answer before your text. "
+    "The app already provides the timing and strength. Do not give another strength rating. "
     "Write ONLY one additional sentence under 35 words. Connect a specific detail from their situation "
     "or chart to a concrete sign of progress they can check. Distinguish the milestone they asked about "
     "from an earlier step. Skip generic advice. Do not repeat the conclusion, discuss birth time, give "

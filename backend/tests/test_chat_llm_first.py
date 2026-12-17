@@ -144,7 +144,7 @@ def test_life_timing_questions_are_readings_not_day_lists(model, question):
     out = send(question, h)[-1]
     assert out["kind"] != "timing" and out["content"].endswith("Model reply.")
     if "marry" in question:
-        assert "wedding" in out["content"] and "of 4 methods" in out["content"]
+        assert "wedding" in out["content"] and "indications" in out["content"]
 
 
 # ---- M2: explanations are written in plain words ----

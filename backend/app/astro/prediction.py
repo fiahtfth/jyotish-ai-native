@@ -312,6 +312,10 @@ _PROBABILITY = re.compile(
     r"|\d\s*%[^.!?\n]{0,25}\b(?:chances?|probabilit\w*|likel\w+)\b", re.I)
 _INTERNAL = re.compile(
     r"observable event|before it can be scored|reliable event forecast|chart methods can still|\b[0-4]/4\b|"
+    r"\b(?:(?:zero|one|two|three|four|[0-4]) (?:out )?of (?:the )?(?:four|4)|all (?:four|4)) "
+    r"(?:(?:timing|chart|astrological|traditional) )?(?:methods?|checks?|pillars?|systems?|indicators?|techniques?)\b|"
+    r"(?:चार|4|४) में से (?:एक|दो|तीन|चार|[0-4०-४]) (?:तरीक|विधि|पद्धति|स्तंभ|संकेत|जाँच)|"
+    r"(?:chaar|char|4) mei?n se (?:ek|do|teen|chaar|[0-4]) (?:methods?|checks?|pillars?)|"
     r"rule agreement|disposition|abstention|success criteria", re.I)
 _KP = re.compile(r"\b(?:KP sub[- ]?lord|sub[- ]?lord|bindus?)\b", re.I)
 
