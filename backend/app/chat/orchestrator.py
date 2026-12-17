@@ -2461,7 +2461,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
             if lagna_lord_rec["house"] in kendra | trikona:
                 score += 1
             verdict = ("leans favourable" if score >= 2
-                       else "leans unfavourable" if score <= -1
+                       else "looks less supportive at the moment" if score <= -1
                        else "is mixed — the outcome depends on effort and timing")
             lines = [f"Prashna cast for {local:%Y-%m-%d %H:%M} local ({birth.place_label}) — "
                      f"lagna {pf['lagna']['sign_name']}, Moon in {moon['sign_name']} "

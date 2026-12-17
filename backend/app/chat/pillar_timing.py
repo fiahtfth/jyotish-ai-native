@@ -73,15 +73,24 @@ def _limit(a, lang):
                 "जन्म समय थोड़ा बदलने पर संकेत बदल जाते हैं।",
                 "Birth time thoda badalne se reading badal jaati hai.")[lang]
     if audit.get("promise") == "Weak":
-        return ("The birth chart gives little support for this particular outcome.",
-                "जन्म कुंडली में इस परिणाम के संकेत कमज़ोर हैं।",
-                "Kundli mein is outcome ke sanket kamzor hain.")[lang]
+        # The strength is already in the lead. Explain its limits without repeating the grade.
+        if a["domain"] == "career":
+            return ("Your skills and experience still matter.",
+                    "इस दौरान भी हुनर और अनुभव की अपनी अहमियत है।",
+                    "Is dauraan bhi skills aur experience ki apni ahmiyat hai.")[lang]
+        if a["domain"] == "relationship":
+            return ("What you both want matters here.",
+                    "रिश्ता कैसे आगे बढ़ेगा, इसमें दोनों की इच्छाएँ मायने रखती हैं।",
+                    "Rishta kaise aage badhega, ismein dono ki marzi maayne rakhti hai.")[lang]
+        return ("The outcome can still depend on choices and circumstances beyond the chart.",
+                "नतीजा आपके फैसलों और परिस्थितियों पर भी निर्भर करता है।",
+                "Natija aapke faislon aur haalaat par bhi depend karta hai.")[lang]
     if prec.get("confirmation") == "Hidden friction":
-        return ("A second check of the planetary periods contradicts the broader trend.",
-                "समय की दूसरी जाँचों में विपरीत संकेत मिले।",
-                "Timing ke doosre checks mein ulte sanket mile.")[lang]
+        return ("The planetary periods give a more mixed picture than the broader trend suggests.",
+                "दशाओं को करीब से देखने पर मिले-जुले संकेत मिलते हैं।",
+                "Dasha ko kareeb se dekhein toh mile-jule sanket milte hain.")[lang]
     if prec.get("timing_windows") and a.get("career_event_method"):
-        return ("The career periods don’t meet the conditions for this particular step.",
+        return ("The broader career trend is clearer than the timing of this particular step.",
                 "करियर में बदलाव के संकेत इस खास कदम की पुष्टि नहीं करते।",
                 "Career mein badlav ke sanket is specific step ko confirm nahi karte.")[lang]
     # Only candidate samples describe tested windows. The first row is a background sample.
@@ -239,12 +248,9 @@ def reading(a, question="", *, phase=None, followup=False):
         parts = []
     if not issued:
         if event:
-            if lang == 0 and parts and not a.get("unavailable_count"):
-                parts[0] = indication.rstrip(".") + f", but the timing for {event} remains uncertain."
-            else:
-                parts.insert(0, (f"The timing for {event} remains uncertain.",
-                                 f"{event} का समय अभी साफ़ नहीं है।",
-                                 f"{event} ki timing abhi clear nahi hai.")[lang])
+            parts.append((f"The timing for {event} is still unclear.",
+                          f"{event} का समय अभी साफ़ नहीं दिखता।",
+                          f"{event[:1].upper() + event[1:]} ka waqt abhi clear nahi hai.")[lang])
         if phase:
             parts.append(_phase_text(phase, area, lang))
         parts.append(_limit(a, lang))
@@ -263,15 +269,15 @@ _CHECKPOINTS = {
     "promotion": ("The clearest sign to watch for is an effective date for a new title. Extra duties alone can come earlier.",
                   "बढ़ी हुई ज़िम्मेदारियाँ पहले मिल सकती हैं। नए पद की लिखित तारीख पर ध्यान दीजिए।",
                   "Zimmedari pehle badh sakti hai. Naye title ki written effective date par dhyan dijiye."),
-    "job_offer": ("A final interview can still leave the offer open. Ask when the hiring team expects written approval.",
+    "job_offer": ("If you’ve had a final interview, it’s reasonable to ask when you might hear back in writing.",
                   "अंतिम इंटरव्यू के बाद भी प्रस्ताव बाकी हो सकता है। लिखित मंज़ूरी कब मिलेगी, यह पूछिए।",
                   "Final interview ke baad bhi offer pending ho sakta hai. Written approval kab milega, ye poochhiye."),
     "job_change": ("For a job switch, the key date is the first day with the new employer. An offer can precede it by a full notice period.",
                    "नौकरी बदलने में नई जगह काम शुरू करने की तारीख अहम है। प्रस्ताव और शुरुआत के बीच नोटिस अवधि हो सकती है।",
                    "Job switch mein joining date important hai. Offer aur joining ke beech notice period ho sakta hai."),
-    "marriage": ("If you’re already discussing marriage, the next concrete step is agreeing on a month that works for both of you.",
-                 "अगर शादी की बात चल रही है, तो देखिए कि आप दोनों किस महीने के लिए तैयार हैं।",
-                 "Agar shaadi ki baat chal rahi hai, toh dekhiye ki aap dono kis mahine ke liye ready hain."),
+    "marriage": ("If marriage is already under discussion, you could talk about what each of you needs to feel ready.",
+                 "अगर शादी की चर्चा चल रही है, तो आप दोनों आराम से बात कर सकते हैं कि आगे बढ़ने के लिए क्या ज़रूरी है।",
+                 "Agar shaadi ki baat chal rahi hai, toh aaram se baat kijiye ki aage badhne ke liye aap dono ko kya chahiye."),
     "foreign_settlement": ("I’d separate a trip from settling abroad. A move becomes more concrete once there’s a place to live and a date to move in.",
                            "यात्रा और बसने में अंतर है। रहने की जगह और वहाँ जाने की तारीख तय होना ज़्यादा ठोस संकेत है।",
                            "Travel aur settle hona alag hain. Rehne ki jagah aur move-in date tay hona zyada clear signal hai."),
@@ -288,6 +294,7 @@ def checkpoint(a, question):
 
 DETAIL_PROMPT = (
     "The app already provides the timing, strength and any validated shared theme. "
+    "Keep the next step optional and kind. Respect the client’s pace. "
     "Do not repeat the sources or give another strength rating. Translate the most relevant "
     "verified tendency or a conditional book insight into a practical observation. "
     "Write ONLY one additional sentence under 35 words. Connect a specific detail from their situation "

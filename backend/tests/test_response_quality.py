@@ -97,3 +97,23 @@ def test_three_states_are_map_examples(headers):
     answer = send("Which state is my future partner from? Give three guesses.", headers)[-1]
     assert "map examples" in answer["content"]
     assert "cannot establish" in answer["content"]
+
+
+@pytest.mark.parametrize("repair", [True, False])
+def test_fatalistic_advice_is_never_shown_or_saved(headers, monkeypatch, repair):
+    harsh = "Your business will definitely fail. A job offers more structure."
+    gentle = "A job offers structure. For a business, you could first test demand with a small project."
+    prompts = []
+
+    def writer(system, messages, timeout):
+        prompts.append(system)
+        return gentle if repair and len(prompts) > 1 else harsh
+
+    monkeypatch.setattr(providers, "_available_providers", lambda allow_external: ["gemini"])
+    monkeypatch.setitem(providers.PROVIDERS, "gemini", writer)
+    answer = send("Job or business?", headers)[-1]
+    assert len(prompts) == 2 and providers.READING_TONE in prompts[0]
+    assert "definitely fail" not in answer["content"]
+    assert ("test demand" in answer["content"]) == repair
+    saved = client.get("/api/chat/history", headers=headers).json()[-1]
+    assert saved["content"] == answer["content"]

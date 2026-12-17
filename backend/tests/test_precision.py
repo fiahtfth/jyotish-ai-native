@@ -245,7 +245,7 @@ def test_why_reply_shows_precision_layers(monkeypatch):
     r = c.post("/api/chat/send", json={"text": "why"}, headers=h)
     body = r.json()[-1]["content"]
     assert "moderate indications of career progress" in body
-    assert "planetary periods contradicts the broader trend" in body
+    assert "planetary periods give a more mixed picture" in body
     assert "/4" not in body and "of 4" not in body
 
 

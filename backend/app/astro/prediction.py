@@ -253,12 +253,12 @@ def interpretation_reading(analysis, facts=None, messages=None, ask_followup=Tru
         elif signals:
             reading = f"Some indicators support activity in {domain} during this period."
         else:
-            reading = f"The timing methods show little support for a change in {domain} during this period."
+            reading = f"the timing for a change in {domain} is still unclear."
         audit = analysis.get("classical") or {}
         if audit.get("promise") == "Weak":
-            reading = "The natal and divisional checks give limited support for a major change."
+            reading = "the chart gives only a faint indication of a major change."
         if decision.get("event"):
-            reading += " The chart gives no clear basis for saying that event will happen then."
+            reading += " The outcome remains open."
         evidence = analysis.get("calculation_evidence_ids") or []
         details = [item.split(": ", 1)[-1].rstrip(".") for item in evidence if "error:" not in item]
         detail = next((item for item in details if all(item not in old for old in history)), "")

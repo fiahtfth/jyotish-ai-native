@@ -18,6 +18,25 @@ REASONS = {"Wrong question", "Wrong person", "Chart error", "Incomplete", "Too g
            "Contradiction", "Wrong language"}
 
 
+# Keep the check narrow. A weak indication or an admission of uncertainty is
+# legitimate. Only flag direct judgments, never the client's question.
+_FATALISM = re.compile(
+    r"(?:^|[.!?।:\n])\s*(?:[-*]+\s*)?"
+    r"(?:(?:your (?:chart|palm|numbers|kundali|kundli) (?:shows?|says?|indicates?) (?:that )?)?"
+    r"(?:you(?: are|['’]re) (?:doomed|cursed|a failure|unlovable|destined to fail|unlucky)\b|"
+    r"you (?:will|can) never (?:marry|get married|have children|succeed|find love|get a job|get promoted)\b|"
+    r"(?:your|this) (?:marriage|relationship|career|business) (?:is doomed|will (?:definitely )?fail|has no future)\b|"
+    r"(?:you have|there is) (?:absolutely )?no chance of (?:marriage|success|promotion|reconciliation)\b)|"
+    r"आप(?:की|का)? (?:शादी कभी नहीं होगी|रिश्ता टूटना तय है|कभी सफल नहीं होंगे|बदकिस्मत हैं)|"
+    r"aap(?:ki|ka)? (?:shaadi kabhi nahi[n]? hogi|kabhi successful nahi[n]? honge|badkismat hain))",
+    re.I,
+)
+
+
+def fatalistic(text):
+    return bool(_FATALISM.search(text))
+
+
 def issues(question, text):
     errors = []
     if not text.strip() or re.search(r"^(?:all three|these three|both options|the above|as listed above)\b", text.strip(), re.I):
@@ -50,6 +69,10 @@ def final_issues(question, text, *, completion="unknown", required_labels=()):
          else "missing_requested_content", "message": msg}
         for msg in issues(question, text)
     ]
+    if fatalistic(text):
+        findings.append({"code": "fatalistic_claim", "message":
+                         "Remove the personal judgment or permanent prediction. Describe only what the "
+                         "available indications suggest for the period, gently and without guarantees."})
     if completion in {"truncated", "blocked", "failed"}:
         findings.append({"code": f"provider_{completion}",
                          "message": "The provider did not return a complete answer."})

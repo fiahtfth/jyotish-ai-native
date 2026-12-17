@@ -467,8 +467,8 @@ def dasha_context(facts: dict, today: date | None = None) -> dict:
 
 BANDS = [
     (0, 17.5, "below_traditional_minimum",
-     "Below the traditional 18-point threshold on this scheme. Many couples score here and do well; "
-     "look at which kootas lost points and at the wider chart before drawing conclusions."),
+     "This score falls below the traditional 18-point threshold. It can help you decide what to discuss "
+     "together. Your relationship depends on how you both feel and treat each other."),
     (17.5, 24.5, "acceptable", "Acceptable: meets the traditional minimum with room for the other factors to decide."),
     (24.5, 32.5, "good", "Good compatibility on this scheme."),
     (32.5, 36.1, "very_good", "Very high agreement on this scheme."),
