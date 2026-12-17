@@ -447,9 +447,12 @@ export const apiExtra = {
     await saveFile(await r.blob(), "kundli.pdf");
   },
   // multipart — do NOT route through req(), which forces a JSON content-type
-  palmistry: async (image: Blob, profileId: number, hand: string, focus: string): Promise<PalmResult> => {
+  palmistry: async (photos: { view: string; image: Blob }[], profileId: number, hand: string, focus: string): Promise<PalmResult> => {
     const form = new FormData();
-    form.append("image", image, "palm.jpg");
+    for (const { view, image } of photos) {
+      form.append("image", image, view + ".jpg");
+      form.append("views", view);
+    }
     form.append("profile_id", String(profileId));
     if (hand) form.append("hand", hand);
     if (focus) form.append("focus", focus);

@@ -56,9 +56,9 @@ def capture_reply(profile):
         ), meta
     meta["palm_capture_profile_id"] = profile.id
     return reply_language.choose(
-        "Yes, you can show me your palm here. Tap Share palm photo to take a clear photo in good light or choose one from your gallery.",
-        "हाँ, आप यहीं अपनी हथेली दिखा सकते हैं। हथेली की तस्वीर भेजें पर टैप करें और अच्छी रोशनी में तस्वीर लें या गैलरी से चुनें।",
-        "Haan, aap yahin apni palm dikha sakte hain. Share palm photo par tap karein aur achhi roshni mein photo lein ya gallery se chun lein.",
+        "Yes, you can show me your palm here. Tap Share palm photo to take or choose a full hand photo. You can add close-ups of the centre and little-finger edge of the same palm.",
+        "हाँ, आप यहीं अपनी हथेली दिखा सकते हैं। हथेली की तस्वीर भेजें पर टैप करें और पूरे हाथ की तस्वीर लें या गैलरी से चुनें। उसी हथेली के बीच और छोटी उँगली के नीचे के किनारे की तस्वीरें भी जोड़ सकते हैं।",
+        "Haan, aap yahin apni palm dikha sakte hain. Share palm photo par tap karein aur poore haath ki photo lein ya gallery se chunein. Usi palm ke centre aur little finger ke neeche ke edge ke close-ups bhi jod sakte hain.",
     ), meta
 
 

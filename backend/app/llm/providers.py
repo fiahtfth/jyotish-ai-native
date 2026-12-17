@@ -476,7 +476,11 @@ def _gemini(system: str, messages: list[dict], timeout: float = 45) -> str:
     return _gemini_completion(r.json())
 
 
-def _palm_result(response, keys, failure_message, empty_message):
+class PalmRetake(RuntimeError):
+    """The supplied views cannot support a reading."""
+
+
+def _palm_result(response, keys, failure_message, empty_message, *, retake_message=None):
     from ..chat.quality import fatalistic, issues
 
     try:
@@ -486,6 +490,8 @@ def _palm_result(response, keys, failure_message, empty_message):
         result = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I))
     except (ValueError, TypeError, AttributeError, ProviderCompletionError) as exc:
         raise RuntimeError(failure_message) from exc
+    if retake_message and isinstance(result, dict) and result.get("retake") is True:
+        raise PalmRetake(retake_message)
     if not isinstance(result, dict) or not isinstance(result.get("reading"), str):
         raise RuntimeError(failure_message)
     sections = {key: result[key].strip() if isinstance(result.get(key), str) else "" for key in keys}
@@ -502,8 +508,11 @@ def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
                  overlay_bytes: bytes | None = None,
                  quality: dict | None = None,
                  hand_geometry: dict | None = None,
-                 language: str = "") -> dict:
-    """Read a palm photograph with Gemini vision; keep uncertain features explicit."""
+                 language: str = "",
+                 details: dict[str, bytes] | None = None) -> dict:
+    """Use the full view for geometry and optional same-hand views for fine detail."""
+    from ..astro.palm_library import SECTION_KEYS
+
     if settings.LLM_PROVIDER != "gemini":
         raise RuntimeError("Palmistry needs the gemini provider (set JYOTISH_LLM_PROVIDER=gemini)")
     if not settings.GEMINI_API_KEY:
@@ -512,9 +521,17 @@ def palm_reading(image_bytes: bytes, mime: str, hand: str, focus: str,
         raise RuntimeError("external LLM consent not granted (set JYOTISH_LLM_EXTERNAL_CONSENT=true)")
     system = """You are Pandit ji, a thoughtful Vedic palmist speaking one-to-one with a client.
 Be warm, direct and natural, in the client's language (English, Hindi or Hinglish).
-Read the visible heart, head, life and fate lines, mounts and hand shape only.
-Never invent features hidden or unclear in the photograph. If no palm is visible,
-say so plainly and ask for a clear palm photograph instead of inventing a reading.
+Use the full hand as the reference for position and shape. Cross-check overlapping
+creases in the other views. These are views of ONE palm, never independent confirmations.
+Read only visible heart, head, life and fate lines, mounts, hand shape and fine lines.
+For minor_lines, check the Sun/Apollo and Mercury lines, relationship creases on the
+outer edge below the little finger and other distinct fine lines. Describe only those
+you can trace clearly, including location. Never infer illness, marriage counts or children.
+Do not infer dominance from left or right. Never fill in missing segments or mistake
+a shadow, fold from bending, or traced overlay for a line. If views conflict or a detail
+is blurred, omit uncertain features and name the useful retake angle in the narrative.
+If the first photo lacks a readable open palm, no features can be read, or the views
+clearly show different hands, return only {"retake":true}.
 Explain traditional symbolism in everyday words with practical, gentle suggestions.
 Clearly state that palmistry is interpretive, not deterministic: it describes symbolic
  tendencies, not certain outcomes. No fear or fatalism, no predictions of longevity or
@@ -526,12 +543,9 @@ Describe the palm alone. The application compares this with other readings after
 In each section, name the visible feature first. If clear, describe at most one associated
 tendency in ordinary language. Keep the question out of the feature fields. Never supply
 event dates or predictions, or infer anything from an uncertain feature."""
-    prompt = "Read this palm photograph."
+    prompt = "Give one reading for the attached palm views."
     if hand:
-        prompt += (f" Hand supplied by the client: {hand}. In the hasta rekha tradition the "
-                   "dominant hand shows what the person shapes through effort while the other "
-                   "hand shows innate potential; read the supplied hand in that light and do "
-                   "not use gender to decide which hand matters.")
+        prompt += f" Hand supplied by the client: {hand}."
     if focus:
         prompt += f" Client's question or area of interest: {focus}"
     if language == "hi":
@@ -541,17 +555,13 @@ event dates or predictions, or infer anything from an uncertain feature."""
         prompt += (" Respond in conversational Hinglish in Roman script, mixing everyday "
                    "Hindi and English, without Devanagari.")
     if measurements:
-        prompt += (" The following deterministic measurements were extracted by a "
+        prompt += (" The following full-hand measurements were extracted by a "
                    "line-detection model — these are estimates, not verified facts: "
                    f"{json.dumps(measurements)}. Never invent numeric measurements. "
                    "If the detector and photograph disagree, disclose uncertainty rather than "
                    "forcing agreement. A line not detected is not evidence that it is absent; "
                    "describe only what is actually visible. The fate line was not measured "
                    "by the detector; judge it from the photograph alone.")
-        if overlay_bytes:
-            prompt += (" A second image is an annotated overlay of the rectified palm "
-                       "with the detected heart (red), head (green) and life (blue) "
-                       "lines traced by the detector.")
     if hand_geometry:
         prompt += (" Deterministic hand-shape measurements from landmark geometry: "
                    f"{json.dumps(hand_geometry)}. These ratios are estimates affected by "
@@ -560,22 +570,29 @@ event dates or predictions, or infer anything from an uncertain feature."""
                    "as approximate, and prefer what you actually see if they clearly disagree. "
                    "Use the finger proportions and thumb openness in the reading where relevant.")
     if quality:
-        prompt += (f" Detector diagnostics: {json.dumps(quality)}. "
+        prompt += (f" Detector diagnostics for the full hand only: {json.dumps(quality)}. "
                    "Complete means three line candidates were found without template fallback, "
                    "not that identification is accurate. Partial means detection was incomplete "
                    "or template-based; explain that limitation and suggest a clearer photo. "
                    "Unavailable means there are no detector measurements; label interpretation vision-only.")
-    prompt += (' Return a JSON object with keys heart_line, head_line, life_line, fate_line, '
-               'mounts, summary, reading. Each value must be a string. The section keys should '
-               'each be a short paragraph; use "" when that feature is not visible. '
-               'reading must be the full narrative, including hand shape when visible and '
-               'the interpretive caveat.')
-    parts = [
-        {"inline_data": {"mime_type": mime, "data": base64.b64encode(image_bytes).decode("ascii")}},
-    ]
+    prompt += (" For a readable hand, return a JSON object with string keys "
+               + ", ".join(SECTION_KEYS) + " and reading. Each section should be a short paragraph. "
+               'Use "" for unseen features. Include each clearly visible minor line in minor_lines. '
+               "The reading is the full narrative including hand shape when visible and the interpretive caveat.")
+    parts = []
+
+    def add_view(label, data, content_type):
+        parts.append({"text": label})
+        parts.append({"inline_data": {"mime_type": content_type,
+                                      "data": base64.b64encode(data).decode("ascii")}})
+
+    add_view("Full hand (reference)", image_bytes, mime)
+    for key, photo in (details or {}).items():
+        label = {"centre": "Palm centre close-up", "edge": "Outer edge below the little finger"}[key]
+        add_view(label, photo, "image/jpeg")
     if overlay_bytes:
-        parts.append({"inline_data": {"mime_type": "image/png",
-                                      "data": base64.b64encode(overlay_bytes).decode("ascii")}})
+        add_view("Detector overlay of the full view, not another photo. Estimated heart (red), "
+                 "head (green) and life (blue) lines.", overlay_bytes, "image/png")
     parts.append({"text": prompt})
     body = {
         "system_instruction": {"parts": [{"text": system}]},
@@ -588,9 +605,12 @@ event dates or predictions, or infer anything from an uncertain feature."""
     r = httpx.post(url, json=body, timeout=45,
                    headers={"x-goog-api-key": settings.GEMINI_API_KEY})
     r.raise_for_status()
-    keys = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
-    return _palm_result(r, keys, "The palm reading was incomplete. Please try a clearer photo.",
-                        "No palm reading was returned. Try a clearer palm photograph.")
+    retake = {
+        "hi": "एक ही हाथ की साफ़ तस्वीरें लें। पहली तस्वीर में उँगलियों से कलाई तक पूरी हथेली दिखाएँ। कोई शुल्क नहीं लगा।",
+        "hinglish": "Ek hi haath ki clear photos lein. Pehli photo mein fingertips se wrist tak dikhayein. Koi charge nahi laga.",
+    }.get(language, "Use clear photos of the same hand. Show fingertips to wrist in the first photo. No charge was made.")
+    return _palm_result(r, SECTION_KEYS, "The palm reading was incomplete. Please try a clearer photo.",
+                        "No palm reading was returned. Try a clearer palm photograph.", retake_message=retake)
 
 
 def palm_compatibility(name_a: str, analysis_a: dict, name_b: str, analysis_b: dict,

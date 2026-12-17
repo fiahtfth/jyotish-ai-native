@@ -35,7 +35,7 @@ test("live camera attaches, capture shows preview, recapture works", async ({ pa
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
 
   await page.getByRole("button", { name: "Capture" }).click();
-  await expect(page.locator("img[alt]")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Your palm photo" })).toBeVisible();
 
   // both recapture paths must be offered
   await expect(page.getByRole("button", { name: "Retake with camera" })).toBeVisible();
@@ -179,4 +179,86 @@ test("capture keeps asymmetric camera markings on the correct side and escape re
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Palm reading" })).toHaveCount(0);
   await expect(page.locator("body")).toHaveAttribute("data-camera-released", "true");
+});
+
+test("gallery views can be reviewed, removed, replaced and submitted together", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const requests: string[] = [];
+  await page.route("**/api/palmistry", route => {
+    requests.push(route.request().postDataBuffer()!.toString("latin1"));
+    if (requests.length === 1) return route.fulfill({ status: 422, json: { detail: "Use clear photos of the same hand." } });
+    return route.fulfill({ json: {
+      messages: [{ id: 3, role: "assistant", kind: "palm", content: "Here is your reading.",
+        meta: { palm: { sections: { minor_lines: "A short Sun line." } } }, created_at: "" }],
+      credits_remaining: 50,
+    } });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Palm reading" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Photo & upload tips").click();
+  await expect(dialog.getByText(/Avoid flash and shadows/)).toBeVisible();
+  await dialog.getByText("Photo & upload tips").click();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+  const images = await page.evaluate(() => ["red", "green", "blue", "orange"].map(colour => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 100;
+    canvas.height = 150;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, 100, 150);
+    return canvas.toDataURL().split(",")[1];
+  }));
+  const files = images.map((data, i) => ({
+    name: i + ".png", mimeType: "image/png", buffer: Buffer.from(data, "base64"),
+  }));
+  const upload = dialog.locator('input[type=file]:not([capture])');
+  const read = dialog.getByRole("button", { name: "Read my palm" });
+  await upload.setInputFiles(files);
+  await expect(dialog.getByRole("alert")).toContainText("up to 3");
+  await expect(read).toBeDisabled();
+  await upload.setInputFiles(files.slice(0, 3));
+  await expect(dialog.getByText("✓ Added")).toHaveCount(3);
+  await dialog.getByRole("button", { name: /Outer edge/ }).click();
+  await expect(dialog.getByText(/Tilt your hand/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove photo" }).click();
+  await expect(dialog.getByText("✓ Added")).toHaveCount(2);
+  await expect(read).toBeEnabled();
+  await upload.setInputFiles(files[3]);
+  await expect(dialog.getByText("✓ Added")).toHaveCount(3);
+  expect(requests).toHaveLength(0);
+  await read.click();
+  await expect(dialog.getByRole("alert")).toContainText("same hand");
+  await expect(dialog.getByText("✓ Added")).toHaveCount(3);
+  await dialog.getByRole("button", { name: /Full hand/ }).click();
+  await dialog.getByRole("button", { name: "Remove photo" }).click();
+  await expect(read).toBeDisabled();
+  await upload.setInputFiles(files[0]);
+  await read.click();
+  await expect(dialog).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  for (const body of requests) {
+    expect(body.match(/name="image"/g)).toHaveLength(3);
+    expect([...body.matchAll(/name="views"\r\n\r\n(\w+)/g)].map(m => m[1])).toEqual(["full", "centre", "edge"]);
+  }
+  await page.getByText("Minor lines").click();
+  await expect(page.getByText("A short Sun line.")).toBeVisible();
+});
+
+test("camera adds an optional close-up and clears previews on close", async ({ page }) => {
+  await page.goto("/chat");
+  const open = page.getByRole("button", { name: "Palm reading" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  for (const count of [1, 2]) {
+    await dialog.getByRole("button", { name: "Use camera" }).click();
+    await expect.poll(() => page.locator("video").evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
+    await dialog.getByRole("button", { name: "Capture" }).click();
+    await expect(dialog.getByText("✓ Added")).toHaveCount(count);
+    if (count === 1) await dialog.getByText("Add a close-up", { exact: false }).click();
+  }
+  await page.keyboard.press("Escape");
+  await open.click();
+  await expect(dialog.getByText("✓ Added")).toHaveCount(0);
+  await expect(dialog.getByText("Read my palm")).toBeDisabled();
 });

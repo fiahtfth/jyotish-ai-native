@@ -10,7 +10,7 @@ _UNCLEAR = re.compile(
     r"(?:hard|difficult|impossible) to (?:trace|see|read|discern)|"
     r"dhundhl\w*|aspasht|nahi[n]?|shayad|kamzor)\b|"
     r"अस्पष्ट|धुंधल|धुँधल|नही|फीक|शायद|कमज़?ोर|कमी|अनिश्चित", re.I)
-_FIELDS = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "minor_lines", "mounts", "summary")
 
 
 def approved(sections, status=None):
@@ -18,11 +18,11 @@ def approved(sections, status=None):
     if not isinstance(sections, dict) or status in ("failed", "rejected", "unusable", "poor"):
         return {}
     kept = {}
-    for field in _FIELDS:
+    for field in SECTION_KEYS:
         text = sections.get(field)
         if isinstance(text, str) and text.strip() and not _UNCLEAR.search(text):
             kept[field] = text.strip()[:400]
-    if any(sections.get(k) and k not in kept for k in _FIELDS) or status == "partial":
+    if any(sections.get(k) and k not in kept for k in SECTION_KEYS) or status == "partial":
         kept.pop("summary", None)
     return kept
 

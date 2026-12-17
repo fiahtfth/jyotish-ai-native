@@ -524,7 +524,8 @@ export default function Chat() {
                         className="w-full rounded-xl border border-bord" />
                     )}
                     {([["heart_line", t("palmHeart")], ["head_line", t("palmHead")], ["life_line", t("palmLife")],
-                       ["fate_line", t("palmFate")], ["mounts", t("palmMounts")], ["summary", t("palmSummary")]] as const)
+                       ["fate_line", t("palmFate")], ["minor_lines", t("palmMinor")],
+                       ["mounts", t("palmMounts")], ["summary", t("palmSummary")]] as const)
                       .filter(([key]) => m.meta.palm?.sections?.[key])
                       .map(([key, label]) => (
                         <details key={key} className="rounded-xl bg-bgsoft px-3 py-2 text-sm">

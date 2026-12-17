@@ -337,20 +337,6 @@ html[lang="hi"] .welcome h1 { font-size: clamp(1.7rem, 5vw, 2.4rem); line-height
 }
 .consultation-dialog :is(input, select, textarea).border { border-color: var(--input-border); }
 .consultation-dialog :is(input, select, textarea).border:focus { border-color: var(--accent); }
-.palm-capture-picker {
-  background: var(--bg);
-  border: 1px dashed var(--input-border);
-  border-radius: 17px;
-}
-.palm-capture-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--gold-soft);
-  color: var(--gold-ink);
-}
 .menu-group { border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .menu-group[open] { background: var(--bg); }
 .menu-summary {

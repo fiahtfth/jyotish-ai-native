@@ -365,7 +365,8 @@ def personality_synthesize(body: PersonalitySynthesisIn,
 
 # ------------------------------------------------------------------ palmistry
 
-PALM_SECTION_KEYS = ("heart_line", "head_line", "life_line", "fate_line", "mounts", "summary")
+PALM_SECTION_KEYS = palm_library.SECTION_KEYS
+PALM_VIEWS = ("full", "centre", "edge")
 
 
 class PalmPreference(BaseModel):
@@ -384,7 +385,7 @@ def remove_saved_palm(profile_id: int, user: User = Depends(current_user), db: S
 
 
 def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: str,
-                        result: dict, quality: dict, free_scan: bool) -> list:
+                        result: dict, quality: dict, free_scan: bool, photo_count: int) -> list:
     """Persist the analysis on the profile (never the photo) and append the
     reading to the profile's conversation so it persists in chat history."""
     sections = {key: result["sections"].get(key, "") for key in PALM_SECTION_KEYS}
@@ -394,9 +395,9 @@ def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: st
               "sections": sections}
     profile.palm_analysis = json.dumps(record, ensure_ascii=False)
     conv = _main()._profile_conversation(db, profile)
-    user_text = "I'm sharing a photo of my palm for a palmistry reading."
-    if hand:
-        user_text = f"I'm sharing a photo of my {hand} palm for a palmistry reading."
+    photos = "a photo" if photo_count == 1 else f"{photo_count} photos"
+    side = f"{hand} " if hand else ""
+    user_text = f"I'm sharing {photos} of my {side}palm for a palmistry reading."
     if focus:
         user_text += f" My question: {focus}"
     user_msg = orchestrator._add_msg(db, conv, "user", user_text,
@@ -409,26 +410,7 @@ def _store_palm_reading(db: Session, profile: BirthProfile, hand: str, focus: st
     return [user_msg, assistant_msg]
 
 
-@router.post("/api/palmistry")
-def palmistry_reading(image: UploadFile = File(...),
-                      profile_id: int = Form(...),
-                      hand: Optional[Literal["left", "right", "both"]] = Form(None),
-                      focus: Optional[str] = Form(None),
-                      language: Optional[str] = Form(None),
-                      user: User = Depends(current_user),
-                      db: Session = Depends(get_db)):
-    """Read a palm photograph with the user's consent and Gemini vision.
-
-    The first scan per birth profile is free; re-scans cost reading credits.
-    The photograph itself is never stored — only the textual analysis."""
-    _main()._require_ai_terms(user)
-    if user.ai_withdrawn_at is not None or not user.llm_consent:
-        raise HTTPException(403, "Enable AI processing in Privacy before requesting a palm reading.")
-    _main()._rate_limit(user.id, "palmistry", 5, "slow down — too many palm readings")
-    profile = _usable_profile(db, user, profile_id)
-    conv = _main()._profile_conversation(db, profile)
-    if conv.state != "open":
-        raise HTTPException(409, "Finish setting up this birth profile in chat before a palm reading.")
+def _clean_palm_photo(image: UploadFile) -> bytes:
     if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
     image_bytes = image.file.read(8 * 1024 * 1024 + 1)
@@ -436,15 +418,12 @@ def palmistry_reading(image: UploadFile = File(...),
         raise HTTPException(413, "Palm image must be at most 8MB.")
     if not image_bytes:
         raise HTTPException(422, "Upload a non-empty palm photograph.")
-    if focus and len(focus) > 2000:
-        raise HTTPException(422, "Keep your palmistry question under 2000 characters.")
-    focus = number_requests.redact(focus or "")
     try:
         with Image.open(io.BytesIO(image_bytes)) as photo:
             if photo.format not in {"JPEG", "PNG", "WEBP"}:
                 raise HTTPException(415, "Upload a JPEG, PNG or WebP image.")
             if photo.width * photo.height > 24_000_000 or getattr(photo, "n_frames", 1) != 1:
-                raise HTTPException(422, "Use a single still photo no larger than 24 megapixels.")
+                raise HTTPException(422, "Each photo must be a still image of at most 24 megapixels.")
             photo.load()
             clean = ImageOps.exif_transpose(photo).convert("RGB")
             clean.thumbnail((1600, 1600))
@@ -453,6 +432,48 @@ def palmistry_reading(image: UploadFile = File(...),
             image_bytes = output.getvalue()
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(422, "The photo could not be decoded. Upload a valid JPEG, PNG or WebP image.")
+    return image_bytes
+
+
+@router.post("/api/palmistry")
+def palmistry_reading(image: list[UploadFile] = File(...),
+                      views: Optional[list[str]] = Form(None),
+                      profile_id: int = Form(...),
+                      hand: Optional[Literal["left", "right", "both"]] = Form(None),
+                      focus: Optional[str] = Form(None),
+                      language: Optional[str] = Form(None),
+                      user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    """Read one full palm and up to two optional details in a single vision request.
+
+    The first scan per birth profile is free; re-scans cost reading credits.
+    Photographs are never stored — only the textual analysis."""
+    _main()._require_ai_terms(user)
+    if user.ai_withdrawn_at is not None or not user.llm_consent:
+        raise HTTPException(403, "Enable AI processing in Privacy before requesting a palm reading.")
+    _main()._rate_limit(user.id, "palmistry", 5, "slow down — too many palm readings")
+    profile = _usable_profile(db, user, profile_id)
+    conv = _main()._profile_conversation(db, profile)
+    if conv.state != "open":
+        raise HTTPException(409, "Finish setting up this birth profile in chat before a palm reading.")
+    if focus and len(focus) > 2000:
+        raise HTTPException(422, "Keep your palmistry question under 2000 characters.")
+    focus = number_requests.redact(focus or "")
+    if not 1 <= len(image) <= len(PALM_VIEWS):
+        raise HTTPException(422, "Choose one full hand photo and up to two close-ups.")
+    if len(image) > 1 and hand == "both":
+        raise HTTPException(422, "Use the same hand for all photos.")
+    # Older clients send a single image without a view label.
+    labels = views if views is not None else PALM_VIEWS[:len(image)]
+    if (len(labels) != len(image) or labels[0] != "full" or len(set(labels)) != len(labels)
+            or not set(labels).issubset(PALM_VIEWS)):
+        raise HTTPException(422, "Start with the full hand and use each view only once.")
+    if sum(upload.size or 0 for upload in image) > 8 * 1024 * 1024:
+        raise HTTPException(413, "Palm photos must total at most 8MB.")
+    # Decode sequentially so only one full-resolution bitmap is needed at a time.
+    photos = [_clean_palm_photo(upload) for upload in image]
+    image_bytes = photos[0]
+    # The detector expects the entire hand. Only vision interprets close-ups.
     # Deterministic CV pass — non-fatal: fall back to pure vision on any failure.
     measurements = None
     hand_geometry = None
@@ -488,7 +509,10 @@ def palmistry_reading(image: UploadFile = File(...),
                                         focus or "", measurements=measurements,
                                         overlay_bytes=overlay_bytes, quality=quality,
                                         hand_geometry=hand_geometry,
+                                        details=dict(zip(labels[1:], photos[1:])),
                                         language=language or "")
+    except providers.PalmRetake as exc:
+        raise HTTPException(422, str(exc))
     except RuntimeError as exc:
         raise HTTPException(502, str(exc))
     except httpx.HTTPError:
@@ -509,7 +533,7 @@ def palmistry_reading(image: UploadFile = File(...),
         connection = concurrence.personal_detail(comparison, lang, require_palm=True)
         if connection:
             result = {**result, "reading": result["reading"].rstrip() + "\n\n" + connection}
-    messages = _store_palm_reading(db, profile, hand or "", focus or "", result, quality, free_scan)
+    messages = _store_palm_reading(db, profile, hand or "", focus or "", result, quality, free_scan, len(photos))
     if not free_scan:
         balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
                    .populate_existing().with_for_update().one())

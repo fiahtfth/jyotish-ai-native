@@ -586,3 +586,90 @@ def test_failed_vision_candidate_cannot_replace_saved_scan(palm_user, monkeypatc
     assert _scan(h, pid).status_code == 502
     assert _profile(pid).palm_analysis == prior
     assert _credits(h) == 50
+
+
+def _views(h, pid, photos, labels, hand="right"):
+    return client.post("/api/palmistry", headers=h, data={
+        "profile_id": str(pid), "hand": hand, "views": labels,
+    }, files=[("image", ("view.jpg", photo, "image/jpeg")) for photo in photos])
+
+
+def test_three_views_one_reading_and_one_charge_on_rescan(palm_user, monkeypatch):
+    import base64
+    h, pid = palm_user
+    for key, value in dict(LLM_PROVIDER="gemini", GEMINI_API_KEY="test", LLM_EXTERNAL_CONSENT=True,
+                           DAILY_FREE_CREDITS=30, QUESTION_COST_CREDITS=10).items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(providers, "palm_reading", REAL_PALM_READING)
+    photos = []
+    for width in [2000, 600, 800]:
+        out = io.BytesIO()
+        tags = Image.Exif()
+        tags[270] = "private location"
+        Image.new("RGB", (width, 400), "yellow").save(out, "JPEG", exif=tags)
+        photos.append(out.getvalue())
+    cv_calls, calls = [], []
+
+    def analyze(data):
+        cv_calls.append(data)
+        return {"lines": {}, "annotated_png_b64": base64.b64encode(b"overlay").decode()}
+
+    def vision(*args, **kwargs):
+        calls.append(kwargs["json"]["contents"][0]["parts"])
+        content = json.dumps({"reading": "Your heart line curves gently.", "heart_line": "Curved.",
+                              "minor_lines": "A short Sun line below the ring finger."})
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": content}]}}]})
+
+    monkeypatch.setattr(api_extra.palm_cv, "analyze", analyze)
+    monkeypatch.setattr(providers.httpx, "post", vision)
+    r = _views(h, pid, photos, ["full", "centre", "edge"])
+    assert r.status_code == 200, r.text
+    assert r.json()["free_scan"] is True and len(calls) == len(cv_calls) == 1
+    parts = calls[0]
+    assert [parts[i]["text"].split()[0] for i in [0, 2, 4, 6]] == ["Full", "Palm", "Outer", "Detector"]
+    sent = [base64.b64decode(p["inline_data"]["data"]) for p in parts if "inline_data" in p]
+    assert sent[0] == cv_calls[0] and sent[-1] == b"overlay" and len(sent) == 4
+    for data, width in zip(sent, [1600, 600, 800]):
+        with Image.open(io.BytesIO(data)) as img:
+            assert img.width == width and not img.getexif()
+    record = _profile(pid).palm_analysis
+    assert "Sun line" in json.loads(record)["sections"]["minor_lines"]
+    assert "Sun line" in r.json()["messages"][-1]["meta"]["palm"]["sections"]["minor_lines"]
+    assert "3 photos" in r.json()["messages"][0]["content"]
+    assert "inline_data" not in record and "private location" not in record
+    again = _views(h, pid, photos[::2], ["full", "edge"])
+    assert again.status_code == 200 and _credits(h) == 20
+    assert len(calls) == len(cv_calls) == 2 and "Outer edge" in calls[1][2]["text"]
+
+
+@pytest.mark.parametrize("labels,hand,bad", [
+    (["full", "centre", "edge", "extra"], "right", False),
+    (["centre", "full"], "left", False), (["full", "edge", "edge"], "right", False),
+    (["full", "centre"], "both", False), (["full", "edge"], "left", True),
+])
+def test_invalid_set_is_rejected_before_vision(palm_user, monkeypatch, labels, hand, bad):
+    h, pid = palm_user
+    monkeypatch.setattr(providers, "palm_reading", lambda *a, **k: pytest.fail("Invalid scan"))
+    photos = [_photo()] * len(labels)
+    if bad:
+        photos[-1] = b"bad"
+    assert _views(h, pid, photos, labels, hand).status_code == 422
+    assert not _profile(pid).palm_scan_used
+
+
+def test_retake_preserves_previous_reading_and_credits(palm_user, monkeypatch):
+    h, pid = palm_user
+    assert _scan(h, pid).status_code == 200
+    original = _profile(pid).palm_analysis
+    balance = _credits(h)  # A first credit check can create the daily grant.
+    for key, value in dict(LLM_PROVIDER="gemini", GEMINI_API_KEY="test", LLM_EXTERNAL_CONSENT=True).items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(providers, "palm_reading", REAL_PALM_READING)
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+        "candidates": [{"content": {"parts": [{"text": '{"retake":true}'}]}}]})
+    monkeypatch.setattr(providers.httpx, "post", lambda *a, **kw: response)
+    result = _views(h, pid, [_photo(), _photo()], ["full", "centre"])
+    assert result.status_code == 422 and "No charge" in result.text
+    assert _profile(pid).palm_analysis == original
+    assert _credits(h) == (settings.DAILY_FREE_CREDITS if balance is None else balance)
