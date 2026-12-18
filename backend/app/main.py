@@ -26,6 +26,7 @@ from . import reply_language
 from .chat import memory, orchestrator, safety, services, quality, palm_controls, number_requests
 from .llm import providers
 from .config import settings
+from . import billing
 from .palm_upload_limit import PalmUploadLimitMiddleware
 from .policy import TERMS_VERSION
 from .db import (
@@ -148,6 +149,10 @@ def register(body: RegisterIn, request: Request, background: BackgroundTasks,
              age_confirmed_at=_now())
     db.add(u)
     db.flush()
+    welcome = billing.policy(db)[1].welcome
+    if welcome:
+        billing.adjust(db, _credit_balance(db, u.id, create=True), welcome, "promo", "welcome",
+                       f"welcome:{u.id}", "New account credit")
     raw = issue_auth_token(db, u, "verify")
     db.commit()
     _queue_link_email(background, u.email, "verify", raw)
@@ -245,13 +250,16 @@ def _now() -> datetime:
 def me(user: User = Depends(current_user)):
     p = _active_profile(user)
     # Preview today's balance without creating a grant on a read-only request.
-    balance = _credit_balance(object_session(user), user.id)
-    free = (balance.free_credits if balance and balance.last_grant_day and balance.last_grant_day >= _utc_day()
-            else settings.DAILY_FREE_CREDITS)
+    db = object_session(user)
+    version, config = billing.policy(db)
+    wallet = billing.balances(db, user.id, _credit_balance(db, user.id), config)
     return {"profiles": [_profile_item(profile, p.id if p else None) for profile in user.profiles],
-            "credits_remaining": free + (balance.paid_credits if balance else 0),
-            "carryover_credits": balance.paid_credits if balance else 0,
-            "question_cost": settings.QUESTION_COST_CREDITS,
+            "credits_remaining": wallet["total"],
+            "carryover_credits": wallet["promo"] + wallet["purchased"],
+            "question_cost": config.costs.question,
+            "reading_costs": config.costs.model_dump(), "pricing_version": version,
+            "daily_credits": config.daily, "billing_admin": bool(_is_admin(user) and user.email_verified),
+            "managed_gifts": bool(billing.managed_gifts()),
             "id": user.id, "email": user.email, "display_name": user.display_name,
             "has_profile": p is not None,
             "active_profile_id": p.id if p else None,
@@ -372,6 +380,11 @@ def export_me(user: User = Depends(current_user), db: Session = Depends(get_db))
                              for f in my_votes],
         "problem_reports": [{"text": r.text, "context": json.loads(r.context_json or "{}"),
                              "created_at": _iso(r.created_at)} for r in reports],
+        "payments": {
+            "purchased": credits.purchased_credits if credits else 0,
+            "test": credits.test_credits if credits else 0,
+            "orders": api_billing.orders(db, user.id, limit=None),
+        },
         "credits": {
             "free": credits.free_credits if credits else 0,
             "paid": credits.paid_credits if credits else 0,
@@ -398,6 +411,7 @@ def delete_me(user: User = Depends(current_user), db: Session = Depends(get_db))
             synchronize_session=False)
         db.query(ProblemReport).filter(ProblemReport.user_id == user.id).delete(
             synchronize_session=False)
+        api_billing.detach_account(db, user.id)
         db.query(CreditTransaction).filter(CreditTransaction.user_id == user.id).delete(
             synchronize_session=False)
         db.query(CreditBalance).filter(CreditBalance.user_id == user.id).delete(
@@ -794,7 +808,7 @@ def _ensure_daily_credits(db: Session, user_id: int) -> CreditBalance:
         row.free_credits = 0
         _record_credit_tx(db, user_id, "free_expire", -expired, "free", row,
                           "unused daily credits expired")
-    grant = settings.DAILY_FREE_CREDITS
+    grant = billing.policy(db)[1].daily
     row.free_credits = grant
     row.last_grant_day = today
     _record_credit_tx(db, user_id, "daily_grant", grant, "free", row,
@@ -804,36 +818,46 @@ def _ensure_daily_credits(db: Session, user_id: int) -> CreditBalance:
 
 
 def _credits_remaining(db: Session, user_id: int) -> int:
-    return _credits_total(_credit_balance(db, user_id))
+    row = _credit_balance(db, user_id)
+    return _credits_total(row) + billing.available_test(db, row)
 
 
-def _credits_limit_detail() -> str:
-    return (f"You're out of credits for today — {settings.DAILY_FREE_CREDITS} fresh credits "
+def _credits_limit_detail(db) -> str:
+    return (f"You're out of credits for today — {billing.policy(db)[1].daily} fresh credits "
             "arrive at midnight UTC.")
 
 
-def _check_question_credits(db: Session, user_id: int):
+def _check_question_credits(db: Session, user_id: int, service="question", cost=None, version=None):
+    if cost is None:
+        current, config = billing.policy(db)
+        if version is not None and version != current:
+            raise HTTPException(409, "Reading prices changed. Refresh to review them before sending.")
+        cost = getattr(config.costs, service)
     row = _ensure_daily_credits(db, user_id)
-    if _credits_total(row) < settings.QUESTION_COST_CREDITS:
-        raise HTTPException(429, detail=_credits_limit_detail())
+    if _credits_total(row) + billing.available_test(db, row) < cost:
+        raise HTTPException(429, detail=_credits_limit_detail(db))
+    return cost
 
 
-def _charge_question_credits(db: Session, user_id: int) -> int:
-    """Debit the locked balance, free bucket first, in the message transaction."""
+def _charge_question_credits(db, user_id, service, cost, trace=None):
+    """Debit a locked balance atomically with the successfully completed reading."""
     row = db.get(CreditBalance, user_id)
-    if _credits_total(row) < settings.QUESTION_COST_CREDITS:
-        raise HTTPException(429, detail=_credits_limit_detail())
-    cost = settings.QUESTION_COST_CREDITS
-    free_charge = min(int(row.free_credits or 0), cost)
-    if free_charge:
-        row.free_credits = int(row.free_credits or 0) - free_charge
-        _record_credit_tx(db, user_id, "question_charge", -free_charge, "free", row,
-                          "successful chat answer")
-    paid_charge = cost - free_charge
-    if paid_charge:
-        row.paid_credits = int(row.paid_credits or 0) - paid_charge
-        _record_credit_tx(db, user_id, "question_charge", -paid_charge, "paid", row,
-                          "successful chat answer")
+    trial = billing.available_test(db, row)
+    if _credits_total(row) + trial < cost:
+        raise HTTPException(429, detail=_credits_limit_detail(db))
+    remaining = cost
+    purchased = 0
+    for bucket, available in [("free", row.free_credits), ("test", trial),
+                              ("promo", row.paid_credits - row.purchased_credits),
+                              ("purchased", row.purchased_credits)]:
+        amount = min(remaining, available)
+        if amount:
+            billing.adjust(db, row, -amount, bucket, "question_charge", None,
+                           "successful chat answer" if service == "question" else service)
+            remaining -= amount
+            if bucket == "purchased":
+                purchased = amount
+    billing.record_usage(db, user_id, service, cost, purchased, trace)
     return cost
 
 
@@ -888,17 +912,25 @@ def _replay(conv, turn_id):
 
 def _prepare_turn(db, conv, profile, body):
     request = number_requests.classify(body.text)
-    free = (request.free or palm_controls.is_capture_request(body.text)
+    version, config = billing.policy(db)
+    service = billing.chat_service(request)
+    detailed = bool(version and service == "numerology" and body.pricing_version is not None)
+    body._quote = service, getattr(config.costs, service), detailed
+    free = ((request.free and not detailed) or palm_controls.is_capture_request(body.text)
             or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
             or orchestrator.timing_followup(conv, profile, request.safe_text)
             or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))
             or _replay(conv, body.turn_id))
-    if free:
+    if free and not detailed:
         _ensure_daily_credits(db, profile.user_id)
     else:
-        _check_question_credits(db, profile.user_id)
+        if body.pricing_version is not None and body.pricing_version != version:
+            raise HTTPException(409, "Reading prices changed. Refresh to review them before sending.")
+        if (detailed or body._quote[1] > config.costs.question) and body.confirmed_cost != body._quote[1]:
+            raise HTTPException(409, f"Confirm reading cost · {body._quote[1]} credits")
+        _check_question_credits(db, profile.user_id, service, body._quote[1])
 
 
 def _complete_turn(db, conv, profile, body, on_delta=None):
@@ -946,6 +978,11 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
             return previous
         for m in messages:
             m.meta_json = json.dumps({**json.loads(m.meta_json or "{}"), "turn_id": body.turn_id})
+    service, cost, detailed = body._quote
+    if detailed and answer:
+        meta = json.loads(answer.meta_json or "{}")
+        if meta.get("service") == "numerology" and meta.get("resolved"):
+            answer.meta_json = json.dumps({**meta, "service_free": False})
     billable = not followup and not _nonbillable_reply(messages)
     trace["charged"] = billable
     if answer is not None and (receipt := json.loads(answer.meta_json or "{}").get("forecast_receipt")):
@@ -954,7 +991,9 @@ def _complete_turn(db, conv, profile, body, on_delta=None):
     if answer is not None:
         answer.meta_json = json.dumps({**json.loads(answer.meta_json or "{}"), "quality": trace})
     if billable:
-        _charge_question_credits(db, balance.user_id)
+        _charge_question_credits(db, balance.user_id, service, cost, trace)
+    elif trace.get("attempts"):
+        billing.record_usage(db, balance.user_id, service, 0, 0, trace)
     db.commit()
     if on_delta is not None:
         for chunk in chunks:
@@ -1359,7 +1398,10 @@ def redeem_coupon(body: CouponIn, user: User = Depends(current_user), db: Sessio
         amount = previous.amount
         db.rollback()  # Release the coupon lock without changing the receipt.
     else:
-        if not coupon.multi_use and coupon.redeemed_at is not None:
+        if (coupon.disabled or (coupon.expires_at and coupon.expires_at <= _now())
+                or (coupon.max_uses and coupon.uses >= coupon.max_uses)
+                or (coupon.eligible_user_id and coupon.eligible_user_id != user.id)
+                or (not coupon.multi_use and coupon.redeemed_at is not None)):
             raise HTTPException(400, "Invalid or already redeemed code.")
         amount = coupon.amount
         db.query(User.id).filter_by(id=user.id).with_for_update().one()
@@ -1370,6 +1412,7 @@ def redeem_coupon(body: CouponIn, user: User = Depends(current_user), db: Sessio
             raise HTTPException(409, "Cannot apply this coupon to the current balance.")
         if not coupon.multi_use:
             coupon.redeemed_at = _now()
+        coupon.uses += 1
         balance.paid_credits += amount
         _record_credit_tx(db, user.id, "gift", amount, "paid", balance,
                           "Gift coupon", gift_reference=reference)
@@ -1393,6 +1436,8 @@ def _gift_recipient(db, admin, email, *, lock=False):
 
 @app.post("/api/admin/credits/preview")
 def preview_gift(body: GiftPreviewIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if billing.managed_gifts():
+        raise HTTPException(403, "Use the protected billing dashboard.")
     _rate_limit(admin.id, "gift_preview", limit=30)
     recipient = _gift_recipient(db, admin, body.email)
     return {"recipient_id": recipient.id, "email": recipient.email,
@@ -1401,6 +1446,8 @@ def preview_gift(body: GiftPreviewIn, admin: User = Depends(require_admin), db: 
 
 @app.post("/api/admin/credits/gift")
 def gift_credits(body: CreditGiftIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if billing.managed_gifts():
+        raise HTTPException(403, "Use the protected billing dashboard.")
     _rate_limit(admin.id, "gift", limit=20)
     recipient = _gift_recipient(db, admin, body.email, lock=True)
     if recipient.id != body.recipient_id:
@@ -1540,6 +1587,8 @@ from . import api_extra  # noqa: E402
 app.include_router(api_extra.router)
 from . import api_outcomes  # noqa: E402
 app.include_router(api_outcomes.router)
+from . import api_billing  # noqa: E402
+app.include_router(api_billing.router)
 
 
 # ------------------------------------------------------------- frontend

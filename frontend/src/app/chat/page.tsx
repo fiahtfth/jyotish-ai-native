@@ -1,4 +1,5 @@
 "use client";
+import CreditWallet, { type WalletControl } from "@/components/CreditWallet";
 import { useOfferStudy } from "@/components/OfferStudy";
 import { ReadingFeedback } from "@/components/ReadingFeedback";
 import ReadingWelcome from "@/components/ReadingWelcome";
@@ -47,6 +48,7 @@ export default function Chat() {
   const [loading, setLoading] = useState(true);
   const dark = useSyncExternalStore(subscribeDark, getDark, getDarkServer);
   const settings = useRef<HTMLDialogElement>(null);
+  const wallet = useRef<WalletControl>(null);
   const numerologyDialog = useRef<HTMLDialogElement>(null);
   const loadedProfile = useRef<number | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
@@ -122,7 +124,20 @@ export default function Chat() {
     setMsgs(m => [...m, { id: optimisticId, role: "user", content: text, kind: "text", meta: {}, created_at: "" }]);
     try {
       setLive("");
-      const result = await streamSend(text, d => setLive(l => (l ?? "") + d), me?.active_profile_id, id);
+      const submit = (cost?: number) => streamSend(text, d => setLive(l => (l ?? "") + d),
+        me.active_profile_id, id, me.pricing_version, cost);
+      const result = await submit().catch(e => {
+        const price = e instanceof ApiError && e.status === 409 && /^Confirm reading cost · (\d+) credits$/.exec(e.message);
+        if (!price) throw e;
+        if (confirm(lang === "hi" ? "इस रीडिंग के लिए " + price[1] + " क्रेडिट लगेंगे। आगे बढ़ें?" :
+          "Use " + price[1] + " credits for this reading?")) return submit(Number(price[1]));
+        return null;
+      });
+      if (!result) {
+        setMsgs(m => m.filter(x => x.id !== optimisticId));
+        setInput(text);
+        return;
+      }
       const added = result.messages;
       setCreditsRemaining(result.creditsRemaining);
       setMsgs(m => {
@@ -135,7 +150,10 @@ export default function Chat() {
         // the draft intact and remove only the optimistic bubble.
         setMsgs(m => m.filter(x => x.id !== optimisticId));
         setInput(text);
-        if (e.message.includes("midnight UTC")) setCreditsRemaining(0);
+        if (e.message.includes("midnight UTC")) {
+          // A more expensive reading can exceed the balance while some credits remain.
+          void api.me().then(account => setCreditsRemaining(account.credits_remaining ?? 0)).catch(() => {});
+        }
         setQuotaNotice(e.message);
       } else {
         setMsgs(m => m.filter(x => x.id !== optimisticId));
@@ -313,6 +331,13 @@ export default function Chat() {
           {(me?.display_name || me?.email || "•")[0].toUpperCase()}
         </button>
       </header>
+      {me && <CreditWallet key={me.id} ref={wallet} onChange={w => {
+        if (sending.current) return;
+        setCreditsRemaining(w.balance.total);
+        setMe(current => current && { ...current, carryover_credits: w.balance.promo + w.balance.purchased,
+          question_cost: w.costs.question, reading_costs: w.costs, pricing_version: w.version });
+        if (w.balance.total >= w.costs.question) setQuotaNotice(old => old.includes("midnight UTC") ? "" : old);
+      }} />}
       <dialog ref={settings} aria-label={t(editingBirth ? "editBirth" : "accountSettings")} onClose={() => setEditingBirth(false)} onClick={e => {
         if (e.target === e.currentTarget) settings.current?.close();
       }} className="consultation-dialog">
@@ -379,13 +404,17 @@ export default function Chat() {
                 <p className="text-muted">{balanceNote}</p>
                 {price && <p className="text-muted">{t("creditPrice", { count: String(price) })}</p>}
               </div>}
+              <button className={row} type="button" aria-haspopup="dialog" onClick={() => wallet.current?.open()}>
+                {lang === "hi" ? "क्रेडिट और लेनदेन" : lang === "hinglish" ? "Credits aur transactions" : "View credits and activity"}
+              </button>
               <RedeemCoupon key={me.id} disabled={busy} onBalance={(total, carryover) => {
                 setCreditsRemaining(total);
                 setMe(current => current && { ...current, carryover_credits: carryover });
                 setQuotaNotice("");
               }} />
               {me.is_admin && <>
-                <GiftCredits key={me.id} price={price} />
+                {!me.managed_gifts && <GiftCredits key={me.id} price={price} />}
+                {me.billing_admin && <a className={row} href="/admin/billing">Billing dashboard</a>}
                 <a className={row} href="/admin/quality">{lang === "hi" ? "रीडिंग गुणवत्ता" : "Reading quality"}</a>
               </>}
             </div>
@@ -581,6 +610,8 @@ export default function Chat() {
           <div className="flex justify-start">
             <div role="status" className="max-w-[85%] rounded-2xl rounded-bl-sm border border-amber-500/30 bg-amber-500/15 px-4 py-2.5 text-sm leading-relaxed text-amber-800 dark:text-amber-200">
               {quotaNotice.includes("midnight UTC") && balanceNote ? balanceNote : quotaNotice}
+              {quotaNotice.includes("midnight UTC") && <button className={action} type="button"
+                onClick={() => wallet.current?.open()}>{lang === "hi" ? "क्रेडिट देखें" : "View credits"}</button>}
             </div>
           </div>
         )}
@@ -617,7 +648,8 @@ export default function Chat() {
           </button>
         )}
         <div className="composer-bar">
-          {me?.active_profile_id && <PalmScan key={me.active_profile_id} price={price} profileId={me.active_profile_id} profiles={me.profiles}
+          {me?.active_profile_id && <PalmScan key={me.active_profile_id} price={me.reading_costs?.palm ?? price}
+            compatibilityPrice={me.reading_costs?.compatibility} version={me.pricing_version} profileId={me.active_profile_id} profiles={me.profiles}
             triggerRef={palmTrigger} disabled={palmDisabled}
             onDone={result => {
               // the traced overlay is returned once for immediate display; it is

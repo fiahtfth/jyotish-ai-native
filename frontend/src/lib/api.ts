@@ -71,6 +71,11 @@ export type Me = {
   profiles?: ProfileItem[];
   credits_remaining?: number;
   question_cost?: number;
+  reading_costs?: import("./billing").Costs;
+  pricing_version?: number;
+  managed_gifts?: boolean;
+  billing_admin?: boolean;
+  daily_credits?: number;
   id: number; email: string; display_name: string; has_profile: boolean;
   llm_consent: boolean; email_verified: boolean; ai_terms_required: boolean; terms_version: string | null;
   age_confirmed?: boolean; ai_processing_enabled?: boolean; email_delivery?: boolean;
@@ -133,7 +138,15 @@ async function failIfBad(r: Response) {
   }
 }
 
-async function req<T = unknown>(path: string, opts: RequestInit = {}): Promise<T> {
+export async function exportOrders(session: string) {
+  const response = await fetch(API + "/api/billing/admin/export", {
+    cache: "no-store", headers: { ...authHeaders(), "X-Billing-Session": session }
+  });
+  await failIfBad(response);
+  await saveFile(await response.blob(), "jyotish-orders.csv");
+}
+
+export async function req<T = unknown>(path: string, opts: RequestInit = {}): Promise<T> {
   const r = await fetch(API + path, {
     cache: "no-store",
     ...opts,
@@ -180,12 +193,12 @@ export type StreamResult = { messages: Msg[]; creditsRemaining: number | null };
 
 // POST /api/chat/stream — SSE over fetch. Calls onDelta for each text delta and
 // resolves with the authoritative messages from the final "done" event.
-export async function streamSend(text: string, onDelta: (t: string) => void, profileId?: number, turnId?: string): Promise<StreamResult> {
+export async function streamSend(text: string, onDelta: (t: string) => void, profileId?: number, turnId?: string, version?: number, confirmed?: number): Promise<StreamResult> {
   const r = await fetch(API + "/api/chat/stream", {
     method: "POST",
     cache: "no-store",
     headers: { "content-type": "application/json", accept: "text/event-stream", ...authHeaders() },
-    body: JSON.stringify({ text, language: getLang(), profile_id: profileId, turn_id: turnId ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
+    body: JSON.stringify({ text, language: getLang(), profile_id: profileId, pricing_version: version, confirmed_cost: confirmed, turn_id: turnId ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") }),
   });
   await failIfBad(r);
   if (!r.body) throw new StreamBroken("No response stream. Reload the conversation to check your message.");
@@ -450,7 +463,7 @@ export const apiExtra = {
     await saveFile(await r.blob(), "kundli.pdf");
   },
   // multipart — do NOT route through req(), which forces a JSON content-type
-  palmistry: async (photos: { view: string; image: Blob }[], profileId: number, hand: string, focus: string): Promise<PalmResult> => {
+  palmistry: async (photos: { view: string; image: Blob }[], profileId: number, hand: string, focus: string, version?: number): Promise<PalmResult> => {
     const form = new FormData();
     for (const { view, image } of photos) {
       form.append("image", image, view + ".jpg");
@@ -460,6 +473,7 @@ export const apiExtra = {
     if (hand) form.append("hand", hand);
     if (focus) form.append("focus", focus);
     form.append("language", getLang());
+    if (version !== undefined) form.append("pricing_version", String(version));
     const r = await fetch(API + "/api/palmistry", {
       method: "POST", cache: "no-store", headers: authHeaders(), body: form,
     });
@@ -471,10 +485,10 @@ export const apiExtra = {
       { method: "PATCH", body: JSON.stringify({ enabled }) }),
   deletePalm: (id: number) =>
     req<Pick<ProfileItem, "has_palm" | "palm_enabled" | "palm_scan_used">>(`/api/palmistry/saved/${id}`, { method: "DELETE" }),
-  palmCompatibility: (profileIdA: number, profileIdB: number) =>
+  palmCompatibility: (profileIdA: number, profileIdB: number, version?: number) =>
     req<PalmCompatResult>("/api/palmistry/compatibility", {
       method: "POST",
-      body: JSON.stringify({ profile_id_a: profileIdA, profile_id_b: profileIdB, language: getLang() }),
+      body: JSON.stringify({ profile_id_a: profileIdA, profile_id_b: profileIdB, pricing_version: version, language: getLang() }),
     }),
 };
 

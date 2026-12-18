@@ -35,3 +35,14 @@ export async function saveFile(blob: Blob, filename: string): Promise<void> {
   a.href = href; a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
+
+export function playAvailable() {
+  const cap = bridge() as (CapacitorBridge & { isPluginAvailable?: (name: string) => boolean }) | undefined;
+  return !!(cap?.isNativePlatform?.() && cap.nativePromise && cap.isPluginAvailable?.("PlayCredits"));
+}
+
+export async function playCall<T>(method: "products" | "buy" | "restore", data: Record<string, unknown>): Promise<T> {
+  const cap = bridge();
+  if (!playAvailable() || !cap?.nativePromise) throw new Error("Google Play unavailable.");
+  return await cap.nativePromise("PlayCredits", method, data) as T;
+}

@@ -7,7 +7,7 @@ Answer honestly; these are all defensible because the app was built this way.
 - Is data encrypted in transit? **YES** (HTTPS-only; cleartext disabled in the app)
 - Can users request data deletion? **YES — and stronger: full self-service
   account deletion inside the app** (menu → delete account; wipes profiles,
-  chats, credits, all personal data server-side)
+  chats, wallet and personal credit history. See the limited payment records below.)
 
 ## Data types — what to declare
 
@@ -16,6 +16,12 @@ Answer honestly; these are all defensible because the app was built this way.
 |---|---|---|---|---|
 | Email address | YES | NO | Account creation, sign-in | Required |
 | Name / display name | YES (user-entered, any text) | NO | Personalization | Optional-ish (asked at birth-details step) |
+
+### Google Play purchases
+- Before enabling checkout, update the Play declaration for purchase history used for app functionality, account management, fraud prevention and payment support. Review the current form and disclosures for the included Billing SDK.
+- Google processes payment details. The backend checks order identifiers, product, amounts, region, token, opaque account and checkout identifiers, and transaction status. It does not receive card numbers or bank credentials.
+- After account deletion, limited order records, token hashes, aggregate usage and audit records remain. Never put sensitive data in operator notes.
+- Use the Google Play build exclusively for Play purchases. The web app and other installations have no external payment link.
 
 ### Sensitive personal info
 | Data | Collected? | Shared? | Purpose |
@@ -63,8 +69,8 @@ How to answer honestly:
 
 ## Data retention free-text (if asked)
 "Account data is kept until the user deletes their account, which removes
-birth profiles, conversations and all personal data. Daily free credits
-are non-personal usage counters."
+birth profiles, conversations and the wallet. Limited order records and
+replay-prevention hashes are retained without the account link for reconciliation."
 
 ## Why this passes review
 Everything above matches actual app behavior:

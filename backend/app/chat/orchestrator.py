@@ -1016,7 +1016,7 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
         result = number_requests.resolve(number_request, profile, _today_at(residence_birth(profile)))
         if result is not None:
             _add_msg(db, conv, "assistant", result.text,
-                     meta={"service": "numerology", "service_free": result.free})
+                     meta={"service": "numerology", "service_free": result.free, "resolved": bool(result.facts)})
             db.flush()
             return conv.messages[start_len:]
     with db.no_autoflush:

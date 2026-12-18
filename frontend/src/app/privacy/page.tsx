@@ -80,7 +80,9 @@ export default function Privacy() {
           Withdraw and delete your study record under Preferences at any time.</p>
 
         <h2 className="text-xl font-semibold">{t("privStorage")}</h2>
-        <p>Data is stored in our database (hosting region: {HOSTING}) for as long as your account exists. Deleting your account removes your account, birth details, conversations and credit records right away. Backups and logs are kept for a limited period after deletion: {BACKUPS}. Data held by AI providers is governed by their own terms.</p>
+        <h3 className="font-semibold">Payments and credits</h3>
+        <p>Google Play processes optional in-app purchases on supported Android installations. We send random or hashed account and checkout identifiers to Play. We receive purchase references, product, country, currency, amounts and order status to confirm payment, credit your account and handle refunds. We do not receive your bank or card details. Purchase tokens are encrypted while being processed. Billing support staff can review payment and credit activity.</p>
+        <p>Data is stored in our database (hosting region: {HOSTING}) for as long as your account exists. Deleting your account removes your account, birth details, conversations, wallet balance and personal credit history right away. We retain limited order records without the account link, token hashes to prevent duplicate claims, usage totals and administrative audit records for accounting, dispute handling and fraud prevention. Backups and logs are kept for a limited period after deletion: {BACKUPS}. Data held by AI providers is governed by their own terms.</p>
         <h2 className="text-xl font-semibold">Security incidents</h2>
         <p>If a breach of personal data affects you, we will tell you and the Data Protection Board of India without undue delay, as the law requires, saying what happened and what you can do.</p>
 

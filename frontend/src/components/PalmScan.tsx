@@ -52,11 +52,13 @@ function PalmIcon({ size }: { size: number }) {
   );
 }
 
-export default function PalmScan({ profileId, profiles, disabled, price, triggerRef, onDone, onCompatDone, onError }: {
+export default function PalmScan({ profileId, profiles, disabled, price, compatibilityPrice, version, triggerRef, onDone, onCompatDone, onError }: {
   profileId: number;
   profiles?: ProfileItem[];
   disabled?: boolean;
   price?: number;
+  compatibilityPrice?: number;
+  version?: number;
   triggerRef?: Ref<HTMLButtonElement>;
   onDone: (result: PalmResult) => void;
   onCompatDone?: (result: PalmCompatResult) => void;
@@ -230,7 +232,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
     });
     setBusy(true); setError("");
     try {
-      const result = await apiExtra.palmistry(images, profileId, hand, focus.trim());
+      const result = await apiExtra.palmistry(images, profileId, hand, focus.trim(), version);
       dialog.current?.close();
       reset();
       onDone(result);
@@ -251,7 +253,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
     if (busy || !compatA || !compatB || compatA === compatB) return;
     setBusy(true); setError("");
     try {
-      const result = await apiExtra.palmCompatibility(compatA, compatB);
+      const result = await apiExtra.palmCompatibility(compatA, compatB, version);
       dialog.current?.close();
       reset();
       onCompatDone?.(result);
@@ -336,7 +338,7 @@ export default function PalmScan({ profileId, profiles, disabled, price, trigger
               ))}
             {compatA > 0 && compatA === compatB && <p className="pb-1 text-sm text-red-500">{t("palmTwoPeople")}</p>}
             {error && <p role="alert" className="pt-1 text-sm text-red-500">{error}</p>}
-            {price != null && <p className="text-sm text-muted">{t("readingCost", { count: String(price) })}</p>}
+            {price != null && <p className="text-sm text-muted">{t("readingCost", { count: String(compatibilityPrice ?? price) })}</p>}
             <button onClick={submitCompat} disabled={!compatReady || busy}
               className="mt-2 w-full rounded-xl bg-accent px-4 py-3 font-medium text-white disabled:opacity-50">
               {busy ? t("palmCompatReading") : t("palmCompatRead")}

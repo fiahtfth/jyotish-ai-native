@@ -88,6 +88,12 @@ class Settings:
     CHAT_RATE_LIMIT_PER_MIN: int = int(os.environ.get("JYOTISH_CHAT_RATE_LIMIT", "30"))
     # Chat credits: free credits are granted per UTC day and do not roll over;
     # paid credits never expire. A successful question costs 10 credits.
+    # Store credentials are independent of chat credentials. No ambient Google login.
+    PLAY_MODE: str = os.getenv("JYOTISH_PLAY_MODE", "off")
+    PLAY_CREDENTIALS_FILE: str = os.getenv("JYOTISH_PLAY_CREDENTIALS_FILE", "")
+    PLAY_ENCRYPTION_KEY: str = os.getenv("JYOTISH_PLAY_ENCRYPTION_KEY", "")
+    PLAY_TESTERS: str = os.getenv("JYOTISH_PLAY_TESTERS", "")
+    BILLING_OWNERS: str = os.getenv("JYOTISH_BILLING_OWNERS", "{}")
     QUESTION_COST_CREDITS: int = int(os.environ.get("JYOTISH_QUESTION_COST", "10"))
     DAILY_FREE_CREDITS: int = int(os.environ.get("JYOTISH_DAILY_FREE_CREDITS", "50"))
     # Material birth-profile changes (each triggers a full chart recompute)

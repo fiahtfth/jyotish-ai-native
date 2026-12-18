@@ -302,6 +302,24 @@ def resolve(request: NumberRequest, profile, on: date) -> NumberAnswer:
             flags = sorted({row[flag] for row in rows if row[flag] is not None})
             result[flag] = flags
             lines.append(f'{label} · {", ".join(map(str, flags)) or "—"}')
+    if report and re.search(r"\bdetailed\b|विस्तृत", request.safe_text, re.I):
+        birth_root, path = base["mulank"]["root"], base["bhagyank"]["root"]
+        cycle = base["cycles"]["year"]["root"]
+        focus = num.THEMES[cycle]
+        theme = num.THEMES[birth_root]
+        goal = num.THEMES[path]
+        lines.append(choose(
+            f"Your day number highlights {theme[0]}, while the life path theme is {goal[0]}. "
+            f"For {on.year}, use the personal year theme of {focus[0]} to choose one practical goal. "
+            f"Where would applying {theme[0]} help you take a first step?",
+            f"मूलांक का संकेत {theme[1]} और भाग्यांक का संकेत {goal[1]} है। "
+            f"{on.year} के व्यक्तिगत वर्ष की थीम {focus[1]} है। इससे जुड़ा एक छोटा लक्ष्य चुनें। "
+            f"पहले कदम में {theme[1]} कहाँ उपयोगी हो सकता है?",
+            f"Mulank ka theme {theme[0]} hai aur Bhagyank ka {goal[0]}. "
+            f"{on.year} mein personal year ka focus {focus[0]} hai. Isse juda ek chhota goal chunein."))
+        if choose(True, False, False):
+            notes = number_library.request_notes(("mulank", "bhagyank", "year"), result, limit=4)
+            lines.extend(n["text"] for n in notes if n["source"] != "method")
     if not report and choose(True, False, False):
         notes = number_library.request_notes(request.fields, result, limit=3)
         reviewed = next((note["text"] for note in notes if note["source"] != "method"), "")

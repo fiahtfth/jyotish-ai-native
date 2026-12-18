@@ -171,7 +171,13 @@ class CreditGiftIn(GiftPreviewIn):
     request_id: UUID4
 
 
+from pydantic import PrivateAttr
+
+
 class ChatIn(BaseModel):
+    _quote: tuple = PrivateAttr(default=("question", 10, False))
+    pricing_version: int | None = Field(default=None, ge=0)
+    confirmed_cost: int | None = Field(default=None, ge=0, le=10000)
     language: Language | None = None
     turn_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16,80}$")
     profile_id: int | None = Field(default=None, gt=0)

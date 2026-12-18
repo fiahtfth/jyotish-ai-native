@@ -1,0 +1,73 @@
+.billing {
+  margin: 0 auto;
+  width: min(100%, 72rem);
+  padding: clamp(1rem, 4vw, 2.4rem) clamp(.9rem, 3vw, 2rem) 6rem;
+  color: var(--fg);
+  font-size: .94rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.billing header, .billing nav, .billing .bill-heading, .bill-search {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+.billing header, .billing .bill-heading { justify-content: space-between; margin-bottom: .8rem; }
+.billing header a, .bill-gate a { color: var(--muted); font-size: .85rem; }
+.billing h1, .billing h2 { font-family: "Instrument Serif",Georgia,serif; font-weight: 400; line-height: 1.1; }
+.billing h1 { font-size: clamp(2.5rem,5vw,3.6rem); margin: .6rem 0; }
+.billing h2 { font-size: 2rem; margin: .6rem 0; }
+.billing h3 { font-weight: 650; font-size: 1.13rem; }
+.billing small,.billing p,.billing span { color: var(--muted); }
+.billing p { margin: .8rem 0; }
+.billing small { display: block; font-size: .8rem; font-weight: 400; }
+.bill-mode { display: inline-block; margin-right: 1rem; padding: .4rem .8rem; background: var(--gold-soft); color: var(--gold-ink); border-radius: 2rem; }
+.billing nav { border-block: 1px solid var(--border); padding: .7rem 0; gap: .2rem; }
+.billing button {
+  padding: .55rem .9rem; font-weight: 550; border-radius: .85rem; font-size: .91rem;
+  min-height: 44px; border: 1px solid var(--border); margin: .25rem .4rem .25rem 0;
+}
+.billing nav button { margin: 0; border-color: transparent; }
+.billing button.primary, .billing button[aria-pressed=true] { background: var(--saffron); color: var(--saffron-ink); border-color: var(--saffron-edge); }
+.billing button:hover { border-color: var(--saffron-deep); }
+.billing button:disabled { opacity: .48; cursor: default; }
+.billing section, .bill-cards > div {
+  padding: clamp(.96rem, 2.3vw, 1.5rem); background: var(--card); border: 1px solid var(--border);
+  border-radius: 1.25rem; box-shadow: 0 4px 12px var(--shadow); min-width: 0;
+}
+.billing section { margin: .7rem 0 1.25rem; }
+.bill-cards, .bill-fields { display: grid; gap: .9rem; margin: 1rem 0; }
+.bill-cards { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.bill-cards > div:first-child { background: var(--gold-soft); }
+.bill-cards strong { display: block; font-size: 1.65rem; margin: .4rem 0; }
+.bill-fields { grid-template-columns: repeat(auto-fit,minmax(min(100%, 12.2rem),1fr)); }
+.billing label { font-size: .84rem; font-weight: 550; display: block; min-width: 0; margin: .6rem 0; }
+.billing input:not([type=checkbox]), .billing select {
+  background: var(--bg); width: 100%; border: 1px solid var(--input-border); border-radius: .75rem;
+  padding: .62rem .7rem; font-size: 1rem; font-weight: 400; margin-top: .28rem; min-height: 46px;
+}
+.billing .bill-check { display: flex; gap: .5rem; align-items: center; }
+.billing input[type=checkbox] { width: 1.1rem; height: 1.1rem; accent-color: var(--saffron-deep); }
+.bill-pack { display: grid; gap: .75rem; align-items: center; grid-template-columns: 1fr 1.55fr .8fr .8fr .7fr 1.35fr; padding: .65rem 0; border-top: 1px solid var(--border); }
+.bill-search { align-items: flex-end; }
+.bill-search label { flex: 1 1 15rem; margin-bottom: .25rem; }
+.bill-scroll { overflow-x: auto; margin: .75rem 0; }
+.billing table { width: 100%; text-align: left; white-space: nowrap; font-size: .88rem; }
+.billing th { color: var(--muted); font-size: .8rem; font-weight: 550; background: var(--bg-soft); }
+.billing td,.billing th { padding: .72rem .65rem; border-bottom: 1px solid var(--border); }
+.billing td:last-child { white-space: normal; }
+.bill-alert { position: sticky; top: 1rem; z-index: 2; margin-top: 1rem; }
+.bill-alert:not(:empty) { padding: .3rem 1rem; background: var(--gold-soft); border-radius: .75rem; border: 1px solid var(--saffron-edge); box-shadow: 0 2px 12px var(--shadow); }
+.billing .bill-alert p { color: var(--gold-ink); font-weight: 550; }
+.billing details { margin-top: 1rem; }
+.billing summary { cursor: pointer; }
+.billing.bill-gate { max-width: 30rem; padding-top: 10vh; }
+.bill-gate section { padding: 2rem; border-top: .4rem solid var(--saffron); }
+.bill-gate button { margin: .6rem 0 1rem; width: 100%; }
+@media(max-width: 870px) {
+  .bill-cards, .bill-pack { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; }
+  .billing nav button { padding-inline: .65rem; }
+}
+@media(max-width: 395px) {
+  .bill-cards strong { font-size: 1.32rem; }
+  .billing button { font-size: .86rem; }
+}

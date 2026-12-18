@@ -305,6 +305,11 @@ class CreditBalance(Base):
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     free_credits = Column(Integer, nullable=False, default=0, server_default="0")
     paid_credits = Column(Integer, nullable=False, default=0, server_default="0")
+    # paid_credits remains the carryover total for existing clients. Legacy gifts
+    # are the difference between carryover and purchased credits.
+    purchased_credits = Column(Integer, nullable=False, default=0, server_default="0")
+    test_credits = Column(Integer, nullable=False, default=0, server_default="0")
+    purchases_paused = Column(Boolean, nullable=False, default=False, server_default=false())
     last_grant_day = Column(Date, nullable=True)
 
 
@@ -315,6 +320,13 @@ class CreditCoupon(Base):
     # Keep spent single-use codes unusable even after account deletion.
     redeemed_at = Column(DateTime, nullable=True)
     multi_use = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+    expires_at = Column(DateTime)
+    max_uses = Column(Integer)
+    uses = Column(Integer, nullable=False, default=0, server_default="0")
+    eligible_user_id = Column(Integer)
+    disabled = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class CreditTransaction(Base):
@@ -330,6 +342,62 @@ class CreditTransaction(Base):
     balance_paid_after = Column(Integer, nullable=False)
     note = Column(Text, nullable=True)
     gift_reference = Column(String(96), unique=True, index=True)
+
+
+class BillingPolicy(Base):
+    __tablename__ = "billing_policies"
+    version = Column(Integer, primary_key=True, autoincrement=False)
+    config = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+
+
+class BillingAudit(Base):
+    __tablename__ = "billing_audit"
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    actor = Column(Integer, nullable=False)
+    subject = Column(Integer)
+    action = Column(String(48), nullable=False)
+    reason = Column(String(240), nullable=False)
+    reference = Column(String(128), unique=True)
+
+
+class PlayOrder(Base):
+    """Quote and immutable entitlement, bound to Play's obfuscated profile id."""
+    __tablename__ = "play_orders"
+    id = Column(String(48), primary_key=True)
+    user_id = Column(Integer, index=True)
+    account = Column(String(64))
+    sku = Column(String(128), nullable=False)
+    version = Column(Integer, nullable=False)
+    mode = Column(String(8), nullable=False)
+    paise = Column(Integer, nullable=False)
+    credits = Column(Integer, nullable=False)
+    bonus = Column(Integer, nullable=False)
+    status = Column(String(32), nullable=False)
+    order_id = Column(String(128), unique=True)
+    digest = Column(String(64), unique=True)
+    ciphertext = Column(Text)
+    actual_paise = Column(Integer)
+    net_paise = Column(Integer)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    granted_at = Column(DateTime)
+    consumed_at = Column(DateTime)
+    refunded_at = Column(DateTime)
+    shortfall = Column(Integer, nullable=False, default=0, server_default="0")
+    checked_at = Column(DateTime)
+
+
+class ReadingUsage(Base):
+    __tablename__ = "reading_usage"
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow, index=True)
+    user_id = Column(Integer)
+    service = Column(String(32), nullable=False)
+    credits = Column(Integer, nullable=False)
+    purchased = Column(Integer, nullable=False)
+    inputs = Column(Integer, nullable=False)
+    outputs = Column(Integer, nullable=False)
 
 
 _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

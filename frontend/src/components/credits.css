@@ -1,0 +1,42 @@
+.credit-wallet {
+  width: min(94vw, 27rem);
+  max-height: min(90dvh, 50rem);
+  overflow: auto;
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 1.45rem;
+  color: var(--fg);
+  background: var(--card);
+  box-shadow: 0 20px 78px #23120038;
+  font-size: .92rem;
+  line-height: 1.5;
+}
+.credit-wallet::backdrop { background: #1f150b80; }
+.credit-wallet header, .wallet-line, .wallet-pack, .wallet-total div {
+  display: flex; align-items: center; justify-content: space-between; gap: .7rem;
+}
+.credit-wallet header {
+  position: sticky; top: 0; background: var(--card); padding: .8rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+}
+.credit-wallet h2 { font: 1.9rem/1.1 "Instrument Serif", Georgia, serif; }
+.credit-wallet h3 { font-weight: 650; font-size: 1.07rem; }
+.credit-wallet header button { width: 44px; height: 44px; font-size: 1.65rem; }
+.wallet-body { display: grid; padding: 1rem 1.2rem 1.5rem; gap: .82rem; }
+.wallet-total {
+  padding: 1.1rem; border-radius: 1.1rem; font-size: 1.05rem; color: var(--saffron-ink);
+  background: radial-gradient(circle at 98% 4%, #fff7ce 0, #ffdfa1 30%, transparent 70%), linear-gradient(115deg,#ffb753,#ffce80);
+}
+.wallet-total strong { font: 3.1rem/1 "Instrument Serif", Georgia, serif; }
+.wallet-total div { margin-top: .85rem; border-top: 1px solid #683d1444; padding-top: .68rem; font-size: .84rem; flex-wrap: wrap; }
+.wallet-total p { font-size: .93rem; }
+.wallet-line { padding: .5rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.wallet-line b { white-space: nowrap; }
+.wallet-body > p, .wallet-body small, .wallet-body details p { display: block; color: var(--muted); font-size: .85rem; }
+.wallet-body summary { padding: .55rem 0; font-weight: 600; cursor: pointer; }
+.wallet-pack { text-align:left; background: var(--card); padding: .85rem; border: 1px solid var(--border); border-radius: 1rem; }
+.wallet-pack strong { border-radius: 3rem; padding: .55rem .8rem; background: var(--saffron); color: var(--saffron-ink); }
+.wallet-pack:hover { border-color: var(--saffron-deep); }
+.credit-wallet button:disabled { opacity: .56; }
+.wallet-sync { font-weight: 600; padding: .65rem; border-radius: .7rem; background: var(--bg-soft); }
+.wallet-body [role=status]:empty { display: none; }

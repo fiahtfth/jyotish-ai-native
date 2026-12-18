@@ -80,11 +80,12 @@ export default function DeleteAccount() {
               <li>Your sign-in details (email, display name, password hash)</li>
               <li>All birth profiles you saved</li>
               <li>All conversations and anything the chat remembered from them</li>
-              <li>Your credit balance and credit transaction history</li>
+              <li>Your credit balance and personal credit history, including unused purchased credits</li>
             </ul>
           </>
         )}
 
+        <p>Limited payment records remain without the account link for reconciliation and duplicate payment prevention. Account deletion does not request a Google Play refund.</p>
         <p><a href="/login" className="underline">Back</a> · <a href="/privacy" className="underline">Privacy policy</a></p>
       </article>
     </main>

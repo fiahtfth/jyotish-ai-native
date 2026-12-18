@@ -455,6 +455,7 @@ def palmistry_reading(image: list[UploadFile] = File(...),
                       hand: Optional[Literal["left", "right", "both"]] = Form(None),
                       focus: Optional[str] = Form(None),
                       language: Optional[str] = Form(None),
+                      pricing_version: Optional[int] = Form(None),
                       user: User = Depends(current_user),
                       db: Session = Depends(get_db)):
     """Read one full palm and up to two optional details in a single vision request.
@@ -530,7 +531,7 @@ def palmistry_reading(image: list[UploadFile] = File(...),
     revision = profile.palm_revision
     free_scan = not palm_controls.status(profile)["palm_scan_used"]
     if not free_scan:
-        _main()._check_question_credits(db, user.id)
+        cost = _main()._check_question_credits(db, user.id, "palm", version=pricing_version)
     chart = orchestrator.palm_chart_context(profile, focus or "")
     try:
         result = providers.palm_reading(image_bytes, "image/jpeg", hand or "",
@@ -566,7 +567,9 @@ def palmistry_reading(image: list[UploadFile] = File(...),
     if not free_scan:
         balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
                    .populate_existing().with_for_update().one())
-        _main()._charge_question_credits(db, balance.user_id)
+        _main()._charge_question_credits(db, balance.user_id, "palm", cost)
+    else:
+        _main().billing.record_usage(db, user.id, "palm", 0, 0)
     db.commit()
     return {"reading": result["reading"],
             "sections": {key: result["sections"].get(key, "") for key in PALM_SECTION_KEYS},
@@ -588,6 +591,7 @@ class PalmCompatIn(BaseModel):
     profile_id_a: int
     profile_id_b: int
     language: str = ""
+    pricing_version: int | None = None
 
 
 def _palm_record(profile: BirthProfile) -> dict | None:
@@ -639,7 +643,7 @@ def palmistry_compatibility(body: PalmCompatIn, user: User = Depends(current_use
     if conv.state != "open":
         raise HTTPException(409, "Finish setting up this birth profile in chat before a compatibility reading.")
     kundli_note = _kundli_note(db, user, pa, pb)
-    _main()._check_question_credits(db, user.id)
+    cost = _main()._check_question_credits(db, user.id, "compatibility", version=body.pricing_version)
     name_a = pa.display_name or "the first person"
     name_b = pb.display_name or "the second person"
     try:
@@ -658,7 +662,7 @@ def palmistry_compatibility(body: PalmCompatIn, user: User = Depends(current_use
                              "kundli_note": kundli_note}})
     balance = (db.query(_main().CreditBalance).filter_by(user_id=user.id)
                .populate_existing().with_for_update().one())
-    _main()._charge_question_credits(db, balance.user_id)
+    _main()._charge_question_credits(db, balance.user_id, "compatibility", cost)
     db.commit()
     return {"reading": result["reading"],
             "sections": {key: result["sections"].get(key, "") for key in PALM_COMPAT_KEYS},

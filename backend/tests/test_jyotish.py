@@ -941,10 +941,10 @@ def test_init_db_fresh_sqlite_reaches_head(tmp_path):
     D.init_db(eng)
     D.init_db(eng)      # idempotent
     insp = inspect(eng)
-    assert {"users", "auth_tokens", "prediction_records", "alembic_version"} <= set(insp.get_table_names())
+    assert {"users", "auth_tokens", "prediction_records", "alembic_version", "play_orders", "billing_policies", "reading_usage", "billing_audit"} <= set(insp.get_table_names())
     assert "email_verified" in {c["name"] for c in insp.get_columns("users")}
     with eng.connect() as c:
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0028"
 
 
 def test_init_db_upgrades_pre_alembic_database(tmp_path):
@@ -981,7 +981,7 @@ def test_init_db_upgrades_pre_alembic_database(tmp_path):
     with eng.connect() as c:
         row = c.exec_driver_sql("select token_nonce, email_verified from users").one()
         assert row[0] and not row[1]          # nonce backfilled, unverified
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0028"
 
 
 # ---------- 8. Streaming chat ----------
@@ -1726,7 +1726,7 @@ def test_migration_0006_preserves_data_and_allows_many_profiles(tmp_path):
         assert c.exec_driver_sql("select profile_id from calibration_events").scalar() == 7
         # a second profile for the same user is now legal
         c.exec_driver_sql("INSERT INTO birth_profiles (id, user_id, relation) VALUES (10, 1, 'mother')")
-        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0027"
+        assert c.exec_driver_sql("select version_num from alembic_version").scalar() == "0028"
         assert c.exec_driver_sql("select calc_preset from birth_profiles where id = 7").scalar() == "legacy_tropical"
     D.init_db(eng)       # idempotent
 
