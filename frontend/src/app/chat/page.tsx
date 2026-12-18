@@ -412,9 +412,9 @@ export default function Chat() {
                 setMe(current => current && { ...current, carryover_credits: carryover });
                 setQuotaNotice("");
               }} />
+              {me.billing_admin && <a className={row} href="/admin/billing">Billing dashboard</a>}
               {me.is_admin && <>
                 {!me.managed_gifts && <GiftCredits key={me.id} price={price} />}
-                {me.billing_admin && <a className={row} href="/admin/billing">Billing dashboard</a>}
                 <a className={row} href="/admin/quality">{lang === "hi" ? "रीडिंग गुणवत्ता" : "Reading quality"}</a>
               </>}
             </div>

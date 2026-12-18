@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
 import time
 from datetime import timedelta
@@ -100,15 +101,38 @@ def abandon(body: Abandon, user=Depends(current_user), db=Depends(get_db)):
     return {"ok": True}
 
 
-def _key(user):
+def _configured_secret(user):
+    """Verified billing-only grants bind to the original account, not a recycled email."""
+    if not user.email_verified:
+        return None
     try:
-        key = json.loads(settings.BILLING_OWNERS).get(user.email.lower(), "")
-        if (user.email_verified and user.email.lower() in settings.ADMIN_EMAILS
-                and isinstance(key, str) and len(key) >= 32):
-            return key
-    except (AttributeError, ValueError):
-        pass
-    raise HTTPException(403, "This verified account has no billing access.")
+        grant = json.loads(settings.BILLING_OWNERS).get(user.email.lower())
+    except (AttributeError, ValueError, TypeError):
+        return None
+    if isinstance(grant, dict):
+        if (type(grant.get("user_id")) is not int or grant["user_id"] != user.id
+                or not user.created_at or grant.get("registered") != user.created_at.isoformat()):
+            return None
+        key = grant.get("secret")
+    elif user.email.lower() in settings.ADMIN_EMAILS:
+        # Existing installations may grant both roles using the original format.
+        key = grant
+    else:
+        return None
+    if isinstance(key, str) and re.fullmatch(r"[A-Z2-7]{32,128}", key, re.ASCII) and len(key) % 8 in (0, 2, 4, 5, 7):
+        return key
+    return None
+
+
+def has_access(user):
+    return _configured_secret(user) is not None
+
+
+def _key(user):
+    key = _configured_secret(user)
+    if not key:
+        raise HTTPException(403, "This verified account has no billing access.")
+    return key
 
 
 def _session(user, expires):

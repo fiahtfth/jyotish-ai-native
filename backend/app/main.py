@@ -258,7 +258,7 @@ def me(user: User = Depends(current_user)):
             "carryover_credits": wallet["promo"] + wallet["purchased"],
             "question_cost": config.costs.question,
             "reading_costs": config.costs.model_dump(), "pricing_version": version,
-            "daily_credits": config.daily, "billing_admin": bool(_is_admin(user) and user.email_verified),
+            "daily_credits": config.daily, "billing_admin": api_billing.has_access(user),
             "managed_gifts": bool(billing.managed_gifts()),
             "id": user.id, "email": user.email, "display_name": user.display_name,
             "has_profile": p is not None,

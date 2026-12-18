@@ -304,3 +304,31 @@ def test_configured_costs_require_consent_and_replay_is_free(env):
     assert env.get().json()["balance"]["total"] == 30
     assert send(dict(text="What is my Mulank?", pricing_version=1)).is_success
     assert env.get().json()["balance"]["total"] == 30
+
+
+def test_billing_only_role_is_pinned_to_the_verified_registration(env, monkeypatch):
+    with env.sessions() as db:
+        user = db.get(User, 2)
+        entry = dict(user_id=user.id, registered=user.created_at.isoformat(), secret=pyotp.random_base32())
+
+    def configure(**changes):
+        monkeypatch.setattr(settings, "BILLING_OWNERS", json.dumps({"fiction@example.com": {**entry, **changes}}))
+
+    configure()
+    info = env.client.get("/api/auth/me", headers=env.auth[1]).json()
+    assert info["billing_admin"] and not info["is_admin"]
+    assert env.client.get("/api/admin/feedback", headers=env.auth[1]).status_code == 403
+    assert env.get("admin/overview").status_code == 403
+    result = env.post("admin/unlock", {"code": pyotp.TOTP(entry["secret"]).now()}, 1)
+    assert result.is_success
+    env.auth[1]["X-Billing-Session"] = result.json()["session"]
+    assert env.get("admin/overview").is_success
+    for wrong in [dict(registered="other"), dict(user_id=3), dict(secret="not-valid")]:
+        configure(**wrong)
+        assert env.get("admin/overview").status_code == 403
+    configure()
+    with env.sessions() as db:
+        db.get(User, 2).email_verified = False
+        db.commit()
+    assert env.get("admin/overview").status_code == 403
+    assert not env.client.get("/api/auth/me", headers=env.auth[1]).json()["billing_admin"]
