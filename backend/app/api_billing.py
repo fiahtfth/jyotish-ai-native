@@ -56,7 +56,7 @@ def orders(db, uid=None, limit=50):
 
 @router.get("/wallet")
 def wallet(user=Depends(current_user), db=Depends(get_db)):
-    version, config = billing.policy(db)
+    version, config = billing.policy(db, user.id)
     row = db.get(CreditBalance, user.id)
     can_buy = play.can_buy(user, config, row)
     return {"balance": billing.balances(db, user.id, row, config), "version": version,
@@ -250,7 +250,7 @@ def lookup(body: Search, actor=Depends(owner), db=Depends(get_db)):
     limit(actor, "search", 40)
     user = account(db, body.email)
     data = dict(id=user.id, email=user.email, history=billing.history(db, user.id, 50),
-                balance=billing.balances(db, user.id, db.get(CreditBalance, user.id), billing.policy(db)[1]),
+                balance=billing.balances(db, user.id, db.get(CreditBalance, user.id), billing.policy(db, user.id)[1]),
                 orders=orders(db, user.id, 20))
     log(db, actor, "account lookup", "Account support", user.id)
     db.commit()

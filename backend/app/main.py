@@ -149,7 +149,7 @@ def register(body: RegisterIn, request: Request, background: BackgroundTasks,
              age_confirmed_at=_now())
     db.add(u)
     db.flush()
-    welcome = billing.policy(db)[1].welcome
+    welcome = billing.policy(db, u.id)[1].welcome
     if welcome:
         billing.adjust(db, _credit_balance(db, u.id, create=True), welcome, "promo", "welcome",
                        f"welcome:{u.id}", "New account credit")
@@ -251,7 +251,7 @@ def me(user: User = Depends(current_user)):
     p = _active_profile(user)
     # Preview today's balance without creating a grant on a read-only request.
     db = object_session(user)
-    version, config = billing.policy(db)
+    version, config = billing.policy(db, user.id)
     wallet = billing.balances(db, user.id, _credit_balance(db, user.id), config)
     return {"profiles": [_profile_item(profile, p.id if p else None) for profile in user.profiles],
             "credits_remaining": wallet["total"],
@@ -808,7 +808,7 @@ def _ensure_daily_credits(db: Session, user_id: int) -> CreditBalance:
         row.free_credits = 0
         _record_credit_tx(db, user_id, "free_expire", -expired, "free", row,
                           "unused daily credits expired")
-    grant = billing.policy(db)[1].daily
+    grant = billing.policy(db, user_id)[1].daily
     row.free_credits = grant
     row.last_grant_day = today
     _record_credit_tx(db, user_id, "daily_grant", grant, "free", row,
@@ -822,20 +822,20 @@ def _credits_remaining(db: Session, user_id: int) -> int:
     return _credits_total(row) + billing.available_test(db, row)
 
 
-def _credits_limit_detail(db) -> str:
-    return (f"You're out of credits for today — {billing.policy(db)[1].daily} fresh credits "
+def _credits_limit_detail(db, user_id) -> str:
+    return (f"You're out of credits for today — {billing.policy(db, user_id)[1].daily} fresh credits "
             "arrive at midnight UTC.")
 
 
 def _check_question_credits(db: Session, user_id: int, service="question", cost=None, version=None):
     if cost is None:
-        current, config = billing.policy(db)
+        current, config = billing.policy(db, user_id)
         if version is not None and version != current:
             raise HTTPException(409, "Reading prices changed. Refresh to review them before sending.")
         cost = getattr(config.costs, service)
     row = _ensure_daily_credits(db, user_id)
     if _credits_total(row) + billing.available_test(db, row) < cost:
-        raise HTTPException(429, detail=_credits_limit_detail(db))
+        raise HTTPException(429, detail=_credits_limit_detail(db, user_id))
     return cost
 
 
@@ -844,7 +844,7 @@ def _charge_question_credits(db, user_id, service, cost, trace=None):
     row = db.get(CreditBalance, user_id)
     trial = billing.available_test(db, row)
     if _credits_total(row) + trial < cost:
-        raise HTTPException(429, detail=_credits_limit_detail(db))
+        raise HTTPException(429, detail=_credits_limit_detail(db, user_id))
     remaining = cost
     purchased = 0
     for bucket, available in [("free", row.free_credits), ("test", trial),
@@ -912,7 +912,7 @@ def _replay(conv, turn_id):
 
 def _prepare_turn(db, conv, profile, body):
     request = number_requests.classify(body.text)
-    version, config = billing.policy(db)
+    version, config = billing.policy(db, profile.user_id)
     service = billing.chat_service(request)
     detailed = bool(version and service == "numerology" and body.pricing_version is not None)
     body._quote = service, getattr(config.costs, service), detailed

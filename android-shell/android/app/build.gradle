@@ -6,6 +6,15 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 
+// The Play listing and the independently distributed APK have distinct IDs.
+// The Java namespace is intentionally shared with the original Play release.
+def isPlayBuild = System.getenv("JYOTISH_PLAY_BUILD") == "1"
+def packageId = isPlayBuild ? "com.jyotishai.chat" : "com.jyotishai.app"
+def capJson = file("src/main/assets/capacitor.config.json")
+if (capJson.exists() && new groovy.json.JsonSlurper().parse(capJson).appId != packageId) {
+    throw new GradleException("Sync Capacitor and Gradle with the same JYOTISH_PLAY_BUILD setting.")
+}
+
 android {
     namespace = "com.jyotishai.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -20,11 +29,17 @@ android {
         }
     }
     defaultConfig {
-        applicationId "com.jyotishai.app"
+        applicationId packageId
+        resValue "string", "package_name", packageId
+        resValue "string", "custom_url_scheme", packageId
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 2
         versionName "1.0.1"
+        if (isPlayBuild) {
+            versionCode 5
+            versionName "1.0.4"
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

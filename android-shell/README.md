@@ -4,7 +4,11 @@ Capacitor Android wrapper for the live web app at
 `https://jyotish-ai-kr02.onrender.com`. This directory is independent of the
 Next.js frontend build and is not used by the Render web deployment.
 
-## Local build
+## Google Play closed test
+
+Run `./scripts/build-play.sh` after installing dependencies and configuring the existing upload keystore. It syncs the Capacitor assets and builds **com.jyotishai.chat** with its own Play version number. Keep the Java activity namespace at com.jyotishai.app. Confirm the same upload certificate as the last Play release, an unused higher version code, and the BILLING permission before upload. A sideloaded copy cannot open checkout. See [billing setup](../docs/PLAY_BILLING.md).
+
+## Local build for the separate com.jyotishai.app distribution
 
 1. Install the Android SDK and set `ANDROID_HOME`.
 2. Run `npm ci`.

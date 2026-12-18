@@ -73,7 +73,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "_rate", main.defaultdict(main.deque))
     monkeypatch.setattr(settings, "DAILY_FREE_CREDITS", 50)
     monkeypatch.setattr(settings, "PLAY_MODE", "off")
-    monkeypatch.setattr(settings, "PLAY_CREDENTIALS_FILE", "fake")
+    credentials = tmp_path / "simulated.json"
+    credentials.write_text("{}")
+    monkeypatch.setattr(settings, "PLAY_CREDENTIALS_FILE", str(credentials))
     monkeypatch.setattr(settings, "PLAY_ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "PLAY_TESTERS", "fiction@example.com")
     secret = pyotp.random_base32()
@@ -332,3 +334,90 @@ def test_billing_only_role_is_pinned_to_the_verified_registration(env, monkeypat
         db.commit()
     assert env.get("admin/overview").status_code == 403
     assert not env.client.get("/api/auth/me", headers=env.auth[1]).json()["billing_admin"]
+
+
+def test_play_urls_match_the_existing_store_release():
+    assert play.PACKAGE == "com.jyotishai.chat"
+    assert play.BASE.endswith("/applications/com.jyotishai.chat")
+    bad = {"packageName": "com.jyotishai.app", "productId": "jyotish_100"}
+    assert play.store_price(bad, "jyotish_100") is None
+
+
+def test_test_track_never_changes_other_customers_prices_or_allowance(env):
+    assert publish(env, "test", daily=100, welcome=300).is_success
+    tester = env.get().json()
+    other = env.get(index=2).json()
+    assert tester["mode"] == "test" and tester["daily"] == 100 and tester["version"] == 1
+    assert other["mode"] == "off" and other["daily"] == 50 and other["version"] == 0
+    assert other["costs"]["palm"] == 10 and other["packs"] == []
+    assert env.post("intent", {"sku": "jyotish_100", "version": 1}, 2).status_code == 403
+    assert env.client.get("/api/auth/me", headers=env.auth[2]).json()["pricing_version"] == 0
+    with env.sessions() as db:
+        db.get(User, 2).email_verified = False
+        db.commit()
+    assert env.get().json()["mode"] == "off"
+    assert env.post("intent", {"sku": "jyotish_100", "version": 1}, 1).status_code == 403
+
+
+def test_paused_test_purchases_do_not_leave_spendable_test_credit(env):
+    assert publish(env, "off", daily=60).is_success
+    assert publish(env, "test", 1, daily=80).is_success
+    assert publish(env, "test", 2, daily=90).is_success
+    real = env.get(index=2).json()
+    assert real["version"] == 1 and real["daily"] == 60 and not real["packs"]
+    with env.sessions() as db:
+        row = billing.locked(db, 2)
+        row.test_credits = 100
+        db.commit()
+    assert env.get().json()["balance"]["test"] == 100
+    assert publish(env, "off", 3, daily=60).is_success
+    settings.PLAY_MODE = "test"
+    assert env.get().json()["balance"]["test"] == 0
+
+
+def test_checkout_rechecks_credential_file_and_current_play_price(env, monkeypatch):
+    assert publish(env).is_success
+    env.price = 51
+    args = {"version": 1, "sku": "jyotish_100"}
+    assert env.post("intent", args, 1).status_code == 409
+    monkeypatch.setattr(settings, "PLAY_CREDENTIALS_FILE", "/missing/credentials.json")
+    assert env.get().json()["packs"] == []
+    assert env.post("intent", args, 1).status_code == 403
+    with env.sessions() as db:
+        assert db.query(PlayOrder).count() == 0
+
+
+def test_four_licensed_packs_replay_repeat_and_refund(env):
+    packs = billing.Policy().packs
+    values = {"jyotish_100": 50, "jyotish_200": 100, "jyotish_500": 250, "jyotish_1000": 500}
+    single = env.product
+
+    def products(sku):
+        env.price = values[sku]
+        return single(sku)
+
+    env.product = products
+    assert publish(env, packs=[p.model_dump() for p in packs]).is_success
+    assert len(env.get().json()["packs"]) == 4
+    env.test = True
+    earned = 0
+    for sku, grant in list(zip(values, (100, 220, 600, 1300))) + [("jyotish_200", 220)]:
+        choice = env.post("intent", {"sku": sku, "version": 1}, 1)
+        assert choice.status_code == 200
+        env.intent = choice.json()
+        assert env.intent["paise"] == values[sku] * 100
+        env.token = secrets.token_hex(24)
+        proof = {"intent": env.intent["intent"], "token": env.token}
+        for _ in range(2):
+            assert env.post("verify", proof, 1).json()["status"] == "completed"
+        earned += grant
+        wallet = env.get().json()["balance"]
+        assert wallet == dict(free=50, promo=0, purchased=0, test=earned, total=earned+50, paused=False)
+    assert len(env.calls) == 5
+    env.voided = [{"purchaseToken": env.token}]
+    with env.sessions() as db:
+        assert play.reconcile(db)["reversed"] == 1
+        assert play.reconcile(db)["reversed"] == 0
+    assert env.get().json()["balance"]["test"] == 2220
+    assert env.get("admin/overview", 0).json()["lifetime"]["gross"] == 0
+    assert env.get(index=2).json()["balance"]["test"] == 0

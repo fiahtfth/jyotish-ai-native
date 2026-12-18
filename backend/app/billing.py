@@ -63,10 +63,19 @@ class Policy(Strict):
                 for p in self.packs if p.active]
 
 
-def policy(db):
-    row = db.query(BillingPolicy).order_by(BillingPolicy.version.desc()).first()
+def policy(db, user_id=None):
+    """Only authorised testers see test pricing. The admin view always sees the latest draft applied."""
+    query = db.query(BillingPolicy).order_by(BillingPolicy.version.desc())
+    row = query.first()
     if row:
-        return row.version, Policy.model_validate_json(row.config)
+        config = Policy.model_validate_json(row.config)
+        if config.mode != "test" or user_id is None or tester(db.get(User, user_id)):
+            return row.version, config
+        # Don't inadvertently enable a prior live checkout or grant a test welcome bonus.
+        for prior in query.filter(BillingPolicy.version < row.version).yield_per(20):
+            earlier = Policy.model_validate_json(prior.config)
+            if earlier.mode != "test":
+                return prior.version, earlier.model_copy(update={"mode": "off"})
     # Version zero reproduces the existing prices. Tiered prices are opt-in.
     baseline = {key: settings.QUESTION_COST_CREDITS for key in Costs.model_fields}
     return 0, Policy.model_construct(daily=settings.DAILY_FREE_CREDITS, costs=Costs(**baseline))
@@ -79,15 +88,15 @@ def managed_gifts():
 
 
 def tester(user):
-    return settings.PLAY_MODE == "test" and user.email.lower() in {
-        s.strip().lower() for s in settings.PLAY_TESTERS.split(",") if s.strip()}
+    return bool(user and user.email_verified and settings.PLAY_MODE == "test" and user.email.lower() in {
+        s.strip().lower() for s in settings.PLAY_TESTERS.split(",") if s.strip()})
 
 
 def available_test(db, row):
     if not row or not row.test_credits or settings.PLAY_MODE != "test":
         return 0
     user = db.get(User, row.user_id)
-    return row.test_credits if user and tester(user) else 0
+    return row.test_credits if tester(user) and policy(db)[1].mode == "test" else 0
 
 
 def locked(db, uid):

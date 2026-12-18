@@ -178,7 +178,7 @@ export default function Dashboard() {
     {tab==="Overview" && <Stats data={data}/>}
     {tab==="Pricing" && <form onSubmit={e => {
       e.preventDefault();
-      if (confirmMode!==required || !confirmed("Apply version "+(data.version+1)+" to all accounts? Existing balances and pending purchases are preserved.")) return;
+      if (confirmMode!==required || !confirmed("Apply version "+(data.version+1)+(cfg.mode==="test"?" to verified licence testers?":" to all accounts?")+" Existing balances and pending purchases are preserved.")) return;
       void run(async () => {
         await request("publish",{...change(reason),version:data.version,config:cfg,confirm:confirmMode});
         setReason(""); await reload(true); setNote("Pricing saved.");
@@ -222,7 +222,7 @@ export default function Dashboard() {
         <p>These estimates affect reports only. Use the provider’s current rates.</p>
       </section>
       <section><h3>Apply draft</h3>
-        <p>Server mode · {data.server} · {data.connected ? "Play credentials configured" : "Play credentials missing"}. Prices apply immediately to new requests. Turning off checkout stops new orders.</p>
+        <p>Server mode · {data.server} · {data.connected ? "Play credentials configured" : "Play credentials missing"}. Test pricing applies only to verified accounts on the test list. Off and live versions set prices for all accounts. Turning off checkout stops new orders.</p>
         <div className="bill-fields">
           <label>Checkout<select value={cfg.mode} onChange={e=>patch({mode:e.target.value as Mode})}>
             <option value="off">Off</option>

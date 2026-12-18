@@ -1,6 +1,7 @@
 """Google Play one-time purchases. The device can supply a token, never a credit amount."""
 import hashlib
 import hmac
+import os
 import secrets
 from datetime import timedelta
 from urllib.parse import quote
@@ -15,7 +16,7 @@ from . import billing
 from .config import settings
 from .db import CreditBalance, PlayOrder, _utcnow
 
-PACKAGE = "com.jyotishai.app"
+PACKAGE = "com.jyotishai.chat"
 BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/" + PACKAGE
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 CONSUMED = "CONSUMPTION_STATE_CONSUMED"
@@ -29,7 +30,7 @@ def cipher():
 
 
 def configured():
-    if not settings.PLAY_CREDENTIALS_FILE:
+    if not settings.PLAY_CREDENTIALS_FILE or not os.path.isfile(settings.PLAY_CREDENTIALS_FILE):
         return False
     try:
         cipher()
@@ -118,6 +119,10 @@ def intent(db, user, version, sku):
         raise HTTPException(409, "Price changed. Open credits again to review the new price.")
     if not can_buy(user, config, db.get(CreditBalance, user.id)):
         raise HTTPException(403, "Purchases are currently unavailable.")
+    # Verify the actual SKU against Google immediately before opening Play's
+    # purchase sheet. A stale price or revoked API permission must stop checkout.
+    if store_price(Play().product(sku), sku) != pack["paise"]:
+        raise HTTPException(409, "The Play price has changed. Refresh your credits before trying again.")
     ref = secrets.token_hex(24)
     account = account_id(user)
     db.add(PlayOrder(id=ref, account=account, user_id=user.id, version=current, sku=sku,

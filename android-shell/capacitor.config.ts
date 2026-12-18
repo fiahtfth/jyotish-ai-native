@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // MainActivity uses the bundled status screen while the live site starts.
 // Capacitor returns to it (errorPath) if navigation fails.
 const config: CapacitorConfig = {
-  appId: 'com.jyotishai.app',
+  appId: process.env.JYOTISH_PLAY_BUILD === '1' ? 'com.jyotishai.chat' : 'com.jyotishai.app',
   appName: 'Jyotish AI',
   webDir: 'www',
   backgroundColor: '#14110d',

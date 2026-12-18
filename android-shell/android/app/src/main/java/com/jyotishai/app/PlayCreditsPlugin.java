@@ -35,6 +35,7 @@ public class PlayCreditsPlugin extends Plugin implements PurchasesUpdatedListene
     private boolean installedFromPlay() {
         try {
             String pkg = getContext().getPackageName();
+            if (!"com.jyotishai.chat".equals(pkg)) return false;
             String installer = Build.VERSION.SDK_INT >= 30
                 ? getContext().getPackageManager().getInstallSourceInfo(pkg).getInstallingPackageName()
                 : getContext().getPackageManager().getInstallerPackageName(pkg);
