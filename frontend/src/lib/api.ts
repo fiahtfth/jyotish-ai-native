@@ -117,8 +117,8 @@ export function errMsg(e: unknown): string { return e instanceof Error ? e.messa
 
 async function failIfBad(r: Response) {
   if (r.status === 401) {
-    // a failed login shouldn't bounce the page — show the server's message
-    if (typeof window !== "undefined" && location.pathname !== "/login") {
+    // A stale optional session must not hide public policy or deletion instructions.
+    if (typeof window !== "undefined" && !/^\/(login|privacy|delete-account)(\.html)?\/?$/.test(location.pathname)) {
       clearToken(); location.href = "/login";
     }
     const e = await r.json().catch(() => ({}));

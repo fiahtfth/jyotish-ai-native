@@ -14,6 +14,30 @@ test.beforeEach(async ({ page }, testInfo) => {
   } }));
 });
 
+test("the documented Android deletion steps reach confirmation and cancel safely", async ({ page }) => {
+  const methods: string[] = [];
+  // Never forward requests to a real account. Cancel before the API call.
+  await page.route("**/api/auth/me", route => {
+    methods.push(route.request().method());
+    return route.request().method() === "GET" ? route.fallback() : route.abort();
+  });
+  await page.route("**/api/chat/history", route => route.fulfill({json:[]}));
+  await page.goto("/chat");
+  const settings = page.getByRole("button",{name:"Account settings"});
+  await expect(settings).toHaveText("T");
+  await settings.click();
+  await page.getByText("Privacy and data",{exact:true}).click();
+  const confirmation = page.waitForEvent("dialog");
+  const click = page.getByRole("button",{name:"Delete account",exact:true}).click();
+  const dialog = await confirmation;
+  await dialog.dismiss();
+  await click;
+  expect(dialog.type()).toBe("confirm");
+  expect(dialog.message()).toContain("Permanently delete your account");
+  await expect(page).toHaveURL(/\/chat$/);
+  expect(methods).toEqual(["GET"]);
+});
+
 test("shows a history failure and offers recovery", async ({ page }) => {
   await page.route("**/api/chat/history", route => route.fulfill({ status: 503, json: { detail: "Chat temporarily unavailable" } }));
   await page.goto("/chat");

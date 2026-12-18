@@ -44,8 +44,8 @@ function AiConsent() {
 export default function Privacy() {
   const { t } = useI18n();
   return (
-    <main className="min-h-screen flex justify-center p-6">
-      <article className="w-full max-w-2xl space-y-4 text-[15px] leading-relaxed">
+    <main className="min-h-screen flex justify-center [background:inherit] p-6">
+      <article className="w-full min-w-0 max-w-2xl space-y-4 text-[15px] leading-relaxed [overflow-wrap:anywhere]">
         <h1 className="font-serif-astro text-3xl">{t("privTitle")}</h1>
         <p className="text-sm text-muted">{t("privNote")}</p>
         <p className="text-sm text-muted">{LEGAL_NAME === TBD ? "Draft policy. " : ""}Operator: {LEGAL_NAME}. Grievance officer / contact: {GRIEVANCE}.</p>
@@ -91,15 +91,17 @@ export default function Privacy() {
           <li>Download everything we hold about you: Account settings → Privacy and data → “Download my data”.</li>
           <li>Ask “What do you remember about me?” to see key details saved from your current conversation. Deleting a conversation clears those notes with the messages. Birth details, saved milestones and saved palm observations remain.</li>
           <li>Use Account settings → Reading Tools → Palmistry to pause use of saved palm observations or remove the saved reading. Previous interpretations may still appear in chat history or saved forecast records.</li>
-          <li>Withdraw consent for AI processing without deleting your account: the button above, or Account settings → Privacy and data → “Withdraw AI consent”.</li>
-          <li>Delete your account: Account settings → Privacy and data → “Delete account”.</li>
+          <li>To withdraw AI consent, open Account settings → Privacy and data → “Withdraw AI consent”.</li>
+          <li><a href="/delete-account" className="underline underline-offset-4">Delete your account</a> in the Android app or request deletion by email, even if you no longer have the app.</li>
           <li>For complaints or anything else, contact the grievance officer: {GRIEVANCE}.</li>
         </ul>
 
         <h2 className="text-xl font-semibold">{t("privAdvice")}</h2>
         <p>Readings are traditional astrological interpretation, not medical, legal, financial or psychological advice.</p>
 
-        <p><a href="/login" className="underline">{t("back")}</a></p>
+        {/* The server chooses the home document by hostname, outside Next routing. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <p><a href="/" className="underline">{t("back")}</a></p>
       </article>
     </main>
   );

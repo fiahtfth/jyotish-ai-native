@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jyotish AI — Your personal Vedic astrologer</title>
+  <meta name="description" content="Your personal Vedic astrologer. Answers are computed from your own birth chart, in English and Hindi.">
+  <meta name="theme-color" content="#fffaf0">
+  <link rel="canonical" href="https://jyotish.kalkiera.in/">
+  <link rel="icon" href="/jyotish-mark.webp">
+  <link rel="preload" href="/fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/observatory-dawn.webp" as="image">
+  <style>
+    @font-face {
+      font-family: "Instrument Serif";
+      src: url("/fonts/instrument-serif-latin.woff2") format("woff2");
+      font-display: swap;
+    }
+    :root {
+      --paper: #fffaf0;
+      --ink: #18372c;
+      --gold: #ffba58;
+      --rule: #dcd1b9;
+      --title: "Instrument Serif", Georgia, serif;
+    }
+    * { box-sizing: border-box }
+    body, h1, h2, h3, p { margin: 0 }
+    body { background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif }
+    .wrap { width: min(86%, 76rem); margin-inline: auto }
+    a { color: inherit; text-underline-offset: .25em }
+    a:focus-visible { outline: 3px solid currentColor; outline-offset: 5px }
+    header .wrap, .brand, nav, .download, footer .wrap, footer div div {
+      display: flex;
+      align-items: center;
+    }
+    header .wrap, footer .wrap { justify-content: space-between; gap: 1rem; flex-wrap: wrap }
+    header .wrap { padding-block: 1rem }
+    .brand { gap: .7rem; font: 2rem/1 var(--title) }
+    .brand img { border-radius: .75rem; width: 2.7rem; height: 2.7rem }
+    nav { gap: 2.1rem; font-size: .93rem; font-weight: 550 }
+    nav a, .download { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none }
+    nav a:hover { text-decoration: underline }
+    nav a:last-child { gap: .55rem; padding: .6rem 1.25rem; border: 1px solid #426150; border-radius: 2rem }
+    .hero {
+      color: var(--paper);
+      background: linear-gradient(90deg, #0b231ddb, #0b231d66 44%, transparent 68%),
+                  #0d241c url("/observatory-dawn.webp") 70% 48% / cover no-repeat;
+      background-color: #0d241c;
+    }
+    .hero .wrap { padding-block: clamp(3.25rem, 5.5vw, 6rem) }
+    .greeting { display: flex; gap: .8rem; align-items: center; color: #ffd491; font-size: .78rem; letter-spacing: .22em; text-transform: uppercase; font-weight: 600 }
+    .greeting::after { content: ""; height: 1px; width: 4rem; background: #e8bd7599 }
+    h1 { margin: 1rem 0 1.3rem; font: clamp(4rem, 7.3vw, 7.35rem)/.98 var(--title); letter-spacing: -.025em }
+    h1 span { color: var(--gold); display: block }
+    .intro { max-width: 26rem; font-size: clamp(1rem, 1.4vw, 1.17rem); color: #f0ede3; text-wrap: pretty }
+    .download {
+      margin-block: 1.9rem 1rem; padding: .9rem 1.45rem; gap: .8rem; color: #35210d;
+      font-weight: 660; background: var(--gold); border-radius: 2rem; font-size: 1.04rem;
+    }
+    .download svg { flex: none }
+    .download:hover { background: #ffd082 }
+    .download:focus-visible { outline-color: white }
+    .limited { color: #e7e6d9; font-size: .88rem; max-width: 26rem; text-wrap: pretty }
+    .limited strong { color: #ffd494; font-weight: 650 }
+    .topics { padding-block: clamp(2.5rem, 4vw, 4.5rem); text-align: center }
+    h2, h3 { font-family: var(--title); line-height: 1.12; font-weight: 400 }
+    h2 { display: flex; justify-content: center; gap: 1.15rem; align-items: center; font-size: clamp(2.3rem, 4vw, 3.5rem) }
+    h2::before, h2::after { content: ""; width: min(10vw, 6.5rem); height: 1px; background: var(--rule) }
+    .readings { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); margin-top: 2.4rem }
+    .reading { padding-inline: 1.1rem }
+    .reading + .reading { border-left: 1px solid var(--rule) }
+    .reading svg { width: 3.25rem; height: 3.25rem; color: #9a5f1d; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round }
+    h3 { font-size: 2rem; margin: .4rem auto .5rem }
+    .reading p { max-width: 19rem; margin: auto; color: #495e53; text-wrap: balance }
+    footer { border-top: 1px solid var(--rule); font-size: .84rem; color: #48584f }
+    footer .wrap { padding-block: 1.3rem }
+    footer div div { gap: 1.4rem; flex-wrap: wrap }
+    footer a { padding-block: .7rem }
+    @media (min-width: 105rem) {
+      .hero { display: grid; align-items: center; min-height: 41vw; background-position: center }
+    }
+    @media (max-width: 58rem) {
+      .wrap { width: 90% }
+      .intro, .limited { max-width: 47% }
+      .readings { margin-top: 2rem }
+      .reading { padding-inline: .85rem }
+    }
+    @media (max-width: 44rem) {
+      header .wrap { padding-block: .75rem }
+      .brand { font-size: 1.65rem; gap: .5rem }
+      .brand img { width: 2.25rem; height: 2.25rem; border-radius: .6rem }
+      nav a:first-child { display: none }
+      nav a:last-child { padding: .5rem .85rem; font-size: .85rem; gap: .3rem }
+      .hero {
+        background: linear-gradient(#0d211a 1%, #0d211a00 40%) center bottom / 100% 74vw no-repeat,
+                    url("/observatory-dawn.webp") 92% bottom / auto 74vw no-repeat, #0d211a;
+        text-align: center;
+      }
+      .hero .wrap { padding-block: 2.4rem 69vw }
+      .greeting { justify-content: center; font-size: .71rem }
+      .greeting::before { content: ""; height: 1px; width: 2rem; background: #e8bd7599 }
+      .greeting::after { width: 2rem }
+      h1 { font-size: clamp(3.3rem, 13.9vw, 5rem); margin: 1rem auto }
+      .intro, .limited { max-width: 22rem; margin-inline: auto; text-wrap: balance }
+      .download { margin-block: 1.5rem .85rem; font-size: .97rem; padding-inline: 1.15rem }
+      .limited { font-size: .84rem }
+      .topics { padding-block: 2.1rem 1rem }
+      .readings { grid-template-columns: 1fr; margin-top: .8rem }
+      .reading { display: grid; align-items: center; grid-template-columns: 3.5rem 1fr; text-align: left; gap: .35rem 1.05rem; padding: 1.35rem .25rem }
+      .reading + .reading { border: none; border-top: 1px solid var(--rule) }
+      .reading svg { grid-row: span 2; justify-self: center; width: 2.9rem; height: 2.9rem }
+      h3 { margin: 0; font-size: 1.85rem }
+      .reading p { margin: 0; font-size: .95rem; text-wrap: pretty }
+      footer .wrap { gap: .4rem }
+      footer div div { gap: .3rem 1.1rem }
+    }
+    @media (max-width: 23rem) {
+      h2 { font-size: 2.15rem; gap: .75rem }
+      h2::before, h2::after { width: 1.25rem }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand"><img src="/jyotish-mark.webp" width="44" height="44" alt="">Jyotish AI</div>
+      <nav aria-label="Main">
+        <a href="#questions">What you can ask</a>
+        <a href="#android">Android app <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v11M3 8l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap">
+        <p class="greeting">
+          <svg width="27" height="27" viewBox="0 0 32 32" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <circle cx="16" cy="16" r="7"/><circle cx="16" cy="16" r="12" stroke-dasharray="1 3.7124"/>
+            <path d="M16 1v5m0 20v5M1 16h5m20 0h5M5 5l4 4m14 14 4 4M5 27l4-4M23 9l4-4"/>
+          </svg> Namaste
+        </p>
+        <h1 id="headline">Your personal <span>Vedic astrologer.</span></h1>
+        <p class="intro">Answers are computed from your own birth chart, in English and Hindi.</p>
+        <a class="download" id="android" href="https://play.google.com/store/apps/details?id=com.jyotishai.chat" aria-describedby="testing">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg>
+          Download on Google Play
+        </a>
+        <p class="limited" id="testing"><strong>Closed testing.</strong> Only invited testers who’ve opted in can download the app. Use the same Google account on Google Play.</p>
+      </div>
+    </section>
+    <section class="wrap topics" id="questions" aria-labelledby="topics">
+      <h2 id="topics">What you can ask</h2>
+      <div class="readings">
+        <div class="reading">
+          <svg viewBox="0 0 56 56" aria-hidden="true">
+            <rect x="6" y="6" width="44" height="44" rx="3"/>
+            <path d="M7 7l42 42M7 49 49 7M6 28 28 6l22 22-22 22Z"/>
+            <circle cx="28" cy="17" r="2"/><circle cx="17" cy="28" r="2"/>
+          </svg>
+          <h3>Birth chart</h3>
+          <p>What does this year look like?</p>
+        </div>
+        <div class="reading">
+          <svg viewBox="0 0 56 56" aria-hidden="true">
+            <path d="M19 51c0-7-6-10-8-16L5 24c-1-4 3-6 6-3l7 8V11a3 3 0 0 1 6 0v13V6a3.2 3.2 0 0 1 6.4 0v18V9a3.1 3.1 0 0 1 6.2 0v17-10a3 3 0 0 1 6 0v17c0 9-6 10-6 18Z"/>
+            <path d="M18 29q11 4 9 15m9-14q-6-2-12 0m11 8-9-4M47 5v8m-4-4h8"/>
+          </svg>
+          <h3>Palmistry</h3>
+          <p>What does my palm say about my career?</p>
+        </div>
+        <div class="reading">
+          <svg viewBox="0 0 56 56" aria-hidden="true">
+            <rect x="6" y="6" width="44" height="44" rx="3"/>
+            <path d="M21 6v44M35 6v44M6 21h44M6 35h44M15 17v-7l-5 5h7m14 9h-6v4h3a2 2 0 0 1 0 4h-3M44 39q-4 1-4 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0"/>
+            <circle cx="42.5" cy="13.5" r="1"/><circle cx="13.5" cy="42.5" r="1"/>
+          </svg>
+          <h3>Numerology</h3>
+          <p>What is my Mulank?</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <p>AI replies and astrological interpretations can be inaccurate.</p>
+      <div>
+        <a href="/privacy">Privacy policy</a>
+        <a href="/terms">Terms and conditions</a>
+        <a href="/delete-account">Delete account</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

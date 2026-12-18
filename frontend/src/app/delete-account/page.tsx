@@ -1,9 +1,12 @@
 "use client";
-// Public account-deletion page. Linked from the Play Store / PhonePe Appstore
-// listing so users (and reviewers) can request deletion without hunting for it.
+import Image from "next/image";
 import { useEffect, useState } from "react";
 import { api, clearToken, errMsg, token, type Me } from "@/lib/api";
 
+const retention = process.env.NEXT_PUBLIC_RETENTION_PERIOD || "30 days";
+
+// Keep both paths in the static HTML. A reviewer or former tester may have
+// neither a session nor access to the closed Play track.
 export default function DeleteAccount() {
   const [me, setMe] = useState<Me | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,63 +33,71 @@ export default function DeleteAccount() {
   }
 
   return (
-    <main className="min-h-screen flex justify-center p-6">
-      <article className="w-full max-w-2xl space-y-4 text-[15px] leading-relaxed">
-        <h1 className="font-serif-astro text-3xl">Delete your account</h1>
+    <main className="min-h-screen [background:inherit] px-5 py-8 sm:py-12">
+      <article className="mx-auto max-w-2xl space-y-6 text-[15px] leading-relaxed">
+        <header className="space-y-4">
+          <div className="flex items-center gap-3 font-serif-astro text-2xl">
+            <Image src="/jyotish-mark.webp" alt="" width={36} height={36} unoptimized />
+            Jyotish AI
+          </div>
+          <h1 className="font-serif-astro text-4xl sm:text-5xl">Delete your account</h1>
+        </header>
 
         {done ? (
-          <>
-            <p>Your account has been deleted. Your birth details, conversations and credit records have been removed.</p>
-            <p className="text-sm text-muted">Backups and logs are kept for a limited period (30 days) and then erased. You can close this page.</p>
-          </>
+          <p role="status">Your Jyotish AI account has been deleted. You can close this page.</p>
         ) : (
           <>
-            <p>
-              Deleting your account removes your account, birth details, conversations and credit records right away.
-              Backups and logs are kept for a limited period (30 days) after deletion, then erased.
-            </p>
-
-            {me ? (
-              <div className="border border-bord rounded-lg p-4 space-y-3">
-                <p>You are signed in as <strong>{me.email}</strong>.</p>
-                <button
-                  type="button"
-                  onClick={doDelete}
-                  disabled={busy}
-                  className="bg-red-600 text-white rounded-lg px-4 py-2 disabled:opacity-50"
-                >
+            <p>You can delete your Jyotish AI account in the app or by email. Deletion is permanent.</p>
+            {me && (
+              <section className="space-y-3 rounded-2xl border border-bord bg-card p-5">
+                <h2 className="text-xl font-semibold">Delete this account</h2>
+                <p>You are signed in as <strong className="[overflow-wrap:anywhere]">{me.email}</strong>.</p>
+                <button type="button" onClick={doDelete} disabled={busy}
+                  className="rounded-lg bg-red-700 px-4 py-2 text-white disabled:opacity-50">
                   {busy ? "Deleting…" : "Permanently delete my account"}
                 </button>
-                {err && <p className="text-red-500 text-sm">{err}</p>}
-              </div>
-            ) : (
-              <div className="border border-bord rounded-lg p-4 space-y-3">
-                <p>To delete your account, sign in first — deletion is self-service and immediate:</p>
-                <ol className="list-decimal pl-6 space-y-1">
-                  <li><a href="/login" className="underline">Sign in</a> with the email you registered with.</li>
-                  <li>Return to this page, or in the app open the account settings (top right) → Privacy and data → <em>Delete account</em>.</li>
-                </ol>
-              </div>
+                {err && <p role="alert" className="text-sm">{err}</p>}
+              </section>
             )}
 
-            <h2 className="text-xl font-semibold">Deleting without signing in</h2>
-            <p>
-              If you can no longer sign in, email <a href="mailto:cotkaks@gmail.com" className="underline">cotkaks@gmail.com</a> from
-              the address you registered with, with the subject <em>Delete my account</em>. We will delete the account and confirm.
-            </p>
+            <section className="space-y-3 rounded-2xl border border-bord bg-card p-5">
+              <h2 className="text-xl font-semibold">Request deletion by email</h2>
+              <p>
+                From the email address you used to register, write to{" "}
+                <a className="inline-block max-w-full font-semibold text-accent underline underline-offset-4 [overflow-wrap:anywhere]"
+                  href="mailto:cotkaks@gmail.com?subject=Delete%20my%20account">cotkaks@gmail.com</a>{" "}
+                with the subject <strong>Delete my account</strong>.
+              </p>
+              <p>You can use this option without the app or a password. We’ll confirm by email once your account is deleted.</p>
+              <p className="text-sm text-muted">Never include your password or recovery code.</p>
+            </section>
 
-            <h2 className="text-xl font-semibold">What is deleted</h2>
-            <ul className="list-disc pl-6 space-y-1">
-              <li>Your sign-in details (email, display name, password hash)</li>
-              <li>All birth profiles you saved</li>
-              <li>All conversations and anything the chat remembered from them</li>
-              <li>Your credit balance and personal credit history, including unused purchased credits</li>
-            </ul>
+            <section className="space-y-3">
+              <h2 className="text-xl font-semibold">Delete in the Android app</h2>
+              <ol className="list-decimal space-y-2 pl-5">
+                <li>Open Jyotish AI. In chat, tap your initial at the top right to open <strong>Account settings</strong>.</li>
+                <li>Expand <strong>Privacy and data</strong> and tap <strong>Delete account</strong>.</li>
+                <li>Confirm permanent deletion. This removes your account immediately.</li>
+              </ol>
+            </section>
           </>
         )}
+        <section className="space-y-3 border-t border-bord pt-5">
+          <h2 className="text-xl font-semibold">What happens to your data</h2>
+          <p>Deletion removes your sign-in details, birth profiles, saved palm readings, conversations, chat memory,
+            credit balance and personal credit history. You lose any unused purchased credits. Deleting your account
+            does not request a Google Play refund.</p>
+          <p>Backups and logs are kept for {retention} after deletion, then erased. We retain limited payment records
+            without the account link for reconciliation and to prevent duplicate claims. See the{" "}
+            <a className="underline underline-offset-4" href="/privacy">privacy policy</a> for details.</p>
+        </section>
 
-        <p>Limited payment records remain without the account link for reconciliation and duplicate payment prevention. Account deletion does not request a Google Play refund.</p>
-        <p><a href="/login" className="underline">Back</a> · <a href="/privacy" className="underline">Privacy policy</a></p>
+        <nav aria-label="Account help" className="flex flex-wrap gap-x-6 gap-y-2 border-t border-bord pt-4 text-sm">
+          {/* The server chooses the home document by hostname, outside Next routing. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a className="underline underline-offset-4" href="/">Back</a>
+          <a className="underline underline-offset-4" href="/forgot">Forgot password?</a>
+        </nav>
       </article>
     </main>
   );

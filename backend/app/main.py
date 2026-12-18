@@ -1639,7 +1639,12 @@ _FRONTEND_DIR = os.environ.get(
 
 if os.path.isdir(_FRONTEND_DIR):
     @app.get("/{full_path:path}", include_in_schema=False)
-    def spa(full_path: str):
+    def spa(full_path: str, request: Request):
+        # Only the custom site's home page is promotional. The Android WebView
+        # still starts at the Render root, and both hosts keep the web app.
+        if request.url.hostname == "jyotish.kalkiera.in" and full_path.rstrip("/") in {"", "index", "index.html"}:
+            return FileResponse(os.path.join(os.path.dirname(__file__), "landing.html"),
+                                headers={"Cache-Control": "no-store", "Vary": "Host"})
         if full_path.startswith("api/"):
             return Response(status_code=404)
         # Old bookmarks and cached links should resume the consultation.
