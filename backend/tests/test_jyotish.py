@@ -787,7 +787,7 @@ def outbox(monkeypatch):
 
 def _token_from(mail, path):
     import re
-    m = re.search(rf"/{path}\?token=([\w-]+)", mail[2])
+    m = re.search(rf"/{path}#token=([\w-]+)", mail[2])
     assert m, mail
     return m.group(1)
 
@@ -832,6 +832,71 @@ def test_login_and_chat_not_blocked_by_unverified_email():
     assert client.get("/api/chat/history", headers=h).status_code == 200
 
 
+def test_recovery_without_email(monkeypatch):
+    from app import mailer
+    from app.db import AuthToken, SessionLocal
+    monkeypatch.setattr(mailer.settings, "SMTP_HOST", "")
+    email, h = _register()
+    for addr in (email, "unknown@test.dev"):
+        assert client.post("/api/auth/forgot", json={"email": addr}).status_code == 503
+    path = "/api/auth/recovery-code"
+    assert client.post(path, json={"password": "password123"}).status_code == 401
+    assert client.post(path, headers=h, json={"password": "other-pass"}).status_code == 403
+    result = client.post(path, headers=h, json={"password": "password123"})
+    assert result.headers["cache-control"] == "no-store"
+    code = result.json()["code"]
+    assert len(code.split("-")) == 8
+    with SessionLocal() as db:
+        entry = db.query(AuthToken).filter_by(purpose="recovery").order_by(AuthToken.id.desc()).first()
+        assert entry.token_hash != code.lower().replace("-", "")
+    data = dict(email=email.upper(), code=code.lower().replace("-", " "), password="changed-pass")
+    assert client.post("/api/auth/reset", json={"token": code, "password": "other-pass"}).status_code == 400
+    assert client.post("/api/auth/recover", json={**data, "password": "short"}).status_code == 422
+    bad = client.post("/api/auth/recover", json={**data, "email": "another@test.dev"})
+    assert bad.status_code == 400
+    assert client.post("/api/auth/recover", json=data).status_code == 200
+    assert client.get("/api/auth/me", headers=h).status_code == 401
+    assert client.post("/api/auth/recover", json=data).json() == bad.json()
+    assert client.post("/api/auth/login", json={"email": email, "password": "password123"}).status_code == 401
+    login = client.post("/api/auth/login", json={"email": email, "password": data["password"]})
+    new = {"authorization": "Bearer " + login.json()["access_token"]}
+    assert client.get("/api/auth/me", headers=new).json()["email_verified"] is False
+
+
+@pytest.mark.parametrize("method", ["reset", "recover"])
+def test_recovery_replaces_old_codes_and_revokes_other_method(outbox, method):
+    email, h = _register()
+    def issue():
+        return client.post("/api/auth/recovery-code", headers=h, json={"password": "password123"}).json()["code"]
+    old, code = issue(), issue()
+    payload = dict(email=email, code=code, password="new-password")
+    assert client.post("/api/auth/recover", json={**payload, "code": old}).status_code == 400
+    client.post("/api/auth/forgot", json={"email": email})
+    calls = {"reset": {"token": _token_from(outbox[-1], "reset"), "password": "new-password"},
+             "recover": payload}
+    assert client.post("/api/auth/" + method, json=calls.pop(method)).status_code == 200
+    other, data = calls.popitem()
+    assert client.post("/api/auth/" + other, json=data).status_code == 400
+
+
+def test_recovery_expired_and_throttled():
+    from app.db import AuthToken, SessionLocal, _utcnow
+    email, h = _register()
+    path = "/api/auth/recovery-code"
+    code = client.post(path, headers=h, json={"password": "password123"}).json()["code"]
+    with SessionLocal() as db:
+        entry = db.query(AuthToken).filter_by(purpose="recovery").order_by(AuthToken.id.desc()).first()
+        entry.expires_at = _utcnow()
+        db.commit()
+    data = dict(email=email, code=code, password="changed-pass")
+    for _ in range(10):
+        assert client.post("/api/auth/recover", json=data).status_code == 400
+    assert client.post("/api/auth/recover", json=data).status_code == 429
+    for _ in range(4):
+        assert client.post(path, headers=h, json={"password": "incorrect"}).status_code == 403
+    assert client.post(path, headers=h, json={"password": "password123"}).status_code == 429
+
+
 def test_forgot_does_not_enumerate_accounts(outbox):
     email, _ = _register()
     outbox.clear()
@@ -840,13 +905,54 @@ def test_forgot_does_not_enumerate_accounts(outbox):
     assert r1.status_code == r2.status_code == 200
     assert r1.json() == r2.json() == {"ok": True}
     assert len(outbox) == 1 and outbox[0][0] == email
-    assert "/reset?token=" in outbox[0][2]
+    assert "/reset#token=" in outbox[0][2]
 
 
 def test_forgot_is_ip_throttled(outbox):
-    for _ in range(10):
-        assert client.post("/api/auth/forgot", json={"email": "x@test.dev"}).status_code == 200
+    for i in range(10):
+        assert client.post("/api/auth/forgot", json={"email": f"x{i}@test.dev"}).status_code == 200
     assert client.post("/api/auth/forgot", json={"email": "x@test.dev"}).status_code == 429
+
+
+def test_forgot_throttles_repeated_messages_even_for_unknown_addresses(outbox):
+    email, _ = _register()
+    for addr in (email, "not-registered@example.com"):
+        for i in range(4):
+            result = client.post("/api/auth/forgot", json={"email": addr.upper() if i == 3 else addr})
+            assert result.status_code == (429 if i == 3 else 200)
+
+
+def test_resend_provider_link_and_failures(monkeypatch, caplog):
+    from app import mailer
+    settings = mailer.settings
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-only-key")
+    monkeypatch.setattr(settings, "RESEND_FROM", "")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://jyotish.example.org")
+    assert not mailer.configured()
+    monkeypatch.setattr(settings, "RESEND_FROM", "onboarding@resend.dev")
+    assert not mailer.configured()
+    monkeypatch.setattr(settings, "RESEND_FROM", "Jyotish AI <support@example.org>")
+    sent = []
+    def send(url, **options):
+        assert url == "https://api.resend.com/emails"
+        assert options["headers"]["Authorization"] == "Bearer test-only-key"
+        sent.append(options["json"])
+        return mailer.httpx.Response(200, json={"id": "dummy"})
+    monkeypatch.setattr(mailer.httpx, "post", send)
+    assert client.get("/api/health").json()["features"]["email"]
+    addr, headers = _register()
+    assert client.get("/api/auth/me", headers=headers).json()["email_delivery"]
+    assert client.post("/api/auth/forgot", json={"email": addr}, headers={"host": "unknown.example.org"}).is_success
+    assert len(sent) == 2
+    assert sent[1]["from"] == settings.RESEND_FROM and sent[1]["to"] == [addr]
+    assert settings.PUBLIC_BASE_URL + "/reset#token=" in sent[1]["text"]
+    assert "unknown.example.org" not in sent[1]["text"]
+    monkeypatch.setattr(mailer.httpx, "post", lambda *a, **kw: mailer.httpx.Response(403, text="private-token"))
+    assert not mailer.send_email(addr, "subject", "private-token")
+    assert "private-token" not in caplog.text and addr not in caplog.text
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://localhost:3000")
+    assert not mailer.configured()
 
 
 def test_reset_changes_password_rotates_nonce_and_is_single_use(outbox):

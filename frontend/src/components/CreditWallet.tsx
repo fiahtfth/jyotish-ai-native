@@ -12,8 +12,8 @@ type Product = { sku: string; micros: number; price: string };
 type Intent = { account: string; intent: string; sku: string; paise: number; mode: string };
 export type WalletControl = { open: () => void };
 
-export default function CreditWallet({ ref, onChange }: {
-  ref: Ref<WalletControl>; onChange: (wallet: Wallet) => void;
+export default function CreditWallet({ ref, email, onChange }: {
+  ref: Ref<WalletControl>; email: string; onChange: (wallet: Wallet) => void;
 }) {
   const { lang } = useI18n();
   const say = (en: string, hi: string, mixed = en) => lang === "hi" ? hi : lang === "hinglish" ? mixed : en;
@@ -25,6 +25,7 @@ export default function CreditWallet({ ref, onChange }: {
   const processing = useRef(false);
   const recovery = useRef(false);
   const [refresh, setRefresh] = useState(false);
+  const [testAccount, setTestAccount] = useState(false);
 
   async function update() {
     const wallet = await bill<Wallet>("wallet");
@@ -39,7 +40,9 @@ export default function CreditWallet({ ref, onChange }: {
       const order = await bill<Order>("verify", proof);
       if (order.status === "pending") status = say("Payment pending. Google Play will confirm it.", "भुगतान की पुष्टि बाकी है।");
       else if (order.status === "review") status = say("Payment needs review. Keep your Play receipt and contact support before retrying.", "जाँच ज़रूरी है। रसीद रखें और दोबारा भुगतान से पहले सहायता लें।");
-      else if (order.granted && !order.refunded) status = say("Payment confirmed. Your balance is updated.", "भुगतान सफल है। क्रेडिट जुड़ गए हैं।", "Payment confirm ho gaya. Credits jud gaye hain.");
+      else if (order.granted && !order.refunded) status = order.mode === "test"
+        ? say("Test credits added. No money charged.", "टेस्ट क्रेडिट जुड़ गए हैं। कोई पैसा नहीं कटा।", "Test credits mil gaye. Koi paise nahi kate.")
+        : say("Payment confirmed. Your balance is updated.", "भुगतान सफल है। क्रेडिट जुड़ गए हैं।", "Payment confirm ho gaya. Credits jud gaye hain.");
     }
     if (result.purchases?.length) await update();
     if (status) setNotice(status);
@@ -74,6 +77,7 @@ export default function CreditWallet({ ref, onChange }: {
     if (processing.current) return;
     setBusy(true);
     setProducts([]);
+    setTestAccount(false);
     setNotice("");
     setRefresh(false);
     try {
@@ -91,10 +95,12 @@ export default function CreditWallet({ ref, onChange }: {
   useImperativeHandle(ref, () => ({open}));
 
   async function buy(sku: string) {
-    if (!data || processing.current || busy) return;
-    if (data.mode === "test" && !confirm(say(
-      "Licence testers only. Select a Google Play test card. Cancel if you see a real payment method.",
-      "सिर्फ़ टेस्ट कार्ड चुनें। असली भुगतान का विकल्प दिखे तो रद्द करें।"))) return;
+    if (!data || processing.current || busy || data.mode === "off") return;
+    if (data.mode === "test" && (!testAccount || !confirm(say(
+      "Continue only if Google Play shows a test purchase for " + email + ". Use a test card only. Cancel if a real card, UPI or another account appears.",
+      "Google Play पर " + email + " के लिए टेस्ट खरीद दिखे तभी आगे बढ़ें। सिर्फ़ टेस्ट कार्ड चुनें। असली कार्ड, UPI या कोई दूसरा खाता दिखे तो रद्द करें।",
+      email + " se sirf Google Play test card use karein. Real card, UPI ya doosra account dikhe toh cancel karein.")))) return;
+    setTestAccount(false);
     processing.current = true;
     setNotice("");
     setBusy(true);
@@ -102,6 +108,8 @@ export default function CreditWallet({ ref, onChange }: {
     let received = false;
     try {
       order = await bill<Intent>("intent", { sku, version: data.version });
+      if (order.mode !== data.mode || order.account !== data.account || order.sku !== sku ||
+          order.paise !== data.packs.find(pack => pack.sku === sku)?.paise) throw new Error("Checkout changed");
       const result = await playCall<Purchase>("buy", { ...order });
       if (result.cancelled) {
         await bill("abandon", {intent: order.intent, status: "cancelled"});
@@ -156,10 +164,23 @@ export default function CreditWallet({ ref, onChange }: {
         {!!products.length && <>
           <h3>{data.mode === "test" ? say("Test packs · licence testers only", "टेस्ट पैक · सिर्फ़ टेस्टर के लिए") :
             say("Buy credits", "क्रेडिट खरीदें", "Credits kharidein")}</h3>
-          <p>{say("One-time purchase through Google Play. No subscription.", "Google Play से एक बार की खरीद। कोई सदस्यता नहीं।")}</p>
+          {data.mode === "test" ?
+            <div className="rounded-xl bg-bgsoft p-3 text-sm space-y-3">
+              <p>{say("Use a Google Play test card only. Cancel if you see a real payment method or no test notice.",
+                "सिर्फ़ Google Play टेस्ट कार्ड चुनें। असली भुगतान दिखे या टेस्ट का संदेश न हो तो रद्द करें।",
+                "Sirf Google Play test card use karein. Real payment dikhe ya test ka message na ho toh cancel karein.")}</p>
+              <label className="flex gap-2 items-start">
+                <input className="mt-1 shrink-0" type="checkbox" checked={testAccount} disabled={busy}
+                  onChange={event => setTestAccount(event.target.checked)} />
+                <span className="min-w-0 break-words">{say("I installed this app from Google Play using ",
+                  "मैंने इस Google Play खाते से ऐप इंस्टॉल किया है ", "Maine is Google Play account se app install kiya hai ")}
+                  <b dir="ltr">{email}</b></span>
+              </label>
+            </div>
+            : <p>{say("One-time purchase through Google Play. No subscription.", "Google Play से एक बार की खरीद। कोई सदस्यता नहीं।")}</p>}
           {data.packs.map(pack => {
             const product = products.find(p => p.sku === pack.sku && p.micros === pack.paise * 10000);
-            return product && <button className="wallet-pack" key={pack.sku} disabled={busy} onClick={() => buy(pack.sku)}>
+            return product && <button className="wallet-pack" key={pack.sku} disabled={busy || (data.mode === "test" && !testAccount)} onClick={() => buy(pack.sku)}>
               <span><b>{pack.name} · {pack.credits + pack.bonus} {say("credits", "क्रेडिट")}</b>
                 <small>{pack.bonus > 0 && (pack.credits + " + " + pack.bonus + say(" bonus · ", " बोनस · "))}
                   {Math.floor((pack.credits + pack.bonus) / data.costs.question)} {say("chat readings", "रीडिंग")}</small></span>

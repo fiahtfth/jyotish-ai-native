@@ -1,19 +1,19 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import useEmailToken from "@/lib/useEmailToken";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 function VerifyResult() {
   const { t } = useI18n();
-  const token = useSearchParams().get("token") || "";
+  const token = useEmailToken();
   const [state, setState] = useState<"busy" | "ok" | "fail">(token ? "busy" : "fail");
 
   useEffect(() => {
     if (!token) return;
     let live = true;
-    api.verify(token).then(() => live && setState("ok")).catch(() => live && setState("fail"));
+    Promise.resolve().then(() => live && api.verify(token)).then(() => live && setState("ok")).catch(() => live && setState("fail"));
     return () => { live = false; };
   }, [token]);
 

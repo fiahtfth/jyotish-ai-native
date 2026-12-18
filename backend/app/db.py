@@ -66,12 +66,12 @@ class User(Base):
 
 
 class AuthToken(Base):
-    """Single-use emailed token (password reset / email verification).
+    """Single-use email token or offline recovery code.
     Only the SHA-256 hash of the token is stored."""
     __tablename__ = "auth_tokens"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    purpose = Column(String, nullable=False)          # reset | verify
+    purpose = Column(String, nullable=False)          # reset | verify | recovery
     token_hash = Column(String, nullable=False, unique=True)
     expires_at = Column(DateTime, nullable=False)
     used_at = Column(DateTime, nullable=True)

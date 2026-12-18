@@ -17,6 +17,8 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 os.environ.setdefault("JYOTISH_DATABASE_URL", f"sqlite:///{_TMP}/tests.db")
 os.environ.setdefault("JYOTISH_DEV_INSECURE_JWT", "true")
 os.environ.setdefault("JYOTISH_LLM_PROVIDER", "offline")
+for name in ("JYOTISH_RESEND_API_KEY", "JYOTISH_RESEND_FROM", "JYOTISH_SMTP_HOST"):
+    os.environ[name] = ""  # No external delivery for fictional accounts.
 # Keep the core regression suite independent of the developer's local chat engine.
 os.environ.setdefault("JYOTISH_ENGINE", "core")
 # Long multi-turn regression conversations predate the product quota; credits

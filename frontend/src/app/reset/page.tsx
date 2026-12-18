@@ -1,48 +1,51 @@
 "use client";
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { api, errMsg } from "@/lib/api";
+import NewPasswordFields from "@/components/NewPasswordFields";
+import useEmailToken from "@/lib/useEmailToken";
+import { api, ApiError, clearToken } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 function ResetForm() {
   const { t } = useI18n();
-  const token = useSearchParams().get("token") || "";
-  const [pw, setPw] = useState("");
-  const [pw2, setPw2] = useState("");
+  const token = useEmailToken();
   const [err, setErr] = useState("");
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
+    const data = new FormData(e.currentTarget);
+    const pw = String(data.get("newPassword"));
+    const pw2 = data.get("confirmPassword");
     setErr("");
     if (!token) { setErr(t("missingToken")); return; }
     if (pw !== pw2) { setErr(t("passwordsMismatch")); return; }
     setBusy(true);
-    try { await api.reset(token, pw); setOk(true); }
-    catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    try { await api.reset(token, pw); clearToken(); setOk(true); }
+    catch (x) { setErr(x instanceof ApiError && x.status === 400 ? t("invalidLink") : t("recoveryTryAgain")); }
+    finally { setBusy(false); }
   }
 
-  const inp = "w-full border border-bord rounded-lg px-3 py-2 bg-transparent";
   return (
-    <form onSubmit={submit} className="w-full max-w-sm bg-card border border-bord rounded-2xl p-6 shadow-sm space-y-4">
+    <form method="post" onSubmit={submit} className="w-full max-w-sm bg-card border border-bord rounded-2xl p-6 shadow-sm space-y-4">
       <h1 className="font-serif-astro text-2xl">{t("resetTitle")}</h1>
       {ok ? (
         <p className="text-sm" role="status">{t("resetDone")}</p>
+      ) : !token ? (
+        <p role="alert" className="text-sm">{t("missingToken")}</p>
       ) : (
         <>
-          <input value={pw} onChange={e => setPw(e.target.value)} type="password" required autoComplete="new-password"
-            aria-label={t("newPassword")} placeholder={t("newPassword")} className={inp} />
-          <input value={pw2} onChange={e => setPw2(e.target.value)} type="password" required autoComplete="new-password"
-            aria-label={t("confirmPassword")} placeholder={t("confirmPassword")} className={inp} />
+          <NewPasswordFields />
           {err && <div className="text-red-500 text-sm" role="alert">{err}</div>}
           <button disabled={busy} className="w-full bg-accent text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {busy ? "…" : t("setPassword")}
           </button>
         </>
       )}
-      <div className="text-center text-xs"><Link href="/login" className="underline text-muted">{t("backToSignIn")}</Link></div>
+      {(!token || err) && <Link href="/forgot" className="text-sm underline">{t("forgotLink")}</Link>}
+      <div className="text-center text-sm"><Link href="/login" className="underline text-muted">{t("backToSignIn")}</Link></div>
     </form>
   );
 }

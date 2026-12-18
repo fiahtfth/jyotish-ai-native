@@ -38,8 +38,9 @@ on local disk and every deploy/restart wipes all accounts.
 | `GEMINI_API_KEY` | if provider gemini | Set in dashboard |
 | `GROQ_API_KEY` | optional | Fallback provider |
 | `OPENROUTER_API_KEY` | optional | Free-model fallback |
-| `JYOTISH_SMTP_HOST`, `JYOTISH_SMTP_PORT`, `JYOTISH_SMTP_USER`, `JYOTISH_SMTP_PASSWORD`, `JYOTISH_SMTP_FROM` | optional | Outgoing email (e.g. password reset). Without them email features are disabled |
-| `JYOTISH_PUBLIC_BASE_URL` | with SMTP | Public site URL (e.g. `https://jyotish-ai.onrender.com`), used to build links in emails |
+| `JYOTISH_RESEND_API_KEY`, `JYOTISH_RESEND_FROM` | for Resend | Use a sending key scoped to your verified domain and a sender on that domain. Save both privately on the backend. |
+| `JYOTISH_SMTP_HOST`, `JYOTISH_SMTP_PORT`, `JYOTISH_SMTP_USER`, `JYOTISH_SMTP_PASSWORD`, `JYOTISH_SMTP_FROM` | optional | SMTP with STARTTLS is available when both Resend variables are empty. |
+| `JYOTISH_PUBLIC_BASE_URL` | optional on Render | Public HTTPS site URL used in emails. Defaults to the service's `RENDER_EXTERNAL_URL` on Render. |
 | `SENTRY_DSN` | optional | Error tracking |
 | `NODE_VERSION` | build | `22` |
 
@@ -47,8 +48,19 @@ Other tunables (defaults are fine): `JYOTISH_JWT_EXPIRE_HOURS`, `JYOTISH_*_MODEL
 `JYOTISH_LLM_TURN_DEADLINE`, `JYOTISH_LLM_MAX_CONCURRENCY`, `JYOTISH_CHAT_RATE_LIMIT`,
 `JYOTISH_FRONTEND_ORIGIN` (CORS, only if the frontend is hosted elsewhere).
 
-Note: SMTP variables and email features are documented per the planned design;
-verify the names against `backend/app` once that code lands.
+### Password recovery
+
+After configuring [Resend](https://resend.com/docs/dashboard/domains/introduction), check
+`features.email` in `/api/health`. This indicates configuration only. Test delivery with
+a controlled account using **Forgot password?** and verify that the one-hour link opens
+the correct site, works once and signs out previous sessions. Disable link tracking
+on account emails. Keep the links and keys out of support tickets and application logs.
+
+Signed-in users can generate a one-time backup under **Account settings → Privacy and data
+→ Password recovery code**. The code is shown once and is valid for 365 days.
+Creating a replacement cancels the old code. Resetting the password invalidates both
+outstanding reset links and backup codes. Without email delivery, recovery requires
+a code saved in advance.
 
 ## Free plan
 

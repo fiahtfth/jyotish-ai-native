@@ -1,5 +1,6 @@
 "use client";
 import CreditWallet, { type WalletControl } from "@/components/CreditWallet";
+import RecoveryCode from "@/components/RecoveryCode";
 import { useOfferStudy } from "@/components/OfferStudy";
 import { ReadingFeedback } from "@/components/ReadingFeedback";
 import ReadingWelcome from "@/components/ReadingWelcome";
@@ -37,6 +38,7 @@ export default function Chat() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [adding, setAdding] = useState(false);
   const [editingBirth, setEditingBirth] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
   const [numerologyOpen, setNumerologyOpen] = useState(false);
   const [reload, setReload] = useState(0);
   const [downloading, setDownloading] = useState(false);
@@ -331,7 +333,8 @@ export default function Chat() {
           {(me?.display_name || me?.email || "•")[0].toUpperCase()}
         </button>
       </header>
-      {me && <CreditWallet key={me.id} ref={wallet} onChange={w => {
+      {me && showRecovery && <RecoveryCode key={"recovery-" + me.id} onClose={() => setShowRecovery(false)} />}
+      {me && <CreditWallet key={me.id} email={me.email} ref={wallet} onChange={w => {
         if (sending.current) return;
         setCreditsRemaining(w.balance.total);
         setMe(current => current && { ...current, carryover_credits: w.balance.promo + w.balance.purchased,
@@ -432,6 +435,7 @@ export default function Chat() {
           <details className="menu-group" name="account-group">
             <summary className="menu-summary">{t("privacyData")}</summary>
             <div className="pl-3">
+              <button type="button" aria-haspopup="dialog" className={row} onClick={() => setShowRecovery(true)}>{t("recoveryTitle")}</button>
               <button onClick={downloadData} className={row}>{t("download")}</button>
               <button onClick={toggleAi} className={row}>
                 {me?.ai_processing_enabled === false ? t("aiResume") : t("aiWithdraw")}

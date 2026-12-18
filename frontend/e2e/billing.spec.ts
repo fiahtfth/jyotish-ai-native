@@ -71,6 +71,70 @@ for (const scenario of ["web","ok","wrong-price","cancel"]) {
   });
 }
 
+for (const scenario of ["test", "changed-to-live", "cancel-warning", "ineligible"]) {
+  test("Alpha checkout · " + scenario, async ({page})=>{
+    let buys = 0, intents = 0, verified = 0;
+    await page.exposeFunction("recordTestPurchase", () => { buys++; });
+    await page.addInitScript(() => Object.assign(window, {Capacitor:{
+      isNativePlatform:()=>true,
+      isPluginAvailable:(name:string)=>name==="PlayCredits",
+      nativePromise:async (_:string, method:string)=>{
+        if (method === "restore") return {purchases:[]};
+        if (method === "products") return {products:[{sku:"jyotish_100",micros:50000000,price:"₹50"}]};
+        await (window as unknown as {recordTestPurchase:()=>Promise<void>}).recordTestPurchase();
+        return {purchases:[{intent:"test-intent",token:"dummy-google-token"}]};
+      }
+    }}));
+    await page.route("**/api/billing/wallet",r=>r.fulfill({json:{
+      version:1,account:"fake",daily:50,mode:scenario==="ineligible"?"off":"test",costs,history:[],orders:[],
+      balance:{total:50+verified*100,purchased:0,free:50,promo:0,test:verified*100,paused:false},
+      packs:scenario==="ineligible"?[]:[{...pack,paise:5000}]
+    }}));
+    await page.route("**/api/billing/intent",r=>{
+      intents++;
+      return r.fulfill({json:{sku:pack.sku,account:"fake",intent:"test-intent",paise:5000,
+        mode:scenario==="changed-to-live"?"live":"test"}});
+    });
+    await page.route("**/api/billing/verify",r=>{
+      verified++;
+      return r.fulfill({json:{mode:"test",status:"completed",granted:"2026-12-17T12:00:00"}});
+    });
+    await page.route("**/api/billing/abandon",r=>r.fulfill({json:{ok:true}}));
+    await page.goto("/chat");
+    await page.getByRole("button",{name:"Account settings"}).click();
+    await page.getByText("Credits and coupons",{exact:true}).click();
+    await page.getByRole("button",{name:"View credits and activity"}).click();
+    const wallet=page.getByRole("dialog",{name:"Your credits"});
+    await expect(wallet.getByText("5 standard readings available")).toBeVisible();
+    const button=wallet.getByRole("button",{name:/Starter/});
+    if(scenario==="ineligible"){
+      await expect(button).toHaveCount(0);
+      await expect(wallet.getByRole("checkbox")).toHaveCount(0);
+      return;
+    }
+    await expect(button).toBeDisabled();
+    const check=wallet.getByRole("checkbox",{name:/fiction@example.com/});
+    await check.check();
+    page.once("dialog",async d=>{
+      expect(d.message()).toContain("test card");
+      expect(d.message()).toContain("fiction@example.com");
+      if(scenario==="cancel-warning") await d.dismiss();
+      else await d.accept();
+    });
+    await button.click();
+    if (scenario==="test") {
+      await expect(wallet.getByText("Test credits added. No money charged.")).toBeVisible();
+      await expect(wallet.getByText("15 standard readings available")).toBeVisible();
+      await expect(check).not.toBeChecked();
+    } else if (scenario==="changed-to-live") {
+      await expect(wallet.getByRole("status")).toContainText("Couldn’t confirm");
+    }
+    expect(intents).toBe(scenario==="cancel-warning"?0:1);
+    expect(buys).toBe(scenario==="test"?1:0);
+    expect(verified).toBe(buys);
+  });
+}
+
 test("billing owner unlock, review credits and publish with checkout off",async({page})=>{
   let version=0;
   let config={unit_paise:50,daily:50,welcome:0,mode:"off",costs,packs:[pack],fee_percent:15,

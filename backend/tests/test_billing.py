@@ -158,6 +158,31 @@ def test_admin_grants_pausing_coupons_and_history(env):
     assert env.get("admin/overview", 0).json()["coupons"][0]["uses"] == 1
 
 
+def test_closed_alpha_allowlist_only_verified_accounts_in_test_mode(env, monkeypatch):
+    addresses = ["fiction@example.com"] + [f"alpha{i}@example.com" for i in range(18)]
+    monkeypatch.setattr(settings, "PLAY_TESTERS", ", ".join(addresses).upper())
+    assert publish(env).is_success
+    with env.sessions() as db:
+        for addr in addresses[1:]:
+            db.add(User(email=addr, password_hash="unused", email_verified=True))
+        db.commit()
+        accounts = db.query(User).filter(User.email.in_(addresses)).all()
+        assert len(accounts) == 19
+        tokens = [{"authorization": "Bearer " + create_token(user)} for user in accounts]
+    for headers in tokens:
+        result = env.client.get("/api/billing/wallet", headers=headers).json()
+        assert result["mode"] == "test" and len(result["packs"]) == 1
+    assert env.get(index=2).json()["mode"] == "off"
+    assert env.post("intent", {"sku": "jyotish_100", "version": 1}, 2).status_code == 403
+    with env.sessions() as db:
+        db.get(User, 2).email_verified = False
+        db.commit()
+    assert not env.get().json()["packs"]
+    assert env.post("intent", {"sku": "jyotish_100", "version": 1}, 1).status_code == 403
+    monkeypatch.setattr(settings, "PLAY_MODE", "off")
+    assert all(env.client.get("/api/billing/wallet", headers=h).json()["mode"] == "off" for h in tokens)
+
+
 def test_catalogue_version_price_limits(env):
     env.price = 51
     assert publish(env).status_code == 409

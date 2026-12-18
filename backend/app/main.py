@@ -38,7 +38,7 @@ from .astro.prediction import scorecard
 from .astro.engine import BirthInput, engine, birth_fingerprint
 from .schemas import (
     MAX_PROFILES, BirthProfileIn, BirthProfileOut, ChatIn, CouponIn, CreditGiftIn, GiftPreviewIn, DegreeTableIn, TermsIn,
-    FeedbackIn, ForgotIn, LoginIn, MessageOut, PlaceSearchOut, ProfileListItem,
+    FeedbackIn, ForgotIn, LoginIn, MessageOut, PlaceSearchOut, ProfileListItem, RecoveryCodeIn, RecoverIn,
     RegisterIn, ReportIn, ResetIn, TokenIn, TokenOut, PredictionOutcomeIn, PredictionFollowupsIn, ProfilePermissionIn,
 )
 from .astro import inspection, kp, modeb, registry, transits
@@ -165,23 +165,27 @@ def _queue_link_email(background: BackgroundTasks, to: str, purpose: str, raw: s
     if purpose == "reset":
         subject = "Reset your Jyotish AI password"
         body = (f"Use this link to choose a new password (valid for 1 hour):\n\n"
-                f"{base}/reset?token={raw}\n\n"
+                f"{base}/reset#token={raw}\n\n"
                 "If you didn't ask for this, you can ignore this email.")
     else:
         subject = "Verify your Jyotish AI email"
         body = (f"Confirm your email address (link valid for 48 hours):\n\n"
-                f"{base}/verify?token={raw}\n")
+                f"{base}/verify#token={raw}\n")
     background.add_task(mailer.send_email, to, subject, body)
 
 
 @app.post("/api/auth/forgot")
 def forgot_password(body: ForgotIn, request: Request, background: BackgroundTasks,
                     db: Session = Depends(get_db)):
-    ip_key = "ip:" + _client_ip(request)
+    if not mailer.configured():
+        raise HTTPException(503, "Email recovery is unavailable. Use your saved recovery code.")
+    ip_key = "forgot:" + _client_ip(request)
     _throttle_check(ip_key)
     _throttle_record(ip_key)
-    if not settings.SMTP_HOST:
-        return {"ok": True}
+    # Apply the same per-address limit for existing and unknown accounts.
+    address_key = "forgot-email:" + hashlib.sha256(body.email.lower().encode()).hexdigest()
+    _throttle_check(address_key, limit=3)
+    _throttle_record(address_key)
     u = db.query(User).filter(User.email == body.email.lower()).first()
     if u:
         raw = issue_auth_token(db, u, "reset")
@@ -190,15 +194,50 @@ def forgot_password(body: ForgotIn, request: Request, background: BackgroundTask
     return {"ok": True}
 
 
+@app.post("/api/auth/recovery-code")
+def create_recovery_code(body: RecoveryCodeIn, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    key = f"recovery-code:{user.id}"
+    _throttle_check(key, limit=5)
+    _throttle_record(key)
+    nonce = user.token_nonce
+    db.refresh(user, with_for_update=True)
+    if nonce != user.token_nonce or not verify_password(body.password, user.password_hash):
+        raise HTTPException(403, "Incorrect current password")
+    raw = issue_auth_token(db, user, "recovery")
+    db.commit()
+    return {"code": "-".join(raw[i:i+4].upper() for i in range(0, len(raw), 4))}
+
+
+def _change_password(db: Session, u: User, password: str):
+    u.password_hash = hash_password(password)
+    u.token_nonce = new_token_nonce()
+    # A previous email link or saved code must not undo a password change.
+    db.query(AuthToken).filter(
+        AuthToken.user_id == u.id, AuthToken.purpose.in_(("reset", "recovery")),
+        AuthToken.used_at.is_(None)).update({"used_at": _now()}, synchronize_session=False)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/auth/recover")
+def redeem_recovery_code(body: RecoverIn, request: Request, db: Session = Depends(get_db)):
+    key = "recover:" + _client_ip(request)
+    _throttle_check(key)
+    _throttle_record(key)
+    code = "".join(body.code.split()).replace("-", "").lower()
+    u = consume_auth_token(db, code, "recovery", email=body.email)
+    if u is None:
+        raise HTTPException(400, "Invalid or expired recovery code")
+    return _change_password(db, u, body.password)
+
+
 @app.post("/api/auth/reset")
 def reset_password(body: ResetIn, db: Session = Depends(get_db)):
     u = consume_auth_token(db, body.token, "reset")
     if u is None:
         raise HTTPException(400, "invalid or expired link")
-    u.password_hash = hash_password(body.password)
-    u.token_nonce = new_token_nonce()      # logs out every existing session
-    db.commit()
-    return {"ok": True}
+    return _change_password(db, u, body.password)
 
 
 @app.post("/api/auth/verify")
@@ -268,7 +307,7 @@ def me(user: User = Depends(current_user)):
             "ai_terms_required": user.terms_version != TERMS_VERSION,
             "terms_version": user.terms_version,
             "email_verified": bool(user.email_verified),
-            "email_delivery": bool(settings.SMTP_HOST),
+            "email_delivery": mailer.configured(),
             "age_confirmed": bool(user.age_confirmed_at),
             "ai_processing_enabled": user.ai_withdrawn_at is None}
 
@@ -1371,7 +1410,7 @@ def _is_admin(user: User) -> bool:
         return False
     # with email delivery configured, an admin address must be verified so that
     # nobody can claim it by registering it first
-    return bool(user.email_verified) or not settings.SMTP_HOST
+    return bool(user.email_verified) or not mailer.configured()
 
 
 def require_admin(user: User = Depends(current_user)) -> User:
@@ -1576,7 +1615,7 @@ def health():
               "engine": settings.ENGINE, "books_ready": getattr(app.state, "books_ready", False),
               "numerology_books_ready": getattr(app.state, "numerology_books_ready", False),
               "features": {"kp": settings.KP_ENABLED,
-                           "email": bool(settings.SMTP_HOST),
+                           "email": mailer.configured(),
                            "palmistry": palm_controls.capture_available()}}
     if revision := os.environ.get("RENDER_GIT_COMMIT"):
         status["revision"] = revision

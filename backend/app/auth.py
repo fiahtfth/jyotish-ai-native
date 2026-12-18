@@ -50,9 +50,10 @@ def current_user(creds: HTTPAuthorizationCredentials = Depends(bearer),
     return user
 
 
-# ---------------------------------------------------------- emailed tokens
+# ---------------------------------------------------------- single-use tokens
 
-TOKEN_TTL = {"reset": timedelta(hours=1), "verify": timedelta(hours=48)}
+TOKEN_TTL = {"reset": timedelta(hours=1), "verify": timedelta(hours=48),
+             "recovery": timedelta(days=365)}
 
 
 def _hash_token(raw: str) -> str:
@@ -62,18 +63,19 @@ def _hash_token(raw: str) -> str:
 def issue_auth_token(db: Session, user: User, purpose: str) -> str:
     """Create a single-use token (only its hash is stored); older unused tokens
     of the same purpose are revoked. Caller commits."""
+    # Serialize issuance with password changes on this account.
+    db.query(User.id).filter_by(id=user.id).with_for_update().one()
     now = _utcnow()
-    for old in db.query(AuthToken).filter(
+    db.query(AuthToken).filter(
             AuthToken.user_id == user.id, AuthToken.purpose == purpose,
-            AuthToken.used_at.is_(None)).all():
-        old.used_at = now
-    raw = secrets.token_urlsafe(32)
+            AuthToken.used_at.is_(None)).update({"used_at": now}, synchronize_session=False)
+    raw = secrets.token_hex(16) if purpose == "recovery" else secrets.token_urlsafe(32)
     db.add(AuthToken(user_id=user.id, purpose=purpose, token_hash=_hash_token(raw),
                      expires_at=now + TOKEN_TTL[purpose]))
     return raw
 
 
-def consume_auth_token(db: Session, raw: str, purpose: str) -> User | None:
+def consume_auth_token(db: Session, raw: str, purpose: str, *, email: str | None = None) -> User | None:
     """Validate and burn a token. Returns its user, or None if unknown, wrong
     purpose, expired or already used. The burn is an atomic conditional UPDATE,
     so a token can't be redeemed twice by concurrent requests. Caller commits."""
@@ -82,9 +84,13 @@ def consume_auth_token(db: Session, raw: str, purpose: str) -> User | None:
                                      AuthToken.purpose == purpose).first()
     if rec is None or rec.used_at is not None or rec.expires_at < now:
         return None
+    user = db.query(User).filter_by(id=rec.user_id).with_for_update().first()
+    if not user or (email is not None and user.email != email.lower()):
+        return None
+    now = _utcnow()
     burned = db.query(AuthToken).filter(
-        AuthToken.id == rec.id, AuthToken.used_at.is_(None)
+        AuthToken.id == rec.id, AuthToken.used_at.is_(None), AuthToken.expires_at > now
     ).update({"used_at": now}, synchronize_session=False)
     if burned != 1:
         return None
-    return db.get(User, rec.user_id)
+    return user

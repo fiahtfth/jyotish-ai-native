@@ -20,10 +20,7 @@ export default function Login() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const [canReset, setCanReset] = useState<boolean | null>(null);
-
   useEffect(() => { if (token()) router.replace("/chat"); }, [router]);
-  useEffect(() => { api.health().then(h => setCanReset(h.features?.email !== false)).catch(() => {}); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -79,7 +76,7 @@ export default function Login() {
             {busy ? "…" : mode === "login" ? t("signIn") : t("createAccount")}
           </button>
           {mode === "login" && (
-            <div className="text-center text-xs text-muted">{canReset === false ? <p>{t("recoveryUnavailable")} <Link className="underline" href="/privacy">{t("privacy")}</Link></p> : <Link href="/forgot" className="underline">{t("forgotLink")}</Link>}</div>
+            <div className="text-center text-sm"><Link href="/forgot" className="inline-block py-2 font-medium underline underline-offset-4">{t("forgotLink")}</Link></div>
           )}
         </form>
         <div className="text-center text-xs text-muted mt-6">

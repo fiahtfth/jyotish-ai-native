@@ -1,8 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "path";
+import { tmpdir } from "os";
+import { randomUUID } from "crypto";
 
 const root = path.resolve(__dirname, "..");
 const port = Number(process.env.E2E_PORT || 8001);
+const database = path.join(tmpdir(), "jyotish_e2e_" + randomUUID() + ".db");
 const py = process.env.E2E_PYTHON || path.join(root, "backend/.venv/bin/python");
 
 export default defineConfig({
@@ -21,15 +24,17 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // Fresh DB on every run; serves the already-built frontend/out.
-    command: `rm -f /tmp/jyotish_e2e.db && ${py} -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
+    command: `trap 'rm -f "${database}"' EXIT; ${py} -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
     cwd: path.join(root, "backend"),
     url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false,
     timeout: 60_000,
     env: {
       JYOTISH_FRONTEND_DIR: path.join(root, "frontend/out"),
-      JYOTISH_DATABASE_URL: "sqlite:////tmp/jyotish_e2e.db",
+      JYOTISH_DATABASE_URL: "sqlite:///" + database,
       JYOTISH_LLM_PROVIDER: "offline",
+      JYOTISH_RESEND_API_KEY: "", JYOTISH_RESEND_FROM: "", JYOTISH_SMTP_HOST: "",
       JYOTISH_KP_ENABLED: "true",
       JYOTISH_JWT_SECRET: "e2e-test-secret-0123456789-abcdefghijkl",
     },

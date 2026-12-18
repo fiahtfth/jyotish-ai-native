@@ -102,14 +102,16 @@ class Settings:
     # Max computed charts kept in the in-process LRU cache
     CHART_CACHE_SIZE: int = int(os.environ.get("JYOTISH_CHART_CACHE_SIZE", "256"))
 
-    # Email (password reset / verification). With no SMTP host the mailer only
-    # logs (dev mode). PUBLIC_BASE_URL is used to build links in emails.
+    # Password reset / verification. Prefer HTTPS for Render's free instance.
+    RESEND_API_KEY: str = os.getenv("JYOTISH_RESEND_API_KEY", "").strip()
+    RESEND_FROM: str = os.getenv("JYOTISH_RESEND_FROM", "").strip()
     SMTP_HOST: str = os.environ.get("JYOTISH_SMTP_HOST", "")
     SMTP_PORT: int = int(os.environ.get("JYOTISH_SMTP_PORT", "587"))
     SMTP_USER: str = os.environ.get("JYOTISH_SMTP_USER", "")
     SMTP_PASSWORD: str = os.environ.get("JYOTISH_SMTP_PASSWORD", "")
     SMTP_FROM: str = os.environ.get("JYOTISH_SMTP_FROM", "Jyotish AI <noreply@localhost>")
-    PUBLIC_BASE_URL: str = os.environ.get("JYOTISH_PUBLIC_BASE_URL", "http://localhost:3000").rstrip("/")
+    PUBLIC_BASE_URL: str = (os.getenv("JYOTISH_PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL")
+                            or "http://localhost:3000").rstrip("/")
 
     # Owner accounts (comma-separated emails) allowed to read /api/admin/*
     ADMIN_EMAILS: frozenset = frozenset(

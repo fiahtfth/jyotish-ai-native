@@ -25,6 +25,15 @@ class ForgotIn(BaseModel):
     email: EmailStr
 
 
+class RecoveryCodeIn(BaseModel):
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
+class RecoverIn(ForgotIn):
+    code: str = Field(min_length=1, max_length=64, repr=False)
+    password: str = Field(min_length=8, max_length=1024, repr=False)
+
+
 class ResetIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=8)

@@ -319,6 +319,10 @@ export const api = {
   calibration: () => req("/api/calibration"),
   forgot: (email: string) =>
     req("/api/auth/forgot", { method: "POST", body: JSON.stringify({ email }) }),
+  createRecoveryCode: (password: string) =>
+    req<{code: string}>("/api/auth/recovery-code", { method: "POST", body: JSON.stringify({ password }) }),
+  recover: (email: string, code: string, password: string) =>
+    req("/api/auth/recover", { method: "POST", body: JSON.stringify({ email, code, password }) }),
   reset: (token: string, password: string) =>
     req("/api/auth/reset", { method: "POST", body: JSON.stringify({ token, password }) }),
   verify: (token: string) =>
