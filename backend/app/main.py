@@ -23,7 +23,7 @@ from .auth import (
     verify_password,
 )
 from . import reply_language
-from .chat import memory, orchestrator, safety, services, quality, palm_controls, number_requests
+from .chat import memory, orchestrator, safety, services, quality, palm_controls, number_requests, reading_intent
 from .llm import providers
 from .config import settings
 from . import billing
@@ -958,6 +958,8 @@ def _prepare_turn(db, conv, profile, body):
     free = ((request.free and not detailed) or palm_controls.is_capture_request(body.text)
             or orchestrator.is_prediction_followup_reply(conv, request.safe_text)
             or orchestrator.timing_followup(conv, profile, request.safe_text)
+            or (request.route == "ordinary" and not services.pending(conv).get("service")
+                and reading_intent.free_followup(conv, profile, request.safe_text))
             or services.free_clue_reaction(conv, profile, body.text)
             or services.free_command(body.text) or memory.is_recall(body.text)
             or safety.private_reply(body.text, minor=orchestrator.is_minor(profile))

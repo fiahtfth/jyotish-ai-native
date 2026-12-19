@@ -347,6 +347,56 @@ def prompt_context(analysis: dict, *, focus=()) -> str:
         + json.dumps([{"method": p["method"], "scope": p.get("scope", "background"), "excerpt": p["text"]} for p in passages], ensure_ascii=False), passages
     )
 
+# Short lookup anchors in the indexed edition of Light on Life. Interpretive
+# summaries only, never import the book's case histories or claims of certainty.
+_READING_NOTES = {
+    "strengths": (292, "career being an external indication", "Explore responsibilities in work through the tenth house."),
+    "personality": (297, "four first-house indications", "Use the first house to discuss outward behaviour."),
+    "studies": (160, "fourth house represents that education", "Consider learning at home alongside formal study."),
+    "relationship": (292, "marriage being one external indication", "Consider partnership through the seventh house."),
+    "past_life": (176, "condition of previous karmas", "Read the fifth house as inherited tendencies in this tradition, never a historical identity."),
+    "agency": (51, "effects of their past actions", "Leave room for present choices. Do not imply guilt or inevitability."),
+    "father": (168, "ninth house represents the father", "One tradition reads the father through the ninth house. Other conventions exist."),
+    "mother": (176, "moon (the mother, emotions)", "The Moon is a traditional symbol of the mother and nurture."),
+    "younger": (176, "mars (younger siblings", "Consider Mars for younger siblings."),
+    "elder": (177, "jupiter (elder siblings", "Consider Jupiter for older siblings."),
+    "child": (176, "fifth house rule children", "Consider Jupiter alongside the fifth house for children."),
+    "mother_work": (177, "tenth from the fourth", "Counting ten from the mother's fourth house leads to the first house for her work."),
+}
+
+
+def reading_context(request, evidence):
+    """Only allowlisted keys enter FTS. No names, profile fields or messages."""
+    if not evidence or not INDEX.is_file():
+        return ""
+    keys = ["relationship" if request.subject == "spouse" else request.subject or request.topic]
+    if request.topic == "profession":
+        keys.append("mother_work" if request.subject == "mother" else "strengths")
+    elif request.topic == "past_life":
+        keys.append("agency")
+    hits = []
+    try:
+        with closing(sqlite3.connect(f"{INDEX.as_uri()}?mode=ro", uri=True, timeout=0.2)) as db:
+            for key in keys:
+                if key not in _READING_NOTES:
+                    continue
+                page, anchor, text = _READING_NOTES[key]
+                row = db.execute("""SELECT file FROM passages WHERE passages MATCH ? AND page=?
+                    AND file GLOB 'Robert_Svoboda_-_Light*' AND instr(terms, ?) > 0 LIMIT 1""",
+                                 (_any([anchor]), page, anchor)).fetchone()
+                if row:
+                    hits.append(dict(file=row[0], pdf_page=page, scope="background", method="natal",
+                                     rule=key, text=text))
+    except sqlite3.Error:
+        log.warning("Interpretation references unavailable")
+        return ""
+    if not hits:
+        return ""
+    return Context("Reviewed interpretive background only. Keep the supplied chart basis. "
+                   "Do not treat a source as confirmation of an event or show citations.\n"
+                   + "\n".join(h["text"] for h in hits), hits)
+
+
 def background_context(facts, domain, window=None, *, focus=()):
     """Search using only a cached natal placement or overlapping dasha rows."""
     if domain not in TOPICS:

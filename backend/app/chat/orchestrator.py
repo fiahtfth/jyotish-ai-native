@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from ..astro import number_library, numerology, palm_library
 from ..astro import book_library, forecast_log, event_topics, career_events, classical, calibration, core, inspection, panchang, pillars, precision, preregistration, prediction, registry, report, sensitivity, transits, verify, vimshottari
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
+from ..astro import reading_evidence
 from .. import geo, moonmode, reply_language
 from . import concurrence, number_requests, palm_controls
 from . import book_detail, forecast_reply, pillar_timing, quality
@@ -27,7 +28,7 @@ from ..db import (
     _utcnow,
 )
 from ..llm import decider, providers
-from . import career, circumstances, language, memory, retrospective, safety, services
+from . import career, circumstances, language, memory, retrospective, safety, services, reading_intent, reading_text
 from . import context as dkp_context
 
 log = logging.getLogger(__name__)
@@ -1786,9 +1787,9 @@ def _grounding(facts, analysis, history, context_note, remembered, domain=None, 
         return providers.grounding_text(facts, analysis)
 
 
-def _stated_facts(conv, profile) -> list[str]:
+def _stated_facts(conv, profile, *, include_family=True) -> list[str]:
     return [e["quote"] for e in memory.saved(conv.messages, profile.calc_fingerprint)
-            if e.get("kind") in ("personal", "milestone", "family")
+            if (e.get("kind") in ("personal", "milestone") or (include_family and e.get("kind") == "family"))
             and e.get("slot") != "goal" and e.get("quote")][:5]
 
 
@@ -2119,7 +2120,7 @@ def _background_books(profile, history, facts, domain, window=None, *, focus=())
 
 def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=None, note="",
                     routing_seconds=0, remembered=(), constrain=True, domain=None, book_context="", system_suffix="",
-                    sources=None, bounds=None, historical=False):
+                    sources=None, bounds=None, historical=False, focus_check=None):
     """The model writes the reply; deterministic code supplies the computed
     facts and analysis and checks the result. Returns (reply, provider)."""
     if "current_vimshottari" not in facts:
@@ -2129,11 +2130,15 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         # Lagna, Lagna houses, Lagna vargas, arudhas, KP and bhava never reach the model.
         facts = moonmode.chandra_facts(facts, birth, today, strict=True)
         analysis, constrain = None, False
-    situation = circumstances.Situation() if historical else _situation(conv, profile)
+    # The user's own profession, partner or personality must not become
+    # evidence about a parent merely because they were discussed earlier.
+    relative = bool(focus_check and focus_check.subject)
+    situation = circumstances.Situation() if historical or relative else _situation(conv, profile)
     reports = retrospective.reported_events(profile, remembered, domain=domain, bounds=bounds) if historical else ()
     context_note = (_context_prefix(profile)
-                    + dkp_context.build(profile, today, facts, profile.milestones,
-                                        stated_facts=() if historical else _stated_facts(conv, profile),
+                    + dkp_context.build(profile, today, facts, () if relative else profile.milestones,
+                                        stated_facts=() if historical or relative else _stated_facts(
+                                            conv, profile, include_family=not focus_check),
                                         bounds=bounds, situation=situation, historical=historical) + "\n"
                     + "Use the supplied Vimshottari dates for period boundaries. Use the resolved event and "
                     "analysis window when supplied. Answer using the selected divisional chart when present. "
@@ -2171,6 +2176,14 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
             check = verify.verify_response(reply, facts, {"grounding_text": grounding, "citations_provided": False})
             errors = [issue["message"] for issue in quality.final_issues(
                 question, reply, completion=providers.last_completion())]
+            if focus_check:
+                if issues := quality.interpretation_issues(reply, focus_check.recent, focus_check):
+                    providers.trace_quality("interpretation_review")
+                    errors.extend(issues)
+            elif not (analysis or system_suffix or historical or comparison) and domain != "health":
+                if issues := quality.interpretation_issues(reply, [m["content"] for m in history if m["role"] == "assistant"]):
+                    providers.trace_quality("interpretation_review")
+                    errors.extend(issues)
             if not system_suffix and (conflict := situation.conflict(reply)):
                 errors.append(conflict)
             if reports and quality.claims_discovery(reply, reports):
@@ -2444,10 +2457,84 @@ def _relationship_turn(db, conv, profile, facts, birth, today, text):
     return conv.messages[-2:]
 
 
+def _focused_reading(db, conv, profile, facts, birth, today, text, request, on_delta):
+    """Keep a descriptive question separate from the dated forecast machinery."""
+    lang = forecast_reply.language_index(text)
+    minor, other = is_minor(profile), _is_other(profile)
+    precision = profile.birth_time_precision
+    data = reading_evidence.derive(facts, request.topic, request.subject, precision=precision)
+    focus = asdict(request)
+    meta = {"provider": "computed", "reading_focus": focus, "reading_domain": request.domain,
+            "fingerprint": profile.calc_fingerprint, "service_free": bool(request.followup)}
+    if minor and (request.subject == "spouse" or request.topic == "relationship"):
+        msg = safety.private_reply("relationship", minor=True)
+        _add_msg(db, conv, "assistant", msg, kind="private", meta={"service_free": True})
+        return conv.messages[-2:]
+    if not data:
+        _add_msg(db, conv, "assistant", reading_text.unavailable(lang), meta={**meta, "service_free": True})
+        return conv.messages[-2:]
+    focus["basis"] = data.record()
+    history = _conversation_history(conv)
+    current = _situation(conv, profile)
+    references = ""
+    can_write = _external_ok(profile) and not providers._health_relevant(history, None)
+    if can_write and settings.LLM_PROVIDER != "offline" and not minor and precision == "exact" and not request.followup:
+        references = book_library.reading_context(request, data)
+    refs = getattr(references, "refs", ())
+    if refs:
+        focus["references"] = [item["rule"] for item in refs]
+    draft = reading_text.render(request, data, lang, minor=minor, student=current.study == "student",
+                                other=other, approximate=precision == "approximate", references=refs)
+    reply = draft
+    # The symbolic past-life images stay local. Never let the writer turn
+    # them into a biographical claim or invent a historical identity.
+    if (can_write and precision == "exact" and not minor and not other and not request.followup
+            and request.topic != "past_life"):
+        recent = tuple(m["content"] for m in history if m["role"] == "assistant")[-5:]
+        ruler = reading_text.planet_name(data.lord, lang)
+        subject = reading_text.subject_name(request.subject, lang) if request.subject else ""
+        note = (
+            f"Give a natural, concise {request.topic} interpretation of the active chart. "
+            "Here is a verified outline. Retain the specific house ruler, scope and uncertainty. "
+            "Write in the chosen language. Lead with a concrete observation. Give a fresh example in a "
+            "familiar situation. Include a genuine trade-off for personality or an activity for strengths. "
+            "Never use earlier answers as evidence about another person. No new predictions or dates. "
+            f"Outline: {draft}\nSupporting clues (internal): {json.dumps(data.clues)}")
+        if subject:
+            note += (f" The subject is the {subject}. Interpret the relationship through this chart. "
+                     "Do not infer their identity or claim a fact about them. For work keep the exact two "
+                     "field names from the outline. Do not introduce any other occupations.")
+        options = reading_text.work_options(data, lang) if request.topic == "profession" else ()
+        # Each focused question gets the user's own reported context. Recent
+        # answers are used for local repetition checks, never as evidence.
+        written, provider = _generate_reply(
+            conv, profile, facts, birth, today, history[-1:],
+            note=note, domain=request.domain, book_context=references, sources=_ReadingSources(),
+            focus_check=quality.ReadingCheck(request.topic, ruler, subject, options, recent))
+        if provider != "offline" and written.strip():
+            reply, meta["provider"] = written, provider
+            if refs:
+                meta["book_context_used"] = True
+        elif (settings.LLM_PROVIDER != "offline"
+              or "incomplete_fallback" in (providers.turn_trace.get() or {}).get("checks", [])):
+            # A failed rewrite never consumes the user's last reading.
+            meta["service_free"] = True
+    if request.topic == "past_life" and "agency" in focus.get("references", ()):
+        meta["book_context_used"] = True
+    if on_delta and meta["provider"] != "computed":
+        for chunk in _reply_chunks(reply):
+            on_delta(chunk)
+    _add_msg(db, conv, "assistant", reply, meta=meta)
+    return conv.messages[-2:]
+
+
 def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> list[Message]:
     t = text.lower()
     today = _today_at(residence_birth(profile, birth))
     prior = _previous_reading(conv, profile)
+
+    if request := reading_intent.resolve(conv, profile, text):
+        return _focused_reading(db, conv, profile, facts, birth, today, text, request, on_delta)
 
     # "OK" can accept a pending tool request. Once a forecast is complete it's
     # an acknowledgement, not permission to run and charge for it again.

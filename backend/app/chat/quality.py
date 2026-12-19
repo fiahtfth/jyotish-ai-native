@@ -1,4 +1,5 @@
 """Checks on the final prose and optional, explicitly retrospective chart checks."""
+from dataclasses import dataclass
 from datetime import date, timedelta
 import re
 
@@ -82,6 +83,84 @@ def final_issues(question, text, *, completion="unknown", required_labels=()):
         findings.append({"code": "missing_requested_content",
                          "message": "Address every requested item separately."})
     return findings
+
+
+# Compare concepts across a few recent answers without embeddings, personal
+# data persistence, or counting the same chart placement as repeated advice.
+_TRAITS = {
+    "routine": r"\b(?:structur\w*|systematic\w*|methodical\w*|organi[sz]ed|orderly|disciplined)\b|व्यवस्थित|अनुशासित",
+    "analysis": r"\b(?:analyt\w*|analys\w*|logical|problem.solv\w*|critical thinking)\b|विश्लेष|तार्किक",
+    "precision": r"\b(?:detail.oriented|attention to detail\w*|meticulous|observant|careful|precise)\b|बारीक|सूक्ष्म",
+    "investigation": r"\b(?:research\w*|investigat\w*|deep thinking|depth|deeply|inquisitive|curious)\b|जिज्ञास|खोजबीन",
+    "advice": r"\b(?:advis\w+|mentor\w*|guidance|counsell?ing)\b|सलाहकार|मार्गदर्शन",
+    "persistence": r"\b(?:resilien\w*|persistent|persever\w*|determined|tenacious)\b|दृढ़|धैर्य",
+    "agency": r"\b(?:independen\w*|self.reliant|autonomous)\b|आत्मनिर्भर|स्वतंत्र",
+}
+_TRAITS = {name: re.compile(pattern, re.I) for name, pattern in _TRAITS.items()}
+_VAGUE = re.compile(
+    r"\b(?:career indicator planet|planet representing (?:the|your)|strong planetary influence|"
+    r"sign of (?:deep|intellectual)|naturally, at your age|strong focus on analytical|"
+    r"structured (?:thinking|learning|environments?)|powerful combination of energies)\b", re.I)
+
+
+def repeated_ideas(text, recent):
+    """Allow a shared trait. Reject recycled clusters or substantial copied prose."""
+    if len(text.split()) < 10:
+        return False
+    def traits(body):
+        return {name for name, rx in _TRAITS.items() if rx.search(body)}
+    def fragments(body):
+        words = re.findall(r"[\w\u0900-\u097f]+", body.casefold())
+        return set(zip(*(words[i:] for i in range(7))))
+    current, phrases = traits(text), fragments(text)
+    for previous in recent[-5:]:
+        overlap = current & traits(previous)
+        if len(overlap) >= 3 or (len(overlap) >= 2 and overlap == current) or len(phrases & fragments(previous)) >= 3:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class ReadingCheck:
+    topic: str
+    ruler: str
+    subject: str
+    options: tuple
+    recent: tuple
+
+
+def interpretation_issues(text, recent, focus=None):
+    """Check relevance and the independently computed basis before streaming."""
+    errors = []
+    if repeated_ideas(text, recent):
+        errors.append("The reply repeats a recent observation. Use a different everyday example and a distinct insight.")
+    if _VAGUE.search(text):
+        errors.append("Replace generic trait labels and unnamed influences with a concrete observation and its actual basis.")
+    if not focus:
+        return errors
+    if focus.ruler.casefold() not in text.casefold():
+        errors.append(f"Explain the role of the supplied ruler {focus.ruler} in plain language.")
+    if focus.subject and focus.subject.casefold() not in text.casefold():
+        errors.append("Address the specified relative through the active chart.")
+    if len(text.split()) < 18 or re.search(
+            r"\b(?:guarantee\w*|destined|inevitable|definitely|certainly|past life|will become|will be|"
+            r"you were (?:a|an)|add a profile|birth details|share (?:his|her)|\d{4})\b|%|निश्चित रूप|जन्म विवरण", text, re.I):
+        errors.append("Give a tentative interpretation only. Omit event dates, identity claims and requests for another profile.")
+    if focus.topic == "personality" and not re.search(
+            r"\b(?:when|if|but|under|sometimes|while|before|after|during|jab|agar|kabhi|lekin|bahas|achanak|dabav)\b|"
+            r"जब|अगर|कभी|लेकिन|पहले|बाद|अचानक|दबाव", text, re.I):
+        errors.append("Show one reaction in a real situation and a trade-off.")
+    if focus.topic in ("strengths", "studies") and not re.search(
+            r"\b(?:try|test|example|project|experiment|practi[sc]e|such as|imagine|azma\w*|karke|kijiye|karein)\b|"
+            r"आज़मा|आजमा|प्रयोग|उदाहरण|करके|परियोजना|कीजिए|परखने|ढूँढें|तुलना करें|बनाएँ|आज़माएँ", text, re.I):
+        errors.append("Offer a small activity the person can actually try.")
+    if focus.topic == "profession" and any(option.casefold() not in text.casefold() for option in focus.options):
+        errors.append("Keep the exact phrases for the possible fields in the supplied outline. Never invent a job.")
+    if focus.subject and not re.search(
+            r"\b(?:may|might|could|perhaps|possible|uncertain|possibilit\w*|sakt\w*|mumkin|shayad)\b|संभव|संभावना|सकत|शायद",
+            text, re.I):
+        errors.append("Present this explicitly as a possibility. Only the chart holder's perspective is available.")
+    return errors
 
 
 def claims_discovery(reply, reports):

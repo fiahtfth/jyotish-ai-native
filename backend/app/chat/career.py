@@ -26,6 +26,10 @@ COMPARE = re.compile(r"\b(?:compar(?:e|ing)|choose(?: between)?|deciding between
 TIMING = re.compile(r"\b(?:when|timing|forecast|outlook|will I (?:get|receive|land|start|be promoted))\b", re.I)
 CHART = re.compile(r"\b(?:chart|jyotish|astrolog\w*|kundli|d-?10)\b", re.I)
 FIT = re.compile(r"\b(?:suits?|suited|fits?|right for me|best for me|cut out for|meant (?:to|for))\b", re.I)
+STRENGTHS = re.compile(
+    r"\b(?:(?:career|professional|work) (?:strengths?|aptitudes?|talents?)|"
+    r"strengths? (?:at work|in (?:my )?career)|career (?:mein|me) (?:meri |mere )?(?:strengths?|khoobiyan))\b|"
+    r"(?:करियर|कैरियर|काम).{0,20}(?:खूबि|ख़ूबि|ताकत|क्षमत)", re.I)
 PERIOD = re.compile(r"\b(?:19|20)\d\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
                     r"jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"
                     r"|\b(?:next|this|last|coming) (?:year|month|week)\b|\b(?:years?|months?|weeks?)\b", re.I)
@@ -183,7 +187,7 @@ def _comparison(text):
 def fit_question(text):
     """'Which career suits me' — a natal what-fits question answered by the
     model from the 10th house and D10, not by the role matcher."""
-    return bool(MATCH_REQUEST.search(text) or FIT.search(text))
+    return bool(MATCH_REQUEST.search(text) or FIT.search(text) or STRENGTHS.search(text))
 
 
 def starts_match(text):

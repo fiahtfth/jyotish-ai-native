@@ -10,7 +10,7 @@ from .. import geo, reply_language
 from ..astro import matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
-from . import chart_clues, language, memory, quality
+from . import chart_clues, language, memory, quality, reading_intent
 
 
 _MATCH = re.compile(r"kund[al]*i.{0,18}(?:match|milan|mila[on])|match(?:ing)?.{0,22}(?:kund|charts?|horoscopes?)|"
@@ -312,6 +312,10 @@ class Turn:
                                    r"ask about|consult (?:for|about)|^add |career|studies|education|padhai|पढ़ाई|करियर", t)
         explicit_profile = family_command or re.search(
             r"\b(?:profile|switch (?:back )?to|add my|consult for)\b|प्रोफ़ाइल", t)
+        if not (service or old or explicit_profile) and reading_intent.resolve(self.conv, self.p, t):
+            # A question about a family member can be a reading of the active
+            # chart. Let the normal privacy, context and message pipeline run.
+            return False
         # The chart owner and the person mentioned in a question can differ.
         clue = chart_clues.request(t) if not service and not old else None
         own_chart = ((chart_clues.OWN.search(t) and (
