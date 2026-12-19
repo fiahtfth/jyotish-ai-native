@@ -10,7 +10,7 @@ from .. import geo, reply_language
 from ..astro import matching, muhurta, panchang, prashna
 from ..astro.engine import BirthInput, engine
 from ..db import _utcnow
-from . import chart_clues, language, memory, quality
+from . import chart_clues, language, maha_checks, memory
 
 
 _MATCH = re.compile(r"kund[al]*i.{0,18}(?:match|milan|mila[on])|match(?:ing)?.{0,22}(?:kund|charts?|horoscopes?)|"
@@ -272,19 +272,7 @@ class Turn:
                               free=True, clarify_partner=True)
         if meta.get("clarify_partner") and re.fullmatch(r"(?:the )?(?:state|origin|hometown|location|where .*from|indian state)", t):
             self.t = "which state is my life partner from"
-        if quality.CHECK.search(t) and not chart_clues.STUDY.search(t):
-            if self.p.birth_time_precision == "unknown" or self.o.is_minor(self.p) or self.o._is_other(self.p):
-                return self.reply(self.say("This check needs your own adult chart and a recorded birth time.",
-                                           "इस जाँच के लिए अपनी वयस्क कुंडली और जन्म समय चाहिए।",
-                                           "Is check ke liye apni adult kundli aur birth time chahiye."), free=True)
-            prior = next((m for m in reversed(self.conv.messages) if m.role == "assistant"
-                          and memory.reading_meta(m).get("fingerprint") == self.p.calc_fingerprint
-                          and memory.reading_meta(m).get("past_checks")), None)
-            if prior:
-                return self.reply(prior.content, free=True, repeated_check=prior.id)
-            rows = quality.historical_checks(self.o.chart_facts(self.p), self.p, self.o._today_at(self.o.birth_input(self.p)))
-            return self.reply(quality.check_reply(rows), past_checks=rows, free=not rows)
-        return False
+        return maha_checks.handle(self, meta)
 
     def run(self):
         t = self.t
