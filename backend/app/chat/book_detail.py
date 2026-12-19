@@ -1,4 +1,6 @@
 """Allow a reviewed event distinction only with the matching cached natal chart."""
+import re
+
 from ..astro import book_library, event_guidance
 from ..astro.preregistration import sha256
 from . import forecast_reply
@@ -21,15 +23,15 @@ _DETAILS = {
     "meet_partner": ("You can identify a first meeting as a turning point only as the relationship develops.",
                      "रिश्ता आगे बढ़ने पर ही पता चलता है कि पहली मुलाक़ात कितनी अहम थी।",
                      "Rishta aage badhne par hi pata chalega ki pehli mulaqat kitni aham thi."),
-    "job_offer": ("The milestone to watch is the written offer. The start date can be agreed separately.",
-                  "यहाँ अहम पड़ाव लिखित नौकरी का प्रस्ताव है। काम शुरू करने की तारीख अलग तय हो सकती है।",
-                  "Yahaan written offer ko dekhiye. Joining ki tareekh alag tay ho sakti hai."),
+    "job_offer": ("If you get a verbal yes, ask when you’ll receive the offer in writing. The joining date can come later.",
+                  "अगर बातचीत में हाँ मिल जाए तो पूछ लीजिए कि लिखित प्रस्ताव कब मिलेगा। जॉइन करने की तारीख बाद में भी तय हो सकती है।",
+                  "Agar baat-cheet mein haan mil jaaye toh pooch lijiye ki written offer kab aayega. Joining date baad mein bhi tay ho sakti hai."),
     "job_joining": ("For joining, I’d check the first working day confirmed by your new employer.",
                     "जॉइनिंग के लिए नई कंपनी से काम के पहले दिन की पुष्टि लीजिए।",
                     "Joining ke liye nayi company se pehle working day ki pushti lijiye."),
-    "job_change": ("For a change of employer, I’d track the first working day at the new organisation.",
-                   "कंपनी बदलने के लिए नई जगह काम के पहले दिन को आधार मानिए।",
-                   "Company badalne ke liye nayi jagah pehla working day dekhiye."),
+    "job_change": ("If you have an offer, check how the joining date fits with your notice period.",
+                   "ऑफ़र मिल गया है तो देख लीजिए कि नोटिस की अवधि नई नौकरी शुरू होने से पहले पूरी हो जाएगी या नहीं।",
+                   "Agar offer mil gaya hai, toh dekh lijiye ki joining se pehle notice period poora ho jayega ya nahi."),
     "promotion": ("If your duties expand, check when the new title takes effect.",
                   "ज़िम्मेदारियाँ बढ़ें तो पूछिए कि नया पद कब से लागू होगा।",
                   "Zimmedariyan badhein toh poochhiye ki naya title kab se laagu hoga."),
@@ -81,7 +83,12 @@ _TOPICS = {"relationship": ("partnership", "साझेदारी", "partners
            "relocation": ("relocation", "स्थान परिवर्तन", "relocation")}
 
 
-def milestone(a, references, lang):
+_PLACEMENT = re.compile(r"\b(?:(?:which|what) houses?|house \d+|\d+(?:th|st|nd|rd) house|placements?|"
+                        r"lords?|bhaav|bhav|technical|detailed|reasoning|explain|why|kyun|kaaran)\b|"
+                        r"भाव|स्वामी|विस्तार|कारण|क्यों", re.I)
+
+
+def milestone(a, references, lang, *, question=None):
     """No OCR, user or model text can populate the returned sentence."""
     if not references or "parashari" not in book_library._signals(a):
         return ""
@@ -113,4 +120,8 @@ def milestone(a, references, lang):
     guidance = _DETAILS[target]
     if target == "marriage" and decision.get("disposition") == "abstain":
         guidance = _MARRIAGE.get(placed, guidance)
+    # The same reference and placement checks apply to both renderings.
+    # Keep the full link available to the reviewer and on explicit requests.
+    if question is not None and not _PLACEMENT.search(question):
+        return guidance[lang]
     return link[lang] + " " + guidance[lang]

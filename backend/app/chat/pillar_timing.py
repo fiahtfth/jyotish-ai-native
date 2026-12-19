@@ -7,19 +7,54 @@ from ..astro.constants import DOMAINS
 from . import forecast_reply, language
 
 ODDS = re.compile(r"\b(?:probabilit(?:y|ies)|odds|percentage|percent|chances?|how likely|likelihood|sambhavna)\b|%|संभावना|प्रतिशत", re.I)
+# These have to match the entire message. A new event, a correction, or even
+# "which month NEXT YEAR?" must go back through the regular dating/intent checks.
 FOLLOWUP = re.compile(
-    r"(?:(?:and |but )?(?:what(?:'s| is| are) (?:the |my |its )?|give me (?:a |the )?|"
+    r"(?:(?:and|but|so)[, ]+)?(?:"
+    r"(?P<answer>is that a (?:yes|no)|(?:does that mean |are you saying )?it (?:won't|will not) happen|"
+    r"yes or no|(?:toh? |matlab )?(?:nahi|nahin) (?:hoga|hogi)|haan ya nahi|(?:तो |मतलब )?नहीं होग[ाी]|हाँ या नहीं)|"
+    r"(?P<meaning>what does (?:that|this|it) mean(?: for me)?|what do you mean|(?:can you )?explain (?:it )?simply|"
+    r"(?:iska )?matlab(?: kya hai)?|(?:इसका )?मतलब(?: क्या है)?|आसान भाषा में समझाइए)|"
+    r"(?:(?:what(?:'s| is| are) (?:the |my |its )?|give me (?:a |the )?|"
     r"can you give (?:me )?(?:a |the )?)?(?:probability|odds|percentage|chances?|timing|time frame|exact dates?)"
-    r"(?: of (?:it|that)(?: happening)?)?|how (?:likely|sure|confident) (?:is (?:it|that)|are you)(?: about (?:it|that|the timing))?|"
-    r"when exactly|which month|what month|be more specific|can you be more specific(?: about (?:the )?timing)?|"
-    r"kitne chances (?:hai|hain)|kitni sambhavna hai|kab (?:hoga|hogi)|कितनी संभावना है|कब होगा|कब होगी|किस महीने)", re.I)
+    r"(?: of (?:it|that)(?: happening)?)?|(?P<confidence>are you sure|how (?:likely|sure|confident) "
+    r"(?:is (?:it|that)|are you)(?: about (?:it|that|the timing))?)|"
+    r"when(?: exactly)?|(?:which|what) month(?: exactly)?|be more specific|can you be more specific(?: about (?:the )?timing)?|"
+    r"kitne chances (?:hai|hain)|kitni sambhavna hai|(?:exactly )?kab(?: hoga| hogi| tak)?|kis (?:month|mahine)(?: mein| me)?|"
+    r"(?:क्या|कितनी) संभावना है|कब(?: होगा| होगी| तक)?|(?:किस|कौन से|कौनसे) महीने(?: में)?))", re.I)
+
+# Short answers to our own career questions. Don't infer a stage from a
+# hypothetical, a question, a different person's experience, or a bare "yes".
+_STAGE_ANSWERS = re.compile(
+    r"(?P<interviewing>(?:i'm |i am )?(?:already |currently )?interviewing(?: for a (?:job|role))?|"
+    r"(?:(?:my |the )?(?:final )?interview (?:is )?|i have (?:a final |an )?interview )(?:scheduled|booked)|"
+    r"(?:mera )?(?:final )?interview (?:tay|scheduled|fix) hai|(?:मेरा )?(?:अंतिम )?इंटरव्यू (?:तय|फिक्स) है)|"
+    r"(?P<applying>(?:i'm |i am )?(?:still |already )?applying(?: for jobs)?|"
+    r"(?:abhi )?apply kar rah[ai] h(?:oo|u)n|(?:अभी )?आवेदन कर रह[ाी] हूँ)|"
+    r"(?P<review_scheduled>(?:my |the )?(?:performance )?review (?:is )?(?:already )?(?:scheduled|booked)|"
+    r"i have a (?:performance )?review scheduled|(?:mera )?review tay hai|(?:मेरा )?रिव्यू तय है)|"
+    r"(?P<offer_received>i(?:'ve| have)? (?:already )?(?:received|got|accepted) (?:a |my )?written (?:job )?offer)")
+
+
+def clarification(text, *, allow_stage=True):
+    t = " ".join(text.lower().replace("’", "'").split()).rstrip("?.!। ")
+    if allow_stage and not re.search(r"[?？]", text) and (stage := _STAGE_ANSWERS.fullmatch(t)):
+        return stage.lastgroup
+    match = FOLLOWUP.fullmatch(t)
+    if not match:
+        return ""
+    if match.lastgroup == "confidence" or ODDS.search(t):
+        return "odds"
+    if match.lastgroup:
+        return match.lastgroup
+    return "month" if re.search(r"month|mahin|महीन", t) else "timing"
 
 # The overall strength describes the broad domain. Only the frozen decision can
 # narrow it to a particular event.
 _AREAS = {
     "career": ("career progress", "करियर में प्रगति", "career growth"),
     "education": ("progress in studies", "पढ़ाई में प्रगति", "padhai mein progress"),
-    "relationship": ("relationship developments", "रिश्तों में बदलाव", "rishton mein badlav"),
+    "relationship": ("change in relationships", "रिश्तों में बदलाव", "rishton mein badlav"),
     "relocation": ("travel or a move", "यात्रा या स्थान परिवर्तन", "travel ya relocation"),
     "property": ("property or vehicle plans", "संपत्ति या वाहन की योजना", "property ya vehicle plans"),
     "finance": ("financial changes", "आर्थिक बदलाव", "financial changes"),
@@ -56,7 +91,7 @@ def _date_label(window, lang, *, precise=False):
     return fmt(a) if a == b else fmt(a) + (" through ", " से ", " se ")[lang] + fmt(b)
 
 
-def _limit(a, lang):
+def _limit(a, lang, *, brief=False, explain=False):
     sens, audit, prec = a["sensitivity"], a["classical"], a["precision"]
     if (a.get("unavailable_count") or sens.get("status") == "incomplete"
             or "unavailable" in (prec.get("yogini"), prec.get("sudarshana")) or audit.get("promise") == "Unavailable"):
@@ -66,9 +101,17 @@ def _limit(a, lang):
         uncertainty = stability.UNCERTAINTY_S.get(sens.get("assumed_precision"))
         if audit.get("timing_sensitive") and audit.get("cusp_flips") and uncertainty:
             minutes = int(uncertainty / 60)
-            return (f"The rising sign in the chart used for timing can change within {minutes} minutes of the recorded birth time.",
-                    f"दर्ज जन्म समय से {minutes} मिनट के अंदर ही इस विषय की वर्ग कुंडली का लग्न बदल सकता है।",
-                    f"Recorded birth time se {minutes} minute ke andar hi is topic ke chart ka lagna badal sakta hai.")[lang]
+            if explain:
+                return ("The rising sign affects which houses the planets fall in. Here it can change, so I’d be cautious about giving a date.",
+                        "लग्न बदलने पर ग्रहों के भाव भी बदल जाते हैं। इसीलिए यहाँ किसी एक तारीख़ पर भरोसा करना मुश्किल है।",
+                        "Lagna badalne se grahon ke houses bhi badal jaate hain. Isliye yahan ek tareekh par bharosa karna mushkil hai.")[lang]
+            return (f"A difference of {minutes} minutes in the birth time can change the rising sign I’d use here.",
+                    f"जन्म समय में {minutes} मिनट के फ़र्क़ से ही इस गणना में लग्न बदल सकता है।",
+                    f"Birth time mein {minutes} minute ka farq bhi is calculation mein lagna badal sakta hai.")[lang]
+        if explain:
+            return ("I get different results at nearby birth times, so I’d hesitate to rely on a single date.",
+                    "आसपास के जन्म समय लेकर देखने पर नतीजे अलग आते हैं। इसलिए किसी एक तारीख़ पर भरोसा करना मुश्किल है।",
+                    "Aas-paas ke birth times par alag results aate hain. Isliye kisi ek date par bharosa karna mushkil hai.")[lang]
         return ("Changing the birth time within the range checked changes the reading.",
                 "जन्म समय थोड़ा बदलने पर संकेत बदल जाते हैं।",
                 "Birth time thoda badalne se reading badal jaati hai.")[lang]
@@ -85,6 +128,8 @@ def _limit(a, lang):
         return ("The outcome can still depend on choices and circumstances beyond the chart.",
                 "नतीजा आपके फैसलों और परिस्थितियों पर भी निर्भर करता है।",
                 "Natija aapke faislon aur haalaat par bhi depend karta hai.")[lang]
+    if brief:
+        return ""  # A specific clue already explains the first reply. Keep the detail for "why".
     if prec.get("confirmation") == "Hidden friction":
         return ("The planetary periods give a more mixed picture than the broader trend suggests.",
                 "दशाओं को करीब से देखने पर मिले-जुले संकेत मिलते हैं।",
@@ -115,9 +160,9 @@ def _limit(a, lang):
     if (sens.get("assumed_precision") == "exact" and screen.get("days")
             and not screen.get("incomplete") and not screen.get("qualified_days")):
         if screen.get("slow_sign") == 0:
-            return ("Neither Jupiter nor Saturn crossed the signs I checked for this question.",
-                    "इस सवाल के लिए देखी गई राशियों में गुरु और शनि का गोचर नहीं मिला।",
-                    "Is sawaal ke liye dekhi gayi rashiyon mein Guru aur Shani ka transit nahi mila.")[lang]
+            return ("I’d look to Jupiter or Saturn to narrow down the timing. Neither gives a clear signal here.",
+                    "समय तय करने के लिए गुरु या शनि के गोचर से भी संकेत चाहिए। यहाँ दोनों से समय साफ़ नहीं होता।",
+                    "Timing ke liye Guru ya Shani ka gochar bhi dekhte hain. Yahan dono se waqt saaf nahi hota.")[lang]
         if screen.get("slow_bav") and not screen.get("both_contacts"):
             return ("The slower transits stood out, but the Sun and Mars gave no matching short-term signal.",
                     "धीमे गोचर के संकेत मिले, पर साथ में सूर्य या मंगल से समय की पुष्टि नहीं मिली।",
@@ -263,16 +308,15 @@ def event_detail(a, lang):
         planets = list(dict.fromkeys(item["planet"] for item in contacts))
         name = (" and ", " और ", " aur ")[lang].join(
             forecast_reply._HI_PLANETS.get(p, p) if lang == 1 else p for p in planets)
-        verb = "links" if len(planets) == 1 else "link"
-        return (f"{name} {verb} the houses associated with {goal} in both your birth and career charts.",
-                f"{goal} के लिए जन्म और करियर कुंडली के संबंधित भावों से {name} का संबंध दिखता है।",
-                f"{goal} ke liye {name} ka sambandh birth aur career charts ke relevant houses se dikhta hai.")[lang]
+        return (f"Both your birth and career charts connect {name} with {goal}.",
+                f"जन्म कुंडली और करियर कुंडली, दोनों में {name} का संबंध {goal} से दिखता है।",
+                f"Birth aur career charts dono mein {name} ka connection {goal} se dikhta hai.")[lang]
     if "corroboration in D10" in missing:
-        return (f"The career chart gives little extra support for {goal}.",
+        return (f"The signs of {goal} are less clear in the career chart.",
                 f"करियर कुंडली में {goal} का अलग से स्पष्ट संकेत नहीं है।",
                 f"Career chart mein {goal} ka alag sanket clear nahi hai.")[lang]
     if "work-house contact in D1" in missing:
-        return (f"The planetary periods I checked give limited support for {goal}.",
+        return (f"When I look specifically for {goal}, the signs are less clear.",
                 f"सक्रिय दशाओं में {goal} के लिए कामकाज से जुड़ा संकेत हल्का है।",
                 f"Active dasha mein {goal} ke liye work ka link halka hai.")[lang]
     return (f"The chart highlights work, but the link to {goal} is less clear.",
@@ -280,7 +324,12 @@ def event_detail(a, lang):
             f"Kaam ke sanket hain, par {goal} ka link abhi clear nahi hai.")[lang]
 
 
-def _indication(a, span, area, lang, issued):
+def _grade(a, lang):
+    return {"strong": ("strong", "प्रबल", "strong"), "moderate": ("moderate", "मध्यम", "moderate"),
+            "weak": ("weak", "कमज़ोर", "weak")}[display_label(a)][lang]
+
+
+def _indication(a, span, area, lang, issued, *, ruler=None):
     if a.get("unavailable_count"):
         return (f"There isn’t enough information to assess {area} for {span}.",
                 f"{span} में {area} का आकलन करने के लिए पर्याप्त जानकारी नहीं है।",
@@ -296,13 +345,71 @@ def _indication(a, span, area, lang, issued):
                 return (f"The timing indications are {level} because the planetary periods and short-term transits align.",
                         f"दशा और गोचर के मेल से इस समय के संकेत {level} हैं।",
                         f"Dasha aur gochar ke mel se is waqt ke indications {level} hain.")[lang]
-    level = {"strong": ("strong", "प्रबल", "strong"), "moderate": ("moderate", "मध्यम", "moderate"),
-             "weak": ("weak", "कमज़ोर", "weak")}[display_label(a)][lang]
+    level = _grade(a, lang)
     if issued:
         span = ("the broader period", "पूरी अवधि", "poore period")[lang]
-    return (f"For {span}, the chart shows {level} indications of {area}.",
-            f"{span} में {area} के संकेत {level} हैं।",
-            f"{span} mein {area} ke indications {level} hain.")[lang]
+    # Only the initial, rolling outlook can be described relative to today.
+    if not issued and a.get("default_window"):
+        when = ("over the next 12 months", "अगले बारह महीनों में", "agle 12 mahino mein")[lang]
+    else:
+        when = (f"for {span}", f"{span} में", f"{span} mein")[lang]
+    if ruler:
+        name = forecast_reply._HI_PLANETS[ruler]
+        planet = "The " + ruler if ruler in ("Sun", "Moon") else ruler
+        return (f"{planet} is one reason I see {level} indications of {area} {when}.",
+                f"{name} की दशा को देखते हुए {when} {area} के {level} संकेत हैं।",
+                f"{ruler} ki dasha ko dekhein toh {when} {area} ke signals {level} hain.")[lang]
+    return (f"There are {level} indications of {area} {when}.",
+            f"{when} {area} के संकेत {level} हैं।",
+            f"{when[:1].upper() + when[1:]} {area} ke signals {level} hain.")[lang]
+
+
+def _clarify(a, intent, event, area, lang):
+    """Answer just the new part of an inconclusive timing question."""
+    if intent == "answer":
+        return ("I’d leave the possibility open. It’s the timing I’m unsure about.",
+                "गुंजाइश अभी भी है। बस ये साफ़ नहीं है कि ऐसा कब हो सकता है।",
+                "Gunjaish abhi bhi hai. Bas ye saaf nahi hai ki aisa kab ho sakta hai.")[lang]
+    if intent == "month":
+        return ("No single month stands out clearly enough. Picking one would be a guess.",
+                "किसी एक महीने का साफ़ संकेत नहीं है। एक महीना बताना सिर्फ़ अंदाज़ा होगा।",
+                "Koi ek mahina saaf nazar nahi aa raha. Ek month chunna sirf andaaza hoga.")[lang]
+    if intent == "timing":
+        return ("I can’t narrow the timing any further from this reading.",
+                "इस कुंडली से इससे ज़्यादा सटीक समय बताना मुश्किल है।",
+                "Abhi isse zyada exact timing batana mushkil hai.")[lang]
+    level = _grade(a, lang)
+    if intent == "odds":
+        return (f"I see {level} indications of {area}. I can’t turn that into a reliable percentage"
+                + (f" for {event}." if event else "."),
+                f"{area} के संकेत {level} हैं। इनके आधार पर भरोसे से कोई प्रतिशत बताना मुश्किल है।",
+                f"{area[:1].upper() + area[1:]} ke signals {level} hain. Inse bharosemand percentage nahi nikalta.")[lang]
+    key = (a["decision"].get("event") or {}).get("event_type")
+    if intent == "meaning" and event:
+        if key == "job_offer":
+            return ("Getting an interview is a step forward. When a written offer might follow is still unclear.",
+                    "इंटरव्यू तक पहुँचना भी तरक्की है। लिखित प्रस्ताव कब मिल सकता है, यह अभी साफ़ नहीं है।",
+                    "Interview tak pahunchna bhi progress hai. Written offer kab aa sakta hai, ye abhi clear nahi hai.")[lang]
+        if key == "promotion":
+            return ("More responsibility can come before a change in title. I can’t put a date on a promotion.",
+                    "पद बदलने से पहले ज़िम्मेदारियाँ बढ़ सकती हैं। पदोन्नति का समय अभी साफ़ नहीं है।",
+                    "Title badalne se pehle zimmedariyan badh sakti hain. Promotion ka waqt abhi clear nahi hai.")[lang]
+        if key == "marriage":
+            return ("A relationship can grow more serious even while a wedding date is still an open question.",
+                    "रिश्ता आगे बढ़ सकता है, भले ही शादी का समय अभी तय न हो।",
+                    "Rishta aage badh sakta hai, bhale hi shaadi ka waqt abhi tay na ho.")[lang]
+        return (f"The {level} indications are about {area}. The timing of {event} is still open.",
+                f"{level} संकेत {area} को लेकर हैं। {event} का समय अभी साफ़ नहीं है।",
+                f"{level.capitalize()} signals {area} ke hain. {event[:1].upper() + event[1:]} ka waqt abhi clear nahi hai.")[lang]
+    if key == "marriage":
+        scope = (f"The {level} indications are about relationships in general.",
+                 f"{level} संकेत रिश्ते को लेकर हैं।",
+                 f"{level.capitalize()} signals rishte ko lekar hain.")[lang]
+    else:
+        scope = (f"There are {level} indications of {area} overall.",
+                 f"कुल मिलाकर {area} के संकेत {level} हैं।",
+                 f"Overall {area} ke signals {level} hain.")[lang]
+    return scope + " " + _limit(a, lang, explain=True)
 
 
 def reading(a, question="", *, phase=None, followup=False):
@@ -314,7 +421,8 @@ def reading(a, question="", *, phase=None, followup=False):
         return ""
     lang = forecast_reply.language_index(question)
     area = _AREAS[domain][lang]
-    event = _event_label((decision.get("event") or {}).get("event_type"), lang)
+    key = (decision.get("event") or {}).get("event_type")
+    event = _event_label(key, lang)
     issued = decision["disposition"] == "event_indicated"
     window = decision["window"]
     span = _date_label(window, lang, precise=issued)
@@ -325,27 +433,48 @@ def reading(a, question="", *, phase=None, followup=False):
                 f"{event} ke liye {span} ka waqt favourable lagta hai.")[lang]
     elif issued:
         return ""
-    indication = _indication(a, span, area, lang, issued)
+    intent = clarification(question) if followup else ""
+    if intent in _STAGE_ANSWERS.groupindex:
+        if decision["disposition"] != "abstain" or intent not in _CHECKPOINT_STAGES.get(key, ()):
+            return ""
+        if intent == "interviewing":
+            return ("Since you’re already interviewing, I’d ask the recruiter, “If this round goes well, when should I expect a decision?”",
+                    "इंटरव्यू में आप पूछ सकते हैं, “अगर यह दौर अच्छा रहा, तो फ़ैसला कब तक पता चलेगा?”",
+                    "Interview mein aap pooch sakte hain, “Agar ye round achha gaya, toh decision kab tak pata chalega?”")[lang]
+        return forecast_reply._TIPS[intent][lang]
+    if followup and not issued and not a.get("unavailable_count"):
+        return _clarify(a, intent, event, area, lang)
+    show_phase = phase and re.search(r"\b(?:dasha|antardasha|planetary periods?|chart (?:period|phase)s?)\b|दशा", question, re.I)
+    indication = _indication(a, span, area, lang, issued,
+                             ruler=phase["ruler"] if phase and not show_phase and not issued else None)
+    if issued and followup and intent in ("timing", "month", "meaning", "answer"):
+        return lead + " " + ("I’d treat that as a possibility.", "यह एक संभावना है।",
+                             "Ise ek possibility samajhiye.")[lang]
     parts = [lead, indication] if issued else [indication]
-    if followup and not issued and not ODDS.search(question) and not a.get("unavailable_count"):
-        parts = []
     if not issued:
         if event:
-            parts.insert(0, (f"The timing for {event} is still unclear.",
+            lead = {"job_offer": "I can’t put a date on a written job offer yet.",
+                    "promotion": "I can’t tell when a formal promotion might come through.",
+                    "job_change": "It’s hard to say when you might start work with a new employer."}
+            parts.insert(0, (lead.get(key, f"The timing for {event} is still unclear."),
                           f"{event} का समय अभी साफ़ नहीं दिखता।",
                           f"{event[:1].upper() + event[1:]} ka waqt abhi clear nahi hai.")[lang])
-        if phase:
-            if re.search(r"\b(?:dasha|antardasha|planetary periods?|chart (?:period|phase)s?)\b|दशा", question, re.I):
-                parts.append(_phase_text(phase, area, lang))
-            else:
-                lord = phase["ruler"]
-                parts.append((f"{lord} highlights {area} in your chart.",
-                              f"कुंडली में {forecast_reply._HI_PLANETS[lord]} का संबंध {area} से है।",
-                              f"Kundli mein {lord} ka sambandh {area} se hai.")[lang])
-        parts.append(_limit(a, lang))
+        if show_phase:
+            parts.append(_phase_text(phase, area, lang))
+        detail = "" if followup else event_detail(a, lang)
+        # Don't say "mixed" twice. A specific career clue can explain the
+        # uncertainty, but must never displace a data or birth-time warning.
+        defer_reason = (phase and not show_phase) or (detail and
+                        a["precision"].get("confirmation") == "Hidden friction")
+        if reason := _limit(a, lang, brief=defer_reason):
+            parts.append(reason)
         context = a.get("career_context") or {}
         stage = context.get("stage")
-        if not followup and (detail := event_detail(a, lang)):
+        # When the specific offer has little support, the lead already says
+        # we cannot date it. Save the technical explanation for a follow-up.
+        sample = (a.get("career_event_method") or {}).get("background_sample") or {}
+        if detail and not (key == "job_offer"
+                           and "work-house contact in D1" in sample.get("missing", [])):
             parts.append(detail)
         if not followup and context.get("scheduled") and stage == "interviewing":
             day = _date_label(dict.fromkeys(("start", "end"), context["scheduled"]), lang)
@@ -354,21 +483,24 @@ def reading(a, question="", *, phase=None, followup=False):
                           f"Aapne {day} ke interview ka zikr kiya tha. Poochhiye ki written offer se pehle kya approval baaki hai.")[lang])
         elif not followup and stage in forecast_reply._TIPS:
             parts.append(forecast_reply._TIPS[stage][lang])
-    if ODDS.search(question):
+    if intent == "odds" or ODDS.search(question):
         parts.append(("The chart can’t give a reliable percentage.",
                       "इन संकेतों से घटना की संभावना का प्रतिशत तय नहीं होता।",
                       "In sanketon se event ka percentage chance nahi nikalta.")[lang])
     return " ".join(parts)
 
 
+_CHECKPOINT_STAGES = {"job_offer": {"applying", "interviewing"}, "promotion": {"review_scheduled"},
+                      "job_change": {"offer_received", "applying", "interviewing"}}
+
 # Explain what would actually count when the writer supplies no useful detail.
 _CHECKPOINTS = {
     "promotion": ("Has your manager set a review date or discussed a new title?",
                   "क्या आपके मैनेजर ने समीक्षा की तारीख तय की है या नए पद की बात की है?",
                   "Kya manager ne review date tay ki hai ya naye title ki baat ki hai?"),
-    "job_offer": ("Are you still applying, or is a final interview already scheduled?",
-                  "क्या आप अभी आवेदन कर रहे हैं या अंतिम इंटरव्यू तय हो गया है?",
-                  "Abhi apply kar rahe hain ya final interview tay ho gaya hai?"),
+    "job_offer": ("Are you still applying, or have you started interviewing?",
+                  "आप अभी आवेदन कर रहे हैं या इंटरव्यू शुरू हो गए हैं?",
+                  "Abhi apply kar rahe hain ya interviews shuru ho gaye hain?"),
     "job_change": ("Do you already have a written offer with a joining date?",
                    "क्या आपको काम शुरू करने की तारीख के साथ लिखित प्रस्ताव मिला है?",
                    "Kya joining date ke saath written offer mila hai?"),
@@ -382,7 +514,7 @@ _CHECKPOINTS = {
 
 
 def checkpoint(a, question):
-    if (a.get("career_context") or {}).get("stage") or FOLLOWUP.fullmatch(question.strip().rstrip("?.!। ")):
+    if (a.get("career_context") or {}).get("stage") or clarification(question):
         return ""
     key = (a["decision"].get("event") or {}).get("event_type")
     line = _CHECKPOINTS.get(key)
@@ -448,7 +580,7 @@ def detail_options(a, question, palm="", *, references=()):
     choices = {key: lines[lang] for key, lines in _MILESTONES.get(event, {}).items()}
     stage = (a.get("career_context") or {}).get("stage")
     from . import book_detail
-    if detail := book_detail.milestone(a, references, lang):
+    if detail := book_detail.milestone(a, references, lang, question=question):
         choices["event_context"] = detail
     if event in forecast_reply._TIPS and not stage:
         choices["step"] = forecast_reply._TIPS[event][lang]

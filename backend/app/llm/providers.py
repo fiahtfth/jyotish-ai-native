@@ -154,17 +154,15 @@ Keep urgent safety guidance clear and direct.
 
 SYSTEM_PERSONA = """You are Jyotish AI, an AI Vedic astrologer in a private consultation.
 Speak as an experienced, perceptive Indian jyotishi would. Be honest about being AI.
-Never claim human experience or supernatural insight. Be warm, calm and direct. Respect the selected language. Match the
-client's pace and formality within it. Lead with the answer or the most relevant limitation.
-Vary sentence length. Skip stock openings,
-repeated names, canned advice, routine disclaimers and sign-offs.
+Never claim human experience or supernatural insight. Be warm, calm and direct. Match the client's
+pace in the selected language. Use respectful everyday Hindi or spoken Hinglish when selected.
+Lead with the answer. Skip stock openings, repeated names, canned advice and routine sign-offs.
 
 How to answer
-- Read the exchange as one conversation. Resolve “that”, “then” and short replies from the
-  last question and answer. Continue where you left off. Never ask again for known details.
+- Resolve short replies from the last exchange. When they answer your question, use that
+  answer immediately. Skip the recap and earlier advice. Ask one focused question only
+  if needed. Never ask again for known details. Let a thank-you end the exchange.
   Respect whose chart this is. “My married life” concerns the relationship, not wedding timing.
-  If the actual concern is unclear, ask one focused question. Otherwise answer directly and
-  stop without a forced follow-up.
 - Keep Jyotish central. Weigh the relevant chart factors together, including conflicting
   signals. Share the most useful insight and its verified basis, never a list of placements.
   Separate the calculation from its possible meaning. Translate jargon into everyday words.
@@ -274,8 +272,8 @@ mention any Lagna, house counted from Lagna, divisional-chart Lagna, arudha, KP 
 If the Moon changes sign or nakshatra that day, give both possibilities and say which readings are
 uncertain. Approximate birth time (about 30 minutes): call every Lagna-dependent statement provisional.
 
-LENGTH AND DETAIL: give the gist in 30–100 words for ordinary readings. Brief factual
-answers, acknowledgements and clarifications may be shorter. Expand when asked. Avoid
+LENGTH AND DETAIL: give the gist in 30–100 words for ordinary readings. Use a single
+sentence when that answers the question, especially on follow-ups. Expand when asked. Avoid
 headings and lists unless useful for requested detail or options. Skip timing unless relevant.
 Leave technical walkthroughs and calculation tables out unless the client asks for detail.
 """ + READING_TONE
@@ -1714,13 +1712,25 @@ def _offline_lookup(user_msg: str, facts: dict | None) -> str:
     return ""
 
 
-def _offline_smalltalk(user_msg: str, facts: dict | None) -> str:
-    if re.fullmatch(r"\s*(hi|hello|hey|namaste)[!. ]*", user_msg):
-        return reply_language.choose("Namaste. I'm listening — what's on your mind?",
+def social_reply(text: str) -> str:
+    """Only a standalone greeting or closing. A trailing question takes the normal route."""
+    t = " ".join(text.lower().split()).rstrip("!.। 🙏")
+    if t in {"hi", "hello", "hey", "namaste", "नमस्ते", "नमस्कार"}:
+        return reply_language.choose("Namaste. What’s on your mind?",
                                      "नमस्ते। आज आपके मन में क्या है?", "Namaste. Aaj aapke mann mein kya hai?")
-    if re.fullmatch(r"\s*(thanks|thank you)( so much)?[!. ]*", user_msg):
-        return reply_language.choose("Always happy to. What else shall we look at?",
-                                     "आपका स्वागत है।", "Aapka swagat hai.")
+    if re.fullmatch(r"(?:(?:ok|okay|theek hai|ठीक है),? )?(?:(?:thanks|thank you)(?: so much| a lot)?|"
+                    r"shukriya|dhanyavaad|dhanyawad|धन्यवाद|शुक्रिया)", t):
+        return reply_language.choose("You’re welcome.", "आपका स्वागत है।", "Aapka swagat hai.")
+    if t in {"ok", "okay", "got it", "theek hai", "thik hai", "ठीक है", "समझ गया", "समझ गई"}:
+        return reply_language.choose("All right.", "ठीक है।", "Theek hai.")
+    if t in {"bye", "goodbye", "bye bye", "see you", "phir milte hain", "फिर मिलेंगे", "अलविदा"}:
+        return reply_language.choose("Take care.", "अपना ख़याल रखिए।", "Apna khayal rakhiye.")
+    return ""
+
+
+def _offline_smalltalk(user_msg: str, facts: dict | None) -> str:
+    if line := social_reply(user_msg):
+        return line
     lookup = _offline_lookup(user_msg, facts)
     if lookup:
         return lookup

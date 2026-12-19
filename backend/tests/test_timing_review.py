@@ -68,7 +68,9 @@ def test_reviewed_link_matches_event_facts_and_language(marriage_library):
         text = book_detail.milestone(a, references, lang)
         assert phrase in text and "1995" not in text
     choices = pillar_timing.detail_options(a, "When will I get married?", references=references)
-    assert "Saturn" in choices["event_context"] and "house 4" in choices["event_context"]
+    assert "where you’d live" in choices["event_context"] and "house 4" not in choices["event_context"]
+    detailed = pillar_timing.detail_options(a, "Which house indicates marriage?", references=references)
+    assert "Saturn" in detailed["event_context"] and "house 4" in detailed["event_context"]
     assert not pillar_timing.select_detail("event_context and marriage in July", choices)
     assert not book_detail.milestone(a, book_library.prompt_context(sample()).refs, 0)
     assert a == before
@@ -178,7 +180,8 @@ def test_verified_event_detail_in_chat_and_its_receipt(library, monkeypatch):
     monkeypatch.setattr(providers, "generate", choose)
     msg = send("Will I get a job offer in 2027?", headers)[-1]
     assert len(offered) == 1 and "event_context" in offered[0]
-    assert "The milestone to watch is the written offer" in msg["content"]
+    assert "receive the offer in writing" in msg["content"] and "joining date" in msg["content"]
+    assert "rules house" not in msg["content"]
     assert "1995" not in msg["content"] and ".pdf" not in msg["content"]
     assert msg["meta"]["forecast_receipt"]["sources"]["rendered"]["books"]
     endpoint = "/api/admin/forecast-coverage"

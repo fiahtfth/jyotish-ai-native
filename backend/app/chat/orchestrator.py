@@ -496,7 +496,8 @@ def _previous_reading(conv, profile):
 
 def timing_followup(conv, profile, text):
     """Reuse the same chart and dates for short clarifications, even at zero credits."""
-    if conv.state != "open" or not pillar_timing.FOLLOWUP.fullmatch(text.casefold().strip().rstrip("?.!। ")):
+    intent = pillar_timing.clarification(text, allow_stage=not _is_other(profile))
+    if conv.state != "open" or not intent:
         return ""
     prior = _previous_reading(conv, profile)
     saved = prior.get("analysis") or {}
@@ -508,7 +509,7 @@ def timing_followup(conv, profile, text):
     if (decision.get("window") or {}).get("end", "") < today:
         return ""
     if (prior.get("requested_window") and not decision.get("event")
-            and not pillar_timing.ODDS.search(text) and not prior.get("chart_phase")):
+            and intent != "odds" and not prior.get("chart_phase")):
         return ""
     return pillar_timing.reading(saved, text, phase=prior.get("chart_phase"), followup=True)
 
@@ -2238,9 +2239,9 @@ def _period_outlook(db, conv, profile, facts, birth, window, *, domain=None, eve
 
 
 _SADE_SATI = re.compile(r"\bsa{1,2}dh?e\s+sati\b|साढ़े साती|साढ़े साती", re.I)
-_SOCIAL = re.compile(r"(hi|hello|hey|namaste|thanks|thank you|ok|okay)[.! ]*", re.I)
 _DETAIL = re.compile(r"\s*(why|why is that|tell me why|explain( that)?|how do you know|"
-                     r"((show|give) me( the)? |more )?(details|reasoning|evidence|calculations?))[?.! ]*", re.I)
+                     r"(?:aisa )?kyu[nm]?|(?:ऐसा )?क्यों|"
+                     r"((show|give) me( the)? |more )?(details|reasoning|evidence|calculations?))[?।.! ]*", re.I)
 _EXPAND = re.compile(r"\b(details|reasoning|evidence|calculations?|workings?|proof|math)\b", re.I)
 _EXPLAIN_NOTE = (
     "The user is asking why, or for the reasoning behind your previous answer. The ANALYSIS holds the stored "
@@ -2248,7 +2249,8 @@ _EXPLAIN_NOTE = (
     "what supports it and what pulls against it, and how confident the reading is. Keep it conversational — "
     "name life areas and periods, not method names or point scores. No tables, no internal "
     "IDs, no new predictions. For an abstention, explain the specific missing condition from the "
-    "decision reasons. Do not merely repeat that the signals are mixed.")
+    "decision reasons. For a short 'why', give the one reason they haven't heard yet in one or two "
+    "sentences. Avoid repeating the verdict, dates, prior advice or closing question. Expand if asked.")
 
 
 def _open_turn(db, conv, profile, facts, birth, text, on_delta=None) -> list[Message]:
@@ -2270,11 +2272,20 @@ def _open_turn(db, conv, profile, facts, birth, text, on_delta=None) -> list[Mes
     return result
 
 
+def _repeats_reading(reply, original):
+    """A short 'why' needs a reason, even if the writer adds a new sign-off."""
+    def lines(text):
+        return {" ".join(s.casefold().split()) for s in re.split(r"[.।!?]\s*|\n+", text)
+                if len(s.split()) >= 6}
+    return " ".join(reply.split()) == " ".join(original.split()) or bool(lines(reply) & lines(original))
+
+
 def _explain_previous(db, conv, profile, facts, birth, text, history, routing_seconds=0) -> bool:
     """Explain the stored computation behind the previous answer. The model
     writes the explanation; tables stay in meta.classical (shown by the UI
     only when meta.expanded, which is set for explicit detail requests)."""
     expanded = bool(_EXPAND.search(text))
+    timing_explanation = False
     for m in reversed(conv.messages[:-1]):
         if m.role != "assistant" or not m.meta_json:
             continue
@@ -2296,7 +2307,8 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
                 # A failed explanation should still describe the same indication.
                 fallback = ""
                 if a.get("sensitivity") and a.get("precision") and a.get("decision"):
-                    fallback = pillar_timing.reading(a, text, phase=meta.get("chart_phase"))
+                    fallback = pillar_timing.reading(a, text, phase=meta.get("chart_phase"), followup=not expanded)
+                    timing_explanation = bool(fallback) and not expanded
                 if not fallback:
                     fallback = (classical.markdown(a["classical"]) +
                                 f"\n\nConfirmation: {a['precision']['confirmation']}.")
@@ -2346,12 +2358,15 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
         reply, provider = _generate_reply(conv, profile, facts, birth, _today_at(birth), history,
                                           analysis=model_analysis, note=_EXPLAIN_NOTE,
                                           routing_seconds=routing_seconds, book_context=context)
-        if context and provider != "offline":
-            out_meta["book_context_used"] = True
-        if provider == "offline" or not reply.strip():
+        if timing_explanation and (provider == "offline" or not reply.strip() or _repeats_reading(reply, m.content)):
+            reply, provider = fallback, "computed"
+            out_meta["explained"] = True
+        elif provider == "offline" or not reply.strip():
             reply = fallback          # no model: the computed trail itself
         else:
             out_meta["explained"] = True
+            if context:
+                out_meta["book_context_used"] = True
         out_meta["provider"] = provider
         if expanded:
             out_meta["expanded"] = True
@@ -2363,6 +2378,10 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
 _MARRIED_LIFE = re.compile(
     r"\b(?:married life|marital (?:life|relationship)|shaadi ke baad ki life)\b"
     r"|वैवाहिक जीवन|शादीशुदा (?:ज़िंदगी|जिंदगी|जीवन)", re.I)
+_MARRIED_CORRECTION = re.compile(
+    r"(?:but |actually,? )?(?:i am|i['’]m) (?:already )?married|"
+    r"meri shaadi (?:pehle se )?ho (?:gayi|chuki) hai|main (?:already )?married h(?:oo|u)n|"
+    r"मेरी शादी (?:पहले ही )?हो (?:गई|चुकी) है|मैं शादीशुदा हूँ", re.I)
 
 
 def _relationship_turn(db, conv, profile, facts, birth, today, text):
@@ -2403,6 +2422,23 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     t = text.lower()
     today = _today_at(residence_birth(profile, birth))
     prior = _previous_reading(conv, profile)
+
+    # "OK" can accept a pending tool request. Once a forecast is complete it's
+    # an acknowledgement, not permission to run and charge for it again.
+    if prior.get("forecast_receipt") and (line := providers.social_reply(text)):
+        _add_msg(db, conv, "assistant", line, meta={"provider": "computed", "conversation_only": True})
+        return conv.messages[-2:]
+
+    previous_event = ((prior.get("analysis") or {}).get("decision") or {}).get("event") or {}
+    if (previous_event.get("event_type") == "marriage" and not _is_other(profile)
+            and _MARRIED_CORRECTION.fullmatch(t.strip().rstrip(".!। "))):
+        line = ("I misunderstood. What would you like to know about your marriage?",
+                "मुझसे समझने में गलती हुई। आप अपनी शादीशुदा ज़िंदगी के बारे में क्या जानना चाहेंगे?",
+                "Maine galat samjha. Aap apni married life ke baare mein kya jaanna chahenge?")[
+                    forecast_reply.language_index(text)]
+        _add_msg(db, conv, "assistant", line,
+                 meta={"reading_domain": "relationship", "service_free": True, "married": True})
+        return conv.messages[-2:]
 
     if re.fullmatch(r"compare my past milestones[.!? ]*", t.strip()) and not is_minor(profile):
         result = calibration.chart_check(facts, birth,
@@ -2630,7 +2666,7 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     # are the fallback when no model is available.
     history = _conversation_history(conv)
     route, routing_seconds = None, 0.0
-    if not _SOCIAL.fullmatch(t):
+    if not providers.social_reply(t) and not _DETAIL.fullmatch(t):
         started = time.monotonic()
         route = decider.route_turn(history, allow_external=_external_ok(profile), today=today,
                                    profile_context=_profile_brief(conv, profile, today))
@@ -2909,7 +2945,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     references_reading |= explicit_reuse is True
     factual = bool(re.search(r"\b(moon|sun|mars|mercury|venus|jupiter|saturn|rahu|ketu|lagna|"
                              r"ascendant|dasha|nakshatra|rashi|chart|kundli)\b", t))
-    social = _SOCIAL.fullmatch(t)
+    social = providers.social_reply(t)
     unclear_topic = not domain and not ((previous or prior.get("pending_domain")) and (period or references_reading))
     possible_event = domain and not event and re.search(r"\b(will|might|chance|likely|could i)\b", t)
     active_domain = previous.get("domain") or prior.get("pending_domain") or prior.get("reading_domain")
@@ -3198,9 +3234,11 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                      "accept their correction. If it missed, name the miss without fitting their answer back "
                      "to the chart. Do not defend the earlier reading or reply with a formula like "
                      "'thanks for the feedback'.")
-    if statement_only or (route is not None and route.is_statement):
-        notes.append("The latest message states a fact about the user's life; take it as true and respond to it "
-                     "naturally.")
+    if social:
+        notes.append("This is a social turn. Reply in one short line. Let a closing stand without a new question.")
+    elif statement_only or (route is not None and route.is_statement):
+        notes.append("Accept the fact they just gave you. If it answers your last question, pick up from there. "
+                     "Mention only what changes for them. Skip the previous reading and any question they answered.")
     # Retrieve once for the resolved forecast or a cached career placement.
     # Repairs reuse the same passages.
     book_context = _pillar_books(profile, analysis, history)
@@ -3264,12 +3302,14 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         if connection:
             reply += "\n\n" + connection
         if detail:
-            reply += (" " if connection or timing else "\n\n") + detail
+            reply += (" " if connection else "\n\n") + detail
         elif timing:
             hint = "" if _is_other(profile) else pillar_timing.checkpoint(analysis, text)
             if hint and connection and (analysis["decision"].get("event") or {}).get("event_type") == "promotion":
                 hint = concurrence.promotion_step(sources.comparison, forecast_reply.language_index(text)) or hint
-            reply, provider = (reply + " " + hint).strip(), "computed"
+            reply, provider = (reply + "\n\n" + hint).strip(), "computed"
+    if social and not analysis and "?" not in social and ("?" in reply or len(reply.split()) > 12):
+        reply, provider = social, "computed"
     if domain != "health" and not is_minor(profile) and not providers._health_relevant(history, analysis):
         if grid := _requested_grid(text, profile, today):
             reply = grid.text + "\n\n" + reply
@@ -3285,7 +3325,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         rendered = {k: bool(supplied[k] and _COMPARISON_METHODS[k].search(reply)) for k in ("palm", "numbers")}
         refs = getattr(book_context, "refs", [])
         rendered["books"] = bool(detail and detail in reply and (
-            detail == book_detail.milestone(analysis, refs, forecast_reply.language_index(text))
+            detail == book_detail.milestone(analysis, refs, forecast_reply.language_index(text), question=text)
             or (any(r.get("rule") == "d1_d9_recognition" for r in refs)
                 and re.search("navamsha|नवांश", detail, re.I))))
         methods = {e.method for e in sources.comparison.evidence} if sources.comparison else set()

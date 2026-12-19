@@ -84,7 +84,8 @@ def language_index(text):
         return ("en", "hi", "hinglish").index(selected)
     if re.search(r"[\u0900-\u097f]", text):
         return 1
-    return 2 if re.search(r"\b(?:meri|mera|mujhe|kab|kaise|kya|shaadi|naukri|hogi|hoga)\b", text, re.I) else 0
+    return 2 if re.search(r"\b(?:meri|mera|mujhe|kab|kaise|kya|shaadi|naukri|hogi|hoga|kyu[nm]?|"
+                          r"matlab|kitni|kitne|mahine|mein|rahi|raha|hai|hain)\b", text, re.I) else 0
 
 
 def _span(window, lang):
