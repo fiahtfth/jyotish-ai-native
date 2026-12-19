@@ -111,6 +111,17 @@ def _limit(a, lang):
         return ("The planetary periods and shorter transits don’t line up in any of the windows checked.",
                 "जाँची गई किसी भी अवधि में दशा और छोटे गोचर एक साथ अनुकूल नहीं हैं।",
                 "Check kiye gaye kisi bhi period mein dasha aur short-term transits saath nahi aa rahe.")[lang]
+    screen = audit.get("screen") or {}
+    if (sens.get("assumed_precision") == "exact" and screen.get("days")
+            and not screen.get("incomplete") and not screen.get("qualified_days")):
+        if screen.get("slow_sign") == 0:
+            return ("Neither Jupiter nor Saturn crossed the signs I checked for this question.",
+                    "इस सवाल के लिए देखी गई राशियों में गुरु और शनि का गोचर नहीं मिला।",
+                    "Is sawaal ke liye dekhi gayi rashiyon mein Guru aur Shani ka transit nahi mila.")[lang]
+        if screen.get("slow_bav") and not screen.get("both_contacts"):
+            return ("The slower transits stood out, but the Sun and Mars gave no matching short-term signal.",
+                    "धीमे गोचर के संकेत मिले, पर साथ में सूर्य या मंगल से समय की पुष्टि नहीं मिली।",
+                    "Slow transits dikhe, lekin saath mein Surya ya Mangal se timing ki pushti nahi mili.")[lang]
     if "scores" in audit and not candidates:
         return ("The transits don’t narrow it to a particular stretch of time.",
                 "गोचर से किसी खास अवधि का संकेत साफ़ नहीं है।",
@@ -436,6 +447,9 @@ def detail_options(a, question, palm="", *, references=()):
     lang = forecast_reply.language_index(question)
     choices = {key: lines[lang] for key, lines in _MILESTONES.get(event, {}).items()}
     stage = (a.get("career_context") or {}).get("stage")
+    from . import book_detail
+    if detail := book_detail.milestone(a, references, lang):
+        choices["event_context"] = detail
     if event in forecast_reply._TIPS and not stage:
         choices["step"] = forecast_reply._TIPS[event][lang]
     if event == "job_offer":

@@ -17,7 +17,7 @@ from ..astro import book_library, forecast_log, event_topics, career_events, cla
 from ..astro.constants import DOMAINS, DOMAIN_REMEDIES, SIGN_NAMES
 from .. import geo, moonmode, reply_language
 from . import concurrence, number_requests, palm_controls
-from . import forecast_reply, pillar_timing, quality
+from . import book_detail, forecast_reply, pillar_timing, quality
 from ..config import settings
 from ..policy import TERMS_VERSION
 from ..astro.engine import BirthInput, birth_fingerprint, engine, _ymd
@@ -172,6 +172,10 @@ def _precision_analysis(facts, birth, domain, start, end, profile, question="", 
             audit["tables"].append(classical.table("Reported milestones used in the birth-time search",
                                                   ["Life area", "Reported period"], rows))
     analysis["decision"] = prediction.decide(question, analysis, event, as_of=today)
+    from ..astro import event_guidance
+    resolved = (analysis["decision"].get("event") or {}).get("event_type")
+    if resolved:
+        analysis["milestone"] = {"target": event_guidance.target(resolved, question or "")}
     stopped = next((g for g in analysis.get("gates", []) if g["status"] == "stopped"), None)
     if stopped and stopped["detail"] not in analysis["decision"].get("reasons", []):
         analysis["decision"].setdefault("reasons", []).append(stopped["detail"])
@@ -2814,6 +2818,8 @@ def _pillar_detail(profile, history, analysis, book_context, routing_seconds, so
         return ""
     note = ("The forecast has already been rendered. Use the situation, chart and relevant reference "
             "material to select the single most helpful additional practical observation. "
+            "Prefer event_context when it clarifies the exact milestone asked about. "
+            "Avoid repeating an observation or suggesting a stage the person has already passed. "
             "Reply with its key alone or SKIP. Do not write any other text. Available options "
             + json.dumps(choices, ensure_ascii=False))
     try:
@@ -3278,8 +3284,10 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         supplied = {"books": bool(book_context), "palm": bool(sources.palm), "numbers": bool(sources.numbers)}
         rendered = {k: bool(supplied[k] and _COMPARISON_METHODS[k].search(reply)) for k in ("palm", "numbers")}
         refs = getattr(book_context, "refs", [])
-        rendered["books"] = bool(detail and any(r.get("rule") == "d1_d9_recognition" for r in refs)
-                                 and re.search("navamsha|नवांश", detail, re.I))
+        rendered["books"] = bool(detail and detail in reply and (
+            detail == book_detail.milestone(analysis, refs, forecast_reply.language_index(text))
+            or (any(r.get("rule") == "d1_d9_recognition" for r in refs)
+                and re.search("navamsha|नवांश", detail, re.I))))
         methods = {e.method for e in sources.comparison.evidence} if sources.comparison else set()
         verified = {"palm": "palm" in methods, "numbers": "numbers" in methods, "books": bool(refs)}
         audit = {**supplied, "supplied": supplied, "verified": verified, "references": refs,

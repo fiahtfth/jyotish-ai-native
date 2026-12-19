@@ -211,7 +211,7 @@ def timing_targets(facts, domain):
     return {target, facts["planets"][lord(target)]["sign"]}
 
 
-def window_audit(facts, birth, domain, when, calibrated):
+def window_audit(facts, birth, domain, when, calibrated, *, trace=None):
     spec, planets = K.DOMAINS[domain], facts["planets"]
     h = spec["houses"][0]
     target = facts["houses"][h]["sign"]
@@ -255,8 +255,21 @@ def window_audit(facts, birth, domain, when, calibrated):
             vowned = [str(i+1) for i in range(12) if lord((varga["Lagna"]["sign"]+i)%12) == n]
             placements.append(f"{n} D1 H{planets[n]['house']} (owns {','.join(owned) or '—'}), "
                               f"{spec['varga']} H{house(varga[n]['sign'], varga['Lagna']['sign'])} (owns {','.join(vowned) or '—'})")
-        gate("Multi-dasha", known, any(relevant(n) for n in active[:2]) and angle not in (2, 6, 8, 12)
-             and ya not in (2, 6, 8, 12) and relevant(yl) and touched,
+        # The original five tests, in order. Stop at the first failed condition.
+        failure = None
+        if not any(relevant(n) for n in active[:2]):
+            failure = "main_contact"
+        elif angle in (2, 6, 8, 12):
+            failure = "period_angle"
+        elif ya in (2, 6, 8, 12):
+            failure = "yogini_angle"
+        elif not relevant(yl):
+            failure = "yogini_contact"
+        elif not touched:
+            failure = "chara_contact"
+        if trace is not None and failure:
+            trace["first_failure"] = failure
+        gate("Multi-dasha", known, failure is None,
              ". ".join(placements) + f". AD from MD H{angle}. Yogini {yl} from AD H{ya}. "
              f"Chara {K.SIGN_NAMES[cs]} contacts {', '.join(touched) or 'none'}.")
     else:

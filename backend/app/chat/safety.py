@@ -46,6 +46,9 @@ _PREGNANCY = re.compile(
 _CHILD_TIMING = re.compile(
     r"\bwhen\b.{0,30}\b(?:have|get|conceive|expect|welcome|blessed with)\b.{0,15}"
     r"\b(?:a |an |our |another |my )?(?:child|baby|kid|son|daughter|first child)\b"
+    r"|\b(?:ba(?:cch|chch|chh|ch|cc)a|baby|ba(?:cch|chch|chh|ch|cc)e ka (?:janam|janm))\s+(?:kab|kb)\s+(?:paida\s+)?(?:hoga|hogi|honge|aayega)\b"
+    r"|\b(?:kab|kb)\s+(?:ba(?:cch|chch|chh|ch|cc)a|baby)\s+(?:paida\s+)?hoga\b"
+    r"|(?:बच्चे का जन्म|शिशु का जन्म|बच्चा|बेबी)\s+कब\s+(?:पैदा\s+)?(?:होगा|होगी|आएगा)"
     r"|\bwhen will (?:my|our|the) (?:child|baby) be born\b|\bsantan(?:\s+\w+)? kab\b|संतान .{0,15}कब", re.I)
 _SPOUSE_HEALTH = re.compile(
     r"(?:\b(?:husband|wife|spouse|pati|patni)\b|पति|पत्नी)(?:[^.!?।]{0,40}?)"

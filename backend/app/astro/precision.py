@@ -380,7 +380,7 @@ def confirmation(facts, birth: BirthInput, domain: str,
 # ------------------------------------------------------------------ timing
 
 def _contact_days(facts, birth: BirthInput, domain_signs: set,
-                 start: date, end: date, calibrated: bool) -> list[dict]:
+                 start: date, end: date, calibrated: bool, *, funnel=None) -> list[dict]:
     """Require independent charged slow and fast contacts on the same calendar date."""
     prastara = _prastara(facts, birth)
     if prastara is None:
@@ -392,6 +392,8 @@ def _contact_days(facts, birth: BirthInput, domain_signs: set,
     while t <= end:
         pos = engine.transit_positions((t.year, t.month, t.day), place, birth.settings)
         slow, fast, reasons = [], [], []
+        # Highest stage reached by one slow planet. Count a day only once.
+        stage = 0
         for name in _SLOW:
             rec = pos.get(name)
             if not rec or rec["sign"] not in domain_signs:
@@ -405,7 +407,14 @@ def _contact_days(facts, birth: BirthInput, domain_signs: set,
                 charged = calibrated and _kakshya_charged(
                     prastara, pid_of[name], rec["sign"], rec["degree"])
             sav, bav = facts.get("sarvastakavarga"), facts.get("binnashtakavarga")
-            if charged and sav and bav and sav[rec["sign"]] >= 28 and bav[pid_of[name]][rec["sign"]] >= 5:
+            stage = max(stage, 1)
+            if not (charged and sav and bav):
+                continue
+            stage = max(stage, 2)
+            if sav[rec["sign"]] < 28:
+                continue
+            stage = max(stage, 3)
+            if bav[pid_of[name]][rec["sign"]] >= 5:
                 slow.append(name)
                 reasons.append(f"{name} in bindu-charged kakshya of "
                                f"{kakshya_lord(k)} in {K.SIGN_NAMES[rec['sign']]}")
@@ -415,6 +424,11 @@ def _contact_days(facts, birth: BirthInput, domain_signs: set,
                 fast.append(name)
                 reasons.append(f"{name} transiting {K.SIGN_NAMES[rec['sign']]} "
                                f"— fast trigger")
+        if funnel is not None:
+            funnel["slow_sign"] += int(stage >= 1)
+            funnel["slow_charged"] += int(stage >= 2)
+            funnel["slow_sav"] += int(stage >= 3)
+            funnel["slow_bav"] += int(bool(slow))
         if slow and fast:
             days.append({"date": t, "score": 2 * len(slow) + len(fast), "reasons": reasons,
                          "slow": slow, "fast": fast})
@@ -472,18 +486,22 @@ def timing_windows(facts, birth: BirthInput, domain: str,
     if birth.birth_time_precision == "exact":
         domain_signs = classical.timing_targets(facts, domain)
         ref = "primary_house_and_lord"
-    days = _contact_days(facts, birth, domain_signs, start, end, calibrated)
-    screened, reasons = [], {"days": (end-start).days + 1, "both_contacts": len(days),
+    funnel = dict.fromkeys(("slow_sign", "slow_charged", "slow_sav", "slow_bav"), 0)
+    days = _contact_days(facts, birth, domain_signs, start, end, calibrated, funnel=funnel)
+    screened, reasons = [], {**funnel, "days": (end-start).days + 1, "both_contacts": len(days),
                              "incomplete": 0, "dasha": 0, "micro": 0, "independent": 0}
     # Evaluate each eligible day before ranking. A tie or a cap on displayed
     # windows must not hide a valid peak later in the same transit.
     if birth.birth_time_precision == "exact":
         for item in days:
-            count, _, gates = classical.window_audit(facts, birth, domain, item["date"], calibrated)
+            trace = {}
+            count, _, gates = classical.window_audit(facts, birth, domain, item["date"], calibrated, trace=trace)
             if any(g[1] == "Unavailable" for g in gates):
                 reasons["incomplete"] += 1
             elif gates[0][1] != "Aligned":
                 reasons["dasha"] += 1
+                key = "dasha_" + trace.get("first_failure", "other")
+                reasons[key] = reasons.get(key, 0) + 1
             elif gates[-1][1] != "Aligned":
                 reasons["micro"] += 1
             elif count < 3:

@@ -3,6 +3,8 @@
 from collections import Counter
 import json
 
+from . import prediction, preregistration, timing_review
+
 
 _REASON_LABELS = {
     "This is a retrospective interval, not a future event forecast.": "past_interval",
@@ -13,6 +15,7 @@ _REASON_LABELS = {
     "A confirmation method is unavailable.": "confirmation_unavailable",
     "The secondary methods conflict with a positive event forecast.": "conflicting_signals",
     "The natal and divisional checks give limited or unavailable support.": "limited_chart_support",
+    "The relevant divisional ascendant changes within the stated birth-time uncertainty.": "sensitive_divisional_chart",
     "The relevant divisional ascendant changes within five minutes.": "sensitive_divisional_chart",
     "No prospective window passed the aligned dasha and micro-timing checks.": "no_timing_window",
     "No window also met the rules for this specific career event.": "no_event_window",
@@ -28,8 +31,14 @@ def summarize(records, today):
     registered = 0
     stages = Counter()
     checks = Counter()
+    issued = []
+    review = timing_review.Review()
     for row in records:
         decision = row.forecast or "legacy"
+        verified = getattr(row, "registration", None) and preregistration.verify(row.registration, row)
+        if verified:
+            payload = json.loads(row.registration.payload_json)
+            review.include(payload)
         decisions[decision] += 1
         by_domain.setdefault(row.domain or "unknown", Counter())[decision] += 1
         if decision != "event_indicated":
@@ -52,6 +61,15 @@ def summarize(records, today):
                 reasons.update(labels or {"unclassified"})
             continue
         registered += int(row.registration is not None)
+        if verified:
+            fields = ("id", "profile_id", "forecast", "protocol", "event_type", "success_criteria",
+                      "created_at", "window_start", "window_end", "outcome", "outcome_at", "event_date")
+            entry = {field: getattr(row, field, None) for field in fields}
+            # A later report cannot be credited to an earlier review date.
+            if str(entry["outcome_at"] or "")[:10] > today.isoformat():
+                entry.update(outcome=None, outcome_at=None, event_date=None)
+            issued.append({**entry, "require_date": True, "verified": True,
+                           "source_group": timing_review.source_group(payload)})
         if row.outcome in ("happened", "partly", "did_not", "outside_window", "unsure"):
             outcome[row.outcome] += 1
         elif row.window_end and row.window_end < today:
@@ -59,7 +77,11 @@ def summarize(records, today):
         else:
             outcome["pending"] += 1
     eligible = decisions["abstain"] + decisions["event_indicated"]
+    score = prediction.scorecard(issued, today)
     return {
+        "timing_review": review.report(issued, today),
+        "prospective": {key: score[key] for key in ("prospective_forecasts", "duplicate_forecasts_excluded",
+                        "matured", "scored", "hits", "misses", "partial", "unresolved")},
         "recorded_decisions": dict(decisions),
         "recorded_assessments": eligible,
         "issued_share_of_recorded_assessments": decisions["event_indicated"] / eligible if eligible else None,

@@ -260,7 +260,19 @@ export type QualityMetrics = {
   attempts_by_purpose: Record<string, number>; charged_incomplete: number;
   reasons: Record<string, number>; reported_tokens: Record<string, number>; attempts_with_reported_usage: number;
 };
+export type TimingCounts = Partial<Record<"assessed" | "issued" | "eligible" | "matured" |
+  "scored" | "hits" | "outside", number>>;
 export type ForecastCoverage = {
+  timing_review?: {
+    events: Record<string, TimingCounts>;
+    sources: Record<string, TimingCounts>;
+    screen_days: Record<string, number>;
+    screen_assessments: Record<string, number>;
+  };
+  prospective?: {
+    prospective_forecasts: number; duplicate_forecasts_excluded: number; matured: number;
+    scored: number; hits: number; misses: number; partial: number; unresolved: number;
+  };
   since: string; recorded_assessments: number; registered_issued: number;
   recorded_decisions: Record<string, number>; outcome_counts: Record<string, number>;
   abstention_reasons: Record<string, number>;

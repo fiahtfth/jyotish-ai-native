@@ -7,6 +7,8 @@ import sqlite3
 import unicodedata
 from pathlib import Path
 
+from . import event_guidance
+
 log = logging.getLogger(__name__)
 INDEX = Path(__file__).resolve().parents[2] / "data" / "astrology_books.db"
 SCHEMA = """
@@ -128,7 +130,8 @@ def chart_conditions(facts):
     houses = facts.get("houses") or {}
     lords = {str(h): houses[h]["lord"] for h in (4, 7, 10, 12)
              if isinstance(houses.get(h), dict) and houses[h].get("lord") in planets}
-    return {"d1_debilitated_d9_exalted": matching, "lords": lords}
+    return {"d1_debilitated_d9_exalted": matching, "lords": lords,
+            "houses": {n.lower(): p["house"] for n, p in planets.items() if "house" in p}}
 
 
 # Decontextualize only the reviewed association, never the book's example chart.
@@ -222,7 +225,8 @@ class Context(str):
         from .preregistration import sha256
         value = super().__new__(cls, text)
         value.refs = [{"method": p["method"], "hash": sha256(p), "scope": p.get("scope", "background"),
-                       **({"rule": p["rule"]} if p.get("rule") else {})} for p in passages]
+                       **({"rule": p["rule"]} if p.get("rule") else {}),
+                       **({"provenance": p["provenance"]} if p.get("provenance") else {})} for p in passages]
         return value
 
 
@@ -251,6 +255,13 @@ def retrieve(analysis: dict) -> list[dict]:
                 active = set(_ACTIVE.findall(evidence))
                 query = subject + " AND " + _any(_METHODS[name])
                 rows = db.execute(sql, (query,)).fetchall()
+                # Use one reviewed note for this method only. Preserve specific
+                # recognition checks and fail closed on an empty or broken index.
+                if (name == "parashari" and rows
+                        and not (event == "promotion" and (analysis.get("book_conditions") or {}).get("d1_debilitated_d9_exalted"))
+                        and (note := event_guidance.reference(analysis))):
+                    found.append(note)
+                    continue
 
                 def relevance(row):
                     terms = row[3]

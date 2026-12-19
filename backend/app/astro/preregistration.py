@@ -72,6 +72,7 @@ def build(analysis: dict, *, question: str = "", settings_dict: dict | None = No
     event = decision.get("event") or {}
     requested = analysis.get("analysis_window") or {}
     window = decision.get("window") or requested
+    from .timing_review import freeze_screen
     audit = analysis.get("classical") or {}
     return {
         "schema": SCHEMA,
@@ -84,6 +85,7 @@ def build(analysis: dict, *, question: str = "", settings_dict: dict | None = No
         "calibrated": audit.get("calibrated"), "calibration_state": analysis.get("calibration_state"),
         "time_precision": (analysis.get("sensitivity") or {}).get("assumed_precision"),
         "timing_checks": audit.get("timing_checks"),
+        "timing_screen": freeze_screen(analysis),
         "domain": analysis.get("domain"),
         "rules_fired": rules_fired(analysis),
         "convergence": {"n_of_4": analysis.get("support_count"), "conflict": analysis.get("conflict_count"),
