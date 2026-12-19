@@ -71,18 +71,25 @@ def _span(text, today):
     return language.raw_window(text, today)
 
 
-def _when(value, approximate, say):
-    d = date.fromisoformat(value)
-    if approximate:
-        return str(d.year)
-    name = d.strftime("%b")
-    return f"{say(name, forecast_reply._HI_MONTHS[d.month - 1], name)} {d.year}"
+def _display_period(row, approximate):
+    """Keep the actual chart interval intact. A cross-year interval uses its midpoint year."""
+    first, last = (date.fromisoformat(row[k]) for k in ("start", "end"))
+    if not approximate and first.year == last.year and (first.month <= 6) == (last.month <= 6):
+        return {"year": first.year, "half": 1 if first.month <= 6 else 2}
+    return {"year": (first + (last - first) // 2).year, "half": None}
 
 
 def _label(row, approximate, say):
-    first, last = (_when(row[k], approximate, say) for k in ("start", "end"))
-    period = first if first == last else f"{first} – {last}"
-    return f"{period} · {say(*_LABELS[row['domain']])}"
+    # Old saved checks have only the original dates and a month-based label.
+    period = row.get("display_period") or _display_period(row, approximate)
+    year = period["year"]
+    if period["half"] == 1:
+        when = say(f"First half of {year}", f"{year} की पहली छमाही", f"{year} ka first half")
+    elif period["half"] == 2:
+        when = say(f"Second half of {year}", f"{year} की दूसरी छमाही", f"{year} ka second half")
+    else:
+        when = str(year)
+    return f"{when} · {say(*_LABELS[row['domain']])}"
 
 
 def _reply(rows, approximate, say, only):
@@ -117,7 +124,7 @@ def _reply(rows, approximate, say, only):
         line = f"{i}. {_label(row, approximate, say)}"
         if edge:
             before, after = [say(edge[k], forecast_reply._HI_PLANETS[edge[k]], edge[k]) for k in ("from", "to")]
-            line += f" ({before} → {after}, {_when(edge['date'], approximate, say)})"
+            line += f" ({before} → {after})"
         lines.append(line)
     lines.append(say("Count a match only if both the event and timing fit. This can’t verify your birth time.",
                      "घटना और समय दोनों सही हों तभी मेल मानें। इससे जन्म समय प्रमाणित नहीं होता।",
@@ -134,10 +141,12 @@ def handle(turn, last):
                                   "बताने के लिए धन्यवाद। मेरे अनुमान गलत थे। मैं उन्हें नए अनुमानों से नहीं बदलूँगा।",
                                   "Batane ke liye shukriya. Mere andaze galat the. Main unhe naye guesses se nahi badlunga."),
                               free=True, past_check_miss=True)
-        if re.fullmatch(r"when exactly|exact dates?|which day|exactly when|can you be more specific", text):
-            return turn.reply(say("I can’t narrow those periods to an exact date.",
-                                  "इन अवधियों से पक्की तारीख नहीं बताई जा सकती।",
-                                  "In periods se exact date confirm nahi hoti."), free=True, past_check_limit=True)
+        if re.fullmatch(r"when exactly|exact (?:dates?|months?)|which (?:day|month|quarter)|exactly when|"
+                        r"can you be more specific|(?:kaun|kon) se mahine|किस महीने|कौन सा महीना", text):
+            return turn.reply(say("I can’t narrow this check to a particular month or an exact date.",
+                                  "इस जाँच से कोई खास महीना या पक्की तारीख नहीं बताई जा सकती।",
+                                  "Is check se koi khaas mahina ya exact date confirm nahi hoti."),
+                              free=True, past_check_limit=True, maha_check=True)
     if not requested(text):
         return False
     if profile.birth_time_precision == "unknown" or turn.o.is_minor(profile) or turn.o._is_other(profile):
@@ -168,6 +177,7 @@ def handle(turn, last):
                               free=True, repeated_check=prior.id, maha_check=True)
     rows = maha_periods.select(turn.o.chart_facts(profile), birth, start, end, only_changes=only)
     for row in rows:
+        row["display_period"] = _display_period(row, approximate)
         row["label"] = _label(row, approximate, say)
     # Check disclosure only after ranking. It must never improve the selection.
     topics = {row["domain"] for row in rows}

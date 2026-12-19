@@ -102,7 +102,12 @@ def test_stream_is_past_only_repeatable_and_individually_rateable(headers, monke
     rows = answer["meta"]["past_checks"]
     assert len(rows) == 3 and answer["meta"]["past_independent"]
     assert rows[0]["change"] == dict(date="2012-12-01", **{"from": "Mars", "to": "Rahu"})
-    assert "Mars → Rahu" in answer["content"] and "Other possible periods" in answer["content"]
+    assert "(Mars → Rahu)" in answer["content"] and "Other possible periods" in answer["content"]
+    assert [r["label"].split(" · ")[0] for r in rows] == [
+        "Second half of 2012", "First half of 2013", "Second half of 2008"]
+    assert "Dec 2012" not in answer["content"] and " – " not in answer["content"]
+    assert rows[0]["display_period"] == {"year": 2012, "half": 2}
+    assert rows[0]["start"] == "2012-07-31" and rows[0]["end"] == "2012-09-03"
     assert not rows[-1].get("change") and all(r["label"] in answer["content"] for r in rows)
     assert "2012-12-01" not in answer["content"] and "%" not in answer["content"]
     assert client.get("/api/predictions", headers=headers).json()["predictions"] == []
@@ -114,9 +119,12 @@ def test_stream_is_past_only_repeatable_and_individually_rateable(headers, monke
     assert replay["content"] == answer["content"] and replay["meta"]["service_free"]
     assert replay["meta"]["repeated_check"] == answer["id"]
     hindi = send("मेरे जीवन की तीन घटनाएं बताओ", headers)[-1]
-    assert "मंगल → राहु" in hindi["content"] and hindi["meta"]["repeated_check"] == answer["id"]
+    assert "(मंगल → राहु)" in hindi["content"] and hindi["meta"]["repeated_check"] == answer["id"]
+    assert "2012 की दूसरी छमाही" in hindi["content"] and "2013 की पहली छमाही" in hindi["content"]
     roman = send("Meri life ke teen events batao", headers)[-1]
     assert "Mahadasha badalne" in roman["content"] and roman["meta"]["service_free"]
+    assert "2012 ka second half" in roman["content"] and "2013 ka first half" in roman["content"]
+    assert send("Which month?", headers)[-1]["meta"]["service_free"]
     assert "exact date" in send("When exactly?", headers)[-1]["content"]
 
 
@@ -147,6 +155,9 @@ def test_unknown_and_approximate_time(headers):
         else:
             assert "approximate" in answer["content"] and "Dec" not in answer["content"]
             assert answer["meta"]["past_checks"] and all("pratyantar" not in r for r in answer["meta"]["past_checks"])
+            assert "half" not in answer["content"] and " – " not in answer["content"]
+            for row in answer["meta"]["past_checks"]:
+                assert row["label"].split(" · ")[0] == str(row["display_period"]["year"])
 
 
 @pytest.mark.parametrize("minor,other", [(True, False), (False, True)])
@@ -170,3 +181,24 @@ def test_same_calendar_date_without_contiguous_times_is_not_a_change():
     left = dict(lords=["Mars", "Moon"], end="2010-01-01", end_jd=2455197.7)
     right = dict(lords=["Rahu", "Rahu"], start="2010-01-01", start_jd=2455197.9)
     assert not maha_periods.changes([left, right], date(2000, 1, 1), TODAY)
+
+
+@pytest.mark.parametrize("start,end,approximate,expected", [
+    ("2012-01-01", "2012-06-30", False, "First half of 2012"),
+    ("2012-07-01", "2012-12-31", False, "Second half of 2012"),
+    ("2012-02-01", "2012-02-29", False, "First half of 2012"),
+    ("2012-06-30", "2012-07-01", False, "2012"),
+    ("2012-11-01", "2013-01-04", False, "2012"),
+    ("2012-12-20", "2013-03-10", False, "2013"),
+    ("2012-12-01", "2013-01-31", False, "2012"),
+    ("2012-03-02", "2012-04-22", True, "2012"),
+    ("2012-08-12", "2014-12-02", True, "2013"),
+])
+def test_legacy_periods_replay_as_one_half_or_year_without_mutation(start, end, approximate, expected):
+    row = dict(domain="career", start=start, end=end, label="Legacy month range",
+               change={"date": "2012-12-01", "from": "Mars", "to": "Rahu"})
+    original = deepcopy(row)
+    reply = maha_checks._reply([row], approximate, lambda en, hi, roman: en, False)
+    assert f"1. {expected} · starting a different role at work (Mars → Rahu)" in reply
+    assert "Legacy" not in reply and "Dec 2012" not in reply
+    assert row == original
