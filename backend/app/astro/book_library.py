@@ -230,7 +230,23 @@ class Context(str):
         return value
 
 
-def retrieve(analysis: dict) -> list[dict]:
+# A local ranking preference only. Never place biographical text in FTS or
+# broaden a method's eligibility because of the person's circumstances.
+_FOCUS = {
+    "independent": ("business", "enterprise", "trade", "commerce", "व्यापार"),
+    "employee": ("service", "employment", "salary", "promotion", "नौकरी"),
+    "unemployed": ("job search", "appointment", "new employment"),
+    "retired": ("retirement", "consultancy", "advisory"),
+    "applying": ("application", "opportunity", "appointment"),
+    "interviewing": ("interview", "selection", "appointment"),
+    "offer_received": ("joining", "taking charge", "commencement", "start work"),
+    "review_scheduled": ("recognition", "promotion", "advancement"),
+    "student": ("student", "study", "training", "examination", "education", "विद्या"),
+    "married": ("married life", "marital", "spouse", "partnership", "दाम्पत्य"),
+}
+
+
+def retrieve(analysis: dict, *, focus=()) -> list[dict]:
     """Match the resolved event and actual four-pillar findings. No birth inputs needed."""
     topic = TOPICS.get(analysis.get("domain"))
     signals = _signals(analysis)
@@ -240,6 +256,7 @@ def retrieve(analysis: dict) -> list[dict]:
     label = event.replace("_", " ") if event else ""
     event_terms = _EVENTS.get(event, (label,) if label else ())
     concepts = _CONCEPTS.get(event, ())
+    preferences = tuple(word for key in focus for word in _FOCUS.get(key, ()))
     subjects = (*topic, *event_terms, *concepts)
     subject = _any(subjects)
     sql = """SELECT file, page, body, terms FROM passages WHERE passages MATCH ?
@@ -271,7 +288,7 @@ def retrieve(analysis: dict) -> list[dict]:
                     score = (3 * bool(any(word in terms for word in event_terms))
                              + 4 * len(active & words) + 2 * len(matched) - len(words - clues))
                     score += 3 * any(normalise(term) in terms for term in concepts)
-                    return score, -len(terms)
+                    return score, _mentions(terms, preferences), -len(terms)
 
                 for file, page, body, terms in sorted(rows, key=relevance, reverse=True):
                     if (file, page) in seen or len(body) > 1500 or _UNRELATED.search(terms):
@@ -309,8 +326,8 @@ def retrieve(analysis: dict) -> list[dict]:
     return found
 
 
-def prompt_context(analysis: dict) -> str:
-    passages = retrieve(analysis)
+def prompt_context(analysis: dict, *, focus=()) -> str:
+    passages = retrieve(analysis, focus=focus) if focus else retrieve(analysis)
     if not passages:
         return ""
     # The provider may truncate the main evidence list. Keep each method's
@@ -330,7 +347,7 @@ def prompt_context(analysis: dict) -> str:
         + json.dumps([{"method": p["method"], "scope": p.get("scope", "background"), "excerpt": p["text"]} for p in passages], ensure_ascii=False), passages
     )
 
-def background_context(facts, domain, window=None):
+def background_context(facts, domain, window=None, *, focus=()):
     """Search using only a cached natal placement or overlapping dasha rows."""
     if domain not in TOPICS:
         return ""
@@ -347,4 +364,7 @@ def background_context(facts, domain, window=None):
         planet = facts.get("planets", {}).get(ruler)
         if planet:
             evidence.append(f"House {house} lord {ruler} in {planet['sign_name']}, house {planet['house']}")
-    return prompt_context({"domain": domain, "background": evidence[:6], "book_conditions": chart_conditions(facts)}) if evidence else ""
+    if not evidence:
+        return ""
+    background = {"domain": domain, "background": evidence[:6], "book_conditions": chart_conditions(facts)}
+    return prompt_context(background, focus=focus) if focus else prompt_context(background)

@@ -282,7 +282,9 @@ class Turn:
                           and memory.reading_meta(m).get("past_checks")), None)
             if prior:
                 return self.reply(prior.content, free=True, repeated_check=prior.id)
-            rows = quality.historical_checks(self.o.chart_facts(self.p), self.p, self.o._today_at(self.o.birth_input(self.p)))
+            rows = quality.historical_checks(
+                self.o.chart_facts(self.p), self.p, self.o._today_at(self.o.birth_input(self.p)),
+                reported=memory.saved(self.conv.messages, self.p.calc_fingerprint))
             return self.reply(quality.check_reply(rows), past_checks=rows, free=not rows)
         return False
 

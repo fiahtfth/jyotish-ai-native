@@ -6,9 +6,11 @@ for the last ~15 years, the user's own reported events and the Saturn/Jupiter
 transits over the domain's key houses, and matches the event to a period
 itself. Nothing here writes the answer."""
 from datetime import date, timedelta
+import re
 
 from ..astro import constants as K
 from ..astro import transits
+from .context import age_on
 
 HORIZON_YEARS = 15
 _MAX_ROWS = 40
@@ -38,30 +40,31 @@ def lord_links(facts, lord, domain) -> dict:
             "varga_links": varga_house in houses if varga_house else False}
 
 
-def antardasha_table(facts, today: date, years=HORIZON_YEARS, born: date | None = None) -> list[dict]:
+def antardasha_table(facts, today: date, years=HORIZON_YEARS, born: date | None = None, *, bounds=None) -> list[dict]:
     """Antardashas overlapping [today - years, today] with their dates."""
-    start = today - timedelta(days=int(365.25 * years))
+    start, end = bounds or (today - timedelta(days=int(365.25 * years)), today)
+    start, end = max(start, born or date.min), min(end, today)
     rows = []
     for p in facts["vimshottari"]["periods"]:
         if len(p["lords"]) != 2:
             continue
         s, e = _d(p["start"]), _d(p["end"])
-        if e < start or s > today:
+        if e < start or s > end:
             continue
         rows.append({"maha": p["lords"][0], "antar": p["lords"][1], "start": s.isoformat(),
                      "end": e.isoformat(), "running": s <= today <= e})
     return rows[-_MAX_ROWS:]
 
 
-def transit_years(birth, facts, domain, today: date, years=HORIZON_YEARS) -> list[dict]:
+def transit_years(birth, facts, domain, today: date, years=HORIZON_YEARS, *, bounds=None) -> list[dict]:
     """Saturn/Jupiter stays over the domain's two key houses."""
     houses = K.DOMAINS[domain]["houses"][:2]
     lagna = facts["lagna"]["sign"]
-    start = today - timedelta(days=int(365.25 * years))
+    start, end = bounds or (today - timedelta(days=int(365.25 * years)), today)
     out = []
     for planet in ("Saturn", "Jupiter"):
         try:
-            intervals = transits.sign_intervals(birth, planet, start, today)
+            intervals = transits.sign_intervals(birth, planet, start, end)
         except Exception:
             continue
         for sign, first, last in intervals:
@@ -71,15 +74,24 @@ def transit_years(birth, facts, domain, today: date, years=HORIZON_YEARS) -> lis
     return out
 
 
-def reported_events(profile, remembered=()) -> list[str]:
+def dated_in(quote, bounds):
+    return any(not bounds or bounds[0].year <= int(year) <= bounds[1].year
+               for year in re.findall(r"\b(?:19|20)\d{2}\b", quote))
+
+
+def reported_events(profile, remembered=(), *, domain=None, bounds=None) -> list[str]:
     """What the user has said happened: dated milestones and remembered quotes."""
     lines = []
     for m in getattr(profile, "milestones", []) or []:
+        if domain and m.domain != domain or bounds and not bounds[0].year <= m.year <= bounds[1].year:
+            continue
         when = f"{m.year}-{m.month:02d}" if m.month else str(m.year)
         lines.append(f"{when}: {m.description or m.domain}")
     for item in remembered:
         quote = item.get("quote") if isinstance(item, dict) else None
-        if quote and item.get("slot") != "goal" and quote not in lines:
+        if (quote and item.get("kind") == "milestone" and item.get("slot") != "goal"
+                and (not domain or item.get("domain") == domain)
+                and dated_in(quote, bounds) and quote not in lines):
             lines.append(quote[:200])
     return lines[:10]
 
@@ -99,30 +111,39 @@ def likely_periods(table, facts, domain, limit=2) -> list[dict]:
     return [r for _, _, r in scored[:limit]]
 
 
-def build(facts, birth, profile, domain, today: date, remembered=()) -> dict:
+def build(facts, birth, profile, domain, today: date, remembered=(), *, bounds=None) -> dict:
     """Return {'data': {...}, 'note': str} for the model."""
     spec = K.DOMAINS[domain]
-    table = antardasha_table(facts, today)
+    born = date(profile.year, profile.month, profile.day)
+    lo, hi = bounds or (today - timedelta(days=int(365.25 * HORIZON_YEARS)), today)
+    span = (max(lo, born), min(hi, today))
+    table = antardasha_table(facts, today, born=born, bounds=span)
     for row in table:
+        row["age_start"] = age_on(profile, max(_d(row["start"]), span[0]))
+        row["age_end"] = age_on(profile, min(_d(row["end"]), span[1]))
         row["antar_links"] = lord_links(facts, row["antar"], domain)
         row["maha_links"] = lord_links(facts, row["maha"], domain)
-    events = reported_events(profile, remembered)
-    transit = transit_years(birth, facts, domain, today)
+    events = reported_events(profile, remembered, domain=domain, bounds=span)
+    transit = transit_years(birth, facts, domain, today, bounds=span) if span[0] < span[1] else []
     likely = [] if events else likely_periods(table, facts, domain)
     lines = []
     for r in table:
         a = r["antar_links"]
-        lines.append(f"{r['maha']}/{r['antar']} {r['start']} to {r['end']}"
+        lines.append(f"{r['maha']}/{r['antar']} {r['start']} to {r['end']} "
+                     f"(age {r['age_start']}–{r['age_end']} in the relevant interval)"
                      f"{' (running)' if r['running'] else ''}; {r['antar']} owns {a['owns']}, in house {a['house']}, "
                      f"{a['varga']} house {a['varga_house']}")
     note = [
         f"PAST-TENSE QUESTION about {domain}. Do not forecast and do not give a future window. "
-        f"Antardasha periods of the last {HORIZON_YEARS} years (key houses {spec['houses']}, "
+        "Use age and opportunities at the time. For a school-age period consider studies or training "
+        "before employment. Do not assume a job, partner or today's circumstances. "
+        f"Antardasha periods overlapping {span[0]} to {span[1]} (key houses {spec['houses']}, "
         f"varga {spec['varga']}): " + " | ".join(lines) + ".",
     ]
     if events:
         note.append("The user has reported these events: " + "; ".join(events) + ". Match the event they ask "
-                    "about to the Antardasha running at that date and name the Antardasha change dates.")
+                    "about to the Antardasha running at that date. Attribute reported facts to the user. "
+                    "Never claim to have independently predicted them.")
     else:
         names = "; ".join(f"{r['maha']}/{r['antar']} ({r['start']} to {r['end']})" for r in likely)
         note.append("The user has not said when it happened. Offer the 1-2 most likely periods from the chart"

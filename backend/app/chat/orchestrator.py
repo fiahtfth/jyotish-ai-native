@@ -27,7 +27,7 @@ from ..db import (
     _utcnow,
 )
 from ..llm import decider, providers
-from . import career, language, memory, retrospective, safety, services
+from . import career, circumstances, language, memory, retrospective, safety, services
 from . import context as dkp_context
 
 log = logging.getLogger(__name__)
@@ -1060,6 +1060,13 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
         return conv.messages[start_len:]
 
     if followup := timing_followup(conv, profile, text):
+        # A short answer to our question can also be a new user-reported
+        # milestone in an application. Keep only explicit first-person facts.
+        if not _is_other(profile) and circumstances.fact(text):
+            local = memory.capture(text, relation="self", allow_external=False)
+            if local:
+                msg.meta_json = json.dumps({memory.KEY: [dict(e, fingerprint=profile.calc_fingerprint)
+                                                        for e in local]}, ensure_ascii=False)
         link = (_previous_reading(conv, profile).get("forecast_receipt") or {}).get("registration")
         receipt = {"registration": link, "reply_hash": preregistration.sha256(followup),
                    "verification": "clarification", "sources": {"reused_decision": True}}
@@ -1070,6 +1077,9 @@ def handle_message(db: Session, conv: Conversation, profile: BirthProfile,
         return conv.messages[start_len:]
 
     entries = memory.capture(text, relation=profile.relation or "self", allow_external=_external_ok(profile))
+    for entry in entries:
+        if entry["kind"] == "personal" and (entry["slot"] == "location" or circumstances.fact(entry["quote"])):
+            entry["fingerprint"] = profile.calc_fingerprint
     feedback = _consultation_feedback(conv, profile, text) if conv.state == "open" else None
     if feedback:
         entries.append(feedback)
@@ -1782,6 +1792,12 @@ def _stated_facts(conv, profile) -> list[str]:
             and e.get("slot") != "goal" and e.get("quote")][:5]
 
 
+def _situation(conv, profile):
+    if _is_other(profile) or is_minor(profile):
+        return circumstances.Situation()
+    return circumstances.resolve(memory.saved(conv.messages, profile.calc_fingerprint))
+
+
 _WANTS_DETAIL = re.compile(
     r"\b(detail(?:ed|s)?|in[- ]depth|elaborate|explain|reasoning|reason|why|how come|step[- ]by[- ]step|"
     r"full (?:analysis|reading|report)|complete (?:analysis|reading|report)|breakdown|calculations?|evidence|"
@@ -2094,16 +2110,16 @@ def _reading_sources(profile, today, domain, history, analysis, facts, *, bounds
     return _ReadingSources(palm, numbers, comparison)
 
 
-def _background_books(profile, history, facts, domain, window=None):
+def _background_books(profile, history, facts, domain, window=None, *, focus=()):
     if (settings.LLM_PROVIDER == "offline" or not _external_ok(profile) or is_minor(profile)
             or profile.birth_time_precision != "exact" or providers._health_relevant(history, None)):
         return ""
-    return book_library.background_context(facts, domain, window)
+    return book_library.background_context(facts, domain, window, focus=focus)
 
 
 def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=None, note="",
                     routing_seconds=0, remembered=(), constrain=True, domain=None, book_context="", system_suffix="",
-                    sources=None):
+                    sources=None, bounds=None, historical=False):
     """The model writes the reply; deterministic code supplies the computed
     facts and analysis and checks the result. Returns (reply, provider)."""
     if "current_vimshottari" not in facts:
@@ -2113,9 +2129,12 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
         # Lagna, Lagna houses, Lagna vargas, arudhas, KP and bhava never reach the model.
         facts = moonmode.chandra_facts(facts, birth, today, strict=True)
         analysis, constrain = None, False
+    situation = circumstances.Situation() if historical else _situation(conv, profile)
+    reports = retrospective.reported_events(profile, remembered, domain=domain, bounds=bounds) if historical else ()
     context_note = (_context_prefix(profile)
                     + dkp_context.build(profile, today, facts, profile.milestones,
-                                        stated_facts=_stated_facts(conv, profile)) + "\n"
+                                        stated_facts=() if historical else _stated_facts(conv, profile),
+                                        bounds=bounds, situation=situation, historical=historical) + "\n"
                     + "Use the supplied Vimshottari dates for period boundaries. Use the resolved event and "
                     "analysis window when supplied. Answer using the selected divisional chart when present. "
                     + note + " " + safety.context_note(_last_user_text(history), minor=is_minor(profile)))
@@ -2152,6 +2171,10 @@ def _generate_reply(conv, profile, facts, birth, today, history, *, analysis=Non
             check = verify.verify_response(reply, facts, {"grounding_text": grounding, "citations_provided": False})
             errors = [issue["message"] for issue in quality.final_issues(
                 question, reply, completion=providers.last_completion())]
+            if not system_suffix and (conflict := situation.conflict(reply)):
+                errors.append(conflict)
+            if reports and quality.claims_discovery(reply, reports):
+                errors.append("Attribute the reported event to the user. Do not claim to have predicted it.")
             if _unverified_source(reply, sources, detail=bool(system_suffix)):
                 errors.append("Omit unverified palm claims and numerical values. The app renders verified facts.")
             if comparison:
@@ -2215,11 +2238,13 @@ def _period_outlook(db, conv, profile, facts, birth, window, *, domain=None, eve
                 f"COMPUTED OUTLOOK (the dasha periods running in that window): {result['reading']} "
                 f"{gist} Do not ask the user for a time frame or what they want to explore.")
         turns = history if history is not None else _conversation_history(conv)
-        books = _background_books(profile, turns, facts, domain or "direction", window)
+        books = _background_books(profile, turns, facts, domain or "direction", window,
+                                  focus=_situation(conv, profile).focus(domain) if window[1] >= today else ())
         sources = _reading_sources(profile, today, domain or "direction", turns, None, facts, bounds=window)
         written, provider = _generate_reply(conv, profile, facts, birth, today, turns,
                                             note=note, routing_seconds=routing_seconds, constrain=False,
-                                            domain=domain, book_context=books, sources=sources)
+                                            domain=domain, book_context=books, sources=sources,
+                                            bounds=window, historical=window[1] < today)
         if provider != "offline" and written.strip():
             reply = written
     reply = _apply_disclaimer(reply, domain, _disclaimer_shown(conv, domain))
@@ -2354,7 +2379,8 @@ def _explain_previous(db, conv, profile, facts, birth, text, history, routing_se
             out_meta = dict(meta)
         else:
             return False  # Evidence from an older, unrelated reading does not answer this question.
-        context = _pillar_books(profile, model_analysis, history)
+        context = _pillar_books(profile, model_analysis, history,
+                                focus=_situation(conv, profile).focus(model_analysis.get("domain")))
         reply, provider = _generate_reply(conv, profile, facts, birth, _today_at(birth), history,
                                           analysis=model_analysis, note=_EXPLAIN_NOTE,
                                           routing_seconds=routing_seconds, book_context=context)
@@ -2666,7 +2692,8 @@ def _open_turn_body(db, conv, profile, facts, birth, text, on_delta=None) -> lis
     # are the fallback when no model is available.
     history = _conversation_history(conv)
     route, routing_seconds = None, 0.0
-    if not providers.social_reply(t) and not _DETAIL.fullmatch(t):
+    if (not providers.social_reply(t) and not _DETAIL.fullmatch(t)
+            and not circumstances.followup_target(prior.get("context_choice"), text)):
         started = time.monotonic()
         route = decider.route_turn(history, allow_external=_external_ok(profile), today=today,
                                    profile_context=_profile_brief(conv, profile, today))
@@ -2807,6 +2834,11 @@ def _profile_brief(conv, profile, today) -> str:
              f"born in {profile.place_name or 'an unknown place'}"]
     if _is_other(profile):
         parts.append(f"the chart is the user's {profile.relation}'s, not the user's")
+    situation = _situation(conv, profile)
+    if not situation.location and (residence := dkp_context.residence_label(profile)):
+        parts.append(f"current residence on file: {residence}")
+    if current := situation.note():
+        parts.append(current)
     stated = _stated_facts(conv, profile)
     if stated:
         parts.append("stated facts: " + "; ".join(s[:120] for s in stated))
@@ -2839,10 +2871,10 @@ def _turn_feedback(conv) -> list[dict]:
     return [e for e in json.loads(last.meta_json or "{}").get(memory.KEY, []) if e.get("kind") == "feedback"]
 
 
-def _pillar_books(profile, analysis, history):
+def _pillar_books(profile, analysis, history, *, focus=()):
     if (analysis and analysis.get("pillars") and settings.LLM_PROVIDER != "offline"
             and _external_ok(profile) and not is_minor(profile) and not providers._health_relevant(history, analysis)):
-        return book_library.prompt_context(analysis)
+        return book_library.prompt_context(analysis, focus=focus) if focus else book_library.prompt_context(analysis)
     return ""
 
 
@@ -2892,23 +2924,28 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     selected_prior_window = bool(prior_window and (
         previous.get("period_requested") or (not previous and prior.get("requested_window"))))
     today = _today_at(residence_birth(profile, birth))
-    focus = language.focus_text(text)
+    situation = _situation(conv, profile)
+    selection = circumstances.followup_target(prior.get("context_choice"), text)
+    focus = selection or language.focus_text(text)
     # A past year inside a statement ("I married in 2015 and moved in 2019")
     # is a fact, not the period asked about.
-    target = language.target_question(focus)
+    target = language.target_question(memory.after_current_facts(focus))
     question = language.strip_past_statements(target, today)
-    statement_only = not question
+    statement_only = not question or bool(circumstances.fact(text))
     topic_text = question or target
     domain = detect_domain(topic_text)
     if route is not None:
         domain = route.topic if route.topic in DOMAINS else (domain if route.topic == "continue" else None)
     if (not domain and re.search(r"\bwhen (?:do|can|will|should) i join\b", topic_text, re.I)
-            and career_events.reported_stage("job_change", [focus]) == "offer_received"):
+            and (situation.search == "offer_received"
+                 or career_events.reported_stage("job_change", [focus]) == "offer_received")):
         domain = "career"
     descriptive = (not statement_only and not (route and (route.is_feedback or route.is_statement))
                    and language.asks_for_interpretation(topic_text))
     general = not descriptive and not (domain or varga) and language.general_outlook(topic_text)
     period, window_note = (language.resolve_window(question, today, prior_window) if question else (None, None))
+    if selection:
+        period = period or prior_window
     if (period is None and route is not None and route.window and not statement_only and not descriptive
             and not (target != focus and language.resolve_window(focus, today)[0] == route.window)):
         period, window_note = route.window, None
@@ -3000,8 +3037,9 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         varga = varga or "D10"
 
     continuing = bool(period or references_reading)
+    past_topic = (prior.get("retrospective") or {}).get("domain")
     if not domain and continuing and not factual and not varga:
-        domain = previous.get("domain") or prior.get("pending_domain")
+        domain = previous.get("domain") or prior.get("pending_domain") or past_topic
         if not event and domain == prior.get("pending_domain"):
             event = prior.get("pending_event")
     prior_chart = prior.get("varga")
@@ -3021,7 +3059,10 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     same_topic = domain and domain == previous.get("domain")
     if not event and not domain_only and same_topic and continuing and not prediction.is_field_question(focus) and not re.search(r"\b(?:instead|actually|not|generally)\b", t):
         event = previous.get("decision", {}).get("event")
-    keep_period = same_topic or references_reading or (not previous and prior.get("requested_window"))
+    # A prior year attached to a clarification or a past check does not
+    # silently become the period for a new, unrelated question.
+    keep_period = same_topic or references_reading or (
+        not previous and not past_topic and not prior.get("context_choice") and prior.get("requested_window"))
     if explicit_reuse is not None:
         keep_period = explicit_reuse
     elif reuse_period is False:
@@ -3046,8 +3087,6 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     if interpret:
         event = inherited_period = None
     window = period or inherited_period
-    if domain and window and language.is_long_window(window):
-        return _period_outlook(db, conv, profile, facts, birth, window, domain=domain, event=event)
     analysis = None
     wants_forecast = bool(re.search(
         r"\b(will|when|predict|prediction|forecast|outlook|future|coming|next|likely|soon|timing|kab)\b",
@@ -3061,6 +3100,39 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     tense = (route.tense if route is not None and route.tense else decider.detect_tense(topic_text))
     if interpret:
         tense = "natal"
+    historical = (tense == "past" or bool(window and window[1] < today)
+                  or bool(past_topic and past_topic == domain and references_reading and not period
+                          and explicit_reuse is not False))
+    if historical:
+        # An occupation, address or partner reported today is not a fact
+        # about a past period. Only use events dated to the relevant era.
+        situation = circumstances.Situation()
+        wants_forecast = False
+    if window and window[1] < date(birth.year, birth.month, birth.day):
+        _add_msg(db, conv, "assistant", reply_language.choose(
+            "That period is before the birth date on this profile. Which year did you mean?",
+            "यह समय इस प्रोफ़ाइल की जन्मतिथि से पहले का है। आपका मतलब किस साल से था?",
+            "Ye waqt is profile ki birth date se pehle ka hai. Aap kis saal ki baat kar rahe hain?"),
+            meta={"clarifying": True, "service_free": True})
+        return conv.messages[-2:]
+    if (event and not historical and wants_forecast and not statement_only and not _turn_feedback(conv)
+            and not (route and (route.is_statement or route.is_feedback))):
+        event_key = event.get("event_type")
+        obstacle = circumstances.clarify(situation, event_key, topic_text, window or language.default_window(today))
+        if obstacle:
+            _add_msg(db, conv, "assistant", obstacle, meta={
+                "context_choice": event_key, "clarifying": True, "service_free": True,
+                "fingerprint": profile.calc_fingerprint,
+                **({"requested_window": [day.isoformat() for day in window]} if window else {})})
+            return conv.messages[-2:]
+    if event and wants_forecast and not statement_only:
+        limit = situation.limit(event.get("event_type"), topic_text)
+        candidate = window or language.default_window(today)
+        if limit and candidate[0].year < limit <= candidate[1].year:
+            window = (date(limit, 1, 1), candidate[1])
+            window_note = f"The user cannot make this move before {limit}. Only assess the eligible part of the period."
+    if domain and window and language.is_long_window(window):
+        return _period_outlook(db, conv, profile, facts, birth, window, domain=domain, event=event)
     # A past question is matched to periods already lived; an untimed one is
     # a natal reading. Neither gets a forecast window.
     if tense == "past" and domain and period is None:
@@ -3083,7 +3155,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     # ("why", clarifications, feedback, statements) and "second opinion" stay on
     # the legacy path. Moon mode is fine: core reads from the Moon sign itself.
     feedback = _turn_feedback(conv)
-    if (settings.ENGINE == "core" and domain and not is_minor(profile) and not feedback
+    if (settings.ENGINE == "core" and domain and not is_minor(profile) and not feedback and not historical
             and (wants_forecast or (event and tense == "future"))
             and not references_reading and not statement_only
             and not (route and (route.is_feedback or route.clarifying_question))
@@ -3093,7 +3165,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                                     routing_seconds=routing_seconds, asked_window=period)
         if card_msgs is not None:
             return card_msgs
-    if (domain and window is not None and not moon_mode and not ground_window_only
+    if (domain and window is not None and not moon_mode and not ground_window_only and not historical
             and (not selected or event or period or default_used)):
         # An accepted domain-only correction must survive the engine's event
         # inference even if the original message names the rejected event.
@@ -3106,9 +3178,13 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         if default_used:
             analysis["default_window"] = True
         career_event = (analysis["decision"].get("event") or {}).get("event_type")
-        if career_event in career_events.RULES and not _is_other(profile):
+        if career_event in career_events.RULES and not _is_other(profile) and not historical:
             user_messages = [m["content"] for m in history if m["role"] == "user"]
-            if stage := career_events.reported_stage(career_event, user_messages):
+            stage = (career_events.reported_stage(career_event, [text]) or situation.stage(career_event)
+                     or career_events.reported_stage(career_event, user_messages))
+            if stage == "offer_received" and career_event == "job_offer" and circumstances.another_offer(topic_text):
+                stage = None
+            if stage and stage != "unknown":
                 analysis["career_context"] = {"stage": stage, "source": "user_reported"}
                 if stage in ("review_scheduled", "interviewing"):
                     for message in reversed(user_messages[-6:]):
@@ -3180,10 +3256,14 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
              "domain_remedy": DOMAIN_REMEDIES.get(domain or ""),
              "window_label": language.window_label(window) if window else None}
     recent_user_text = [m["content"] for m in providers._prompt_history(history) if m["role"] == "user"]
-    remembered = memory.relevant(memory.saved(conv.messages, profile.calc_fingerprint), domain, focus, recent_user_text)
+    saved = memory.saved(conv.messages, profile.calc_fingerprint)
+    remembered = memory.relevant(saved, domain, focus, recent_user_text)
+    if historical:
+        remembered = [item for item in saved if item["kind"] == "milestone" and item["domain"] == domain
+                      and retrospective.dated_in(item.get("quote", ""), window)][:6]
     # Official outcomes stay attached to their original forecasts and are
     # available for context only when the current question is about that topic.
-    if domain and len(remembered) < 4:
+    if domain and not historical and len(remembered) < 4:
         outcomes = (db.query(PredictionRecord)
                     .filter(PredictionRecord.profile_id == profile.id, PredictionRecord.domain == domain,
                             PredictionRecord.forecast == "event_indicated", PredictionRecord.outcome.isnot(None))
@@ -3213,8 +3293,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         notes.append(f"The user refers to {language.window_label(period)} "
                      f"({period[0].isoformat()} to {period[1].isoformat()}).")
     retro = None
-    if tense == "past" and domain and not selected:
-        retro = retrospective.build(facts, birth, profile, domain, today, remembered)
+    if historical and domain and not selected and not statement_only:
+        retro = retrospective.build(facts, birth, profile, domain, today, remembered, bounds=window)
         notes.append(retro["note"])
     elif tense == "natal" and not analysis:
         notes.append("The user asks for an untimed interpretation of the chart. Do not give dates, periods or "
@@ -3241,10 +3321,13 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                      "Mention only what changes for them. Skip the previous reading and any question they answered.")
     # Retrieve once for the resolved forecast or a cached career placement.
     # Repairs reuse the same passages.
-    book_context = _pillar_books(profile, analysis, history)
-    if not analysis and (career_fit or (varga in (None, "D1") and number_requests.classify(text).combined
+    book_focus = situation.focus(domain)
+    book_context = _pillar_books(profile, analysis, history, focus=book_focus)
+    if retro and window:
+        book_context = _background_books(profile, history, facts, domain, window)
+    elif not analysis and (career_fit or (varga in (None, "D1") and number_requests.classify(text).combined
                                         and not _is_grid_comparison(text))):
-        book_context = _background_books(profile, history, facts, domain)
+        book_context = _background_books(profile, history, facts, domain, focus=book_focus)
     detail = ""
     connection = ""
     phase, timing = None, ""
@@ -3257,8 +3340,9 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             and not providers._health_relevant(history, analysis)):
         phase = pillar_timing.chart_phase(analysis, facts)
         timing = pillar_timing.reading(analysis, text, phase=phase)
-    issued = analysis and analysis["decision"]["disposition"] == "event_indicated"
-    sources = _reading_sources(profile, today, domain, history, analysis, facts)
+    issued = analysis and not historical and analysis["decision"]["disposition"] == "event_indicated"
+    sources = _reading_sources(profile, today, domain, history, analysis, facts,
+                               bounds=window if historical else None)
     combined = number_requests.classify(text).combined
     if timing or issued:
         lang = forecast_reply.language_index(text)
@@ -3286,7 +3370,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         reply, provider = _generate_reply(conv, profile, facts, birth, today, history, analysis=analysis,
                                           note=" ".join(notes), routing_seconds=routing_seconds,
                                           remembered=remembered, domain=domain, book_context=book_context,
-                                          sources=sources)
+                                          sources=sources, bounds=window, historical=historical)
         if (book_context and (provider == "offline" or not reply.strip())
                 and "incomplete_fallback" not in (providers.turn_trace.get() or {}).get("checks", [])):
             reply = providers.offline_response(history, facts, analysis)
@@ -3295,8 +3379,11 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
         reply = prediction.issued_reading(analysis, text) if issued else timing
         provider = "computed"
         if timing or (settings.LLM_PROVIDER != "offline" and (book_context or sources.palm or sources.numbers)):
+            timing_context = dkp_context.build(profile, today, facts, bounds=window, situation=situation)
             detail = _pillar_detail(profile, history, analysis, book_context, routing_seconds, sources, text,
-                                    " ".join(notes))
+                                    timing_context + "\n" + " ".join(notes))
+            if situation.conflict(detail):
+                detail = ""
         if connection and _COMPARISON_METHODS["palm"].search(detail):
             detail = ""
         if connection:
@@ -3307,6 +3394,8 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
             hint = "" if _is_other(profile) else pillar_timing.checkpoint(analysis, text)
             if hint and connection and (analysis["decision"].get("event") or {}).get("event_type") == "promotion":
                 hint = concurrence.promotion_step(sources.comparison, forecast_reply.language_index(text)) or hint
+            if situation.conflict(hint):
+                hint = ""
             reply, provider = (reply + "\n\n" + hint).strip(), "computed"
     if social and not analysis and "?" not in social and ("?" in reply or len(reply.split()) > 12):
         reply, provider = social, "computed"
@@ -3320,7 +3409,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
     checks = (providers.turn_trace.get() or {}).get("checks", [])
     rejected = any(code in checks for code in ("unsafe_detail", "incomplete_fallback"))
     receipt = {}
-    if analysis and (timing or issued or "incomplete_fallback" not in checks):
+    if analysis and not historical and (timing or issued or "incomplete_fallback" not in checks):
         supplied = {"books": bool(book_context), "palm": bool(sources.palm), "numbers": bool(sources.numbers)}
         rendered = {k: bool(supplied[k] and _COMPARISON_METHODS[k].search(reply)) for k in ("palm", "numbers")}
         refs = getattr(book_context, "refs", [])
@@ -3347,6 +3436,7 @@ def _answer_reading(db, conv, profile, facts, birth, text, varga, on_delta, rout
                    **({"vimshottari_lookup": {"lord": lord, "accident": False}} if referenced else {}),
                    **({"reading_domain": domain} if domain else {}),
                    **({"retrospective": retro["data"]} if retro else {}),
+                   **({"requested_window": [d.isoformat() for d in window]} if retro and window else {}),
                    **({"book_context_used": True} if book_context and (detail or provider not in ("computed", "offline")) else {}),
                    **({"interpretation": {"books_retrieved": bool(book_context),
                                           "personal_link_rendered": bool(connection),

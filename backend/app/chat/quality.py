@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 import re
 
-from . import retrospective
+from . import context, retrospective
 from .. import reply_language
 
 COMPARISONS = {
@@ -84,8 +84,27 @@ def final_issues(question, text, *, completion="unknown", required_labels=()):
     return findings
 
 
-def historical_checks(facts, profile, today):
-    """Choose distinct completed periods from the saved chart without consulting user history."""
+def claims_discovery(reply, reports):
+    """Reject claiming independent credit for a date the person supplied."""
+    years = set(re.findall(r"\b(?:19|20)\d\d\b", " ".join(reports)))
+    if not years:
+        return False
+    for clause in re.split(r"[.!?।\n]", reply):
+        if not years.intersection(re.findall(r"\b\d{4}\b", clause)):
+            continue
+        if re.search(r"\bi (?:correctly |independently )?(?:predicted|guessed|foresaw)|"
+                     r"\bmy prediction (?:was right|came true)|मैंने सही बताया|maine sahi bataya", clause, re.I):
+            return True
+        if not re.search(r"you (?:said|told|mentioned|reported|shared)|आपने|aapne", clause, re.I) and re.search(
+                r"(?:chart|kundali|kundli) (?:clearly )?(?:shows|reveals|confirms).{0,60}"
+                r"(?:you (?:got|married|moved|changed|started|joined|were)|your (?:wedding|marriage|move|promotion|job))|"
+                r"कुंडली से (?:साफ़ )?पता चलता|kund[al]+i se pata", clause, re.I):
+            return True
+    return False
+
+
+def historical_checks(facts, profile, today, *, reported=()):
+    """Rank from the chart alone. Disclosed dates can only exclude a check."""
     say = reply_language.choose
     labels = {
         "career": say("a change of work role", "काम की भूमिका में बदलाव", "kaam mein role badalna"),
@@ -98,13 +117,28 @@ def historical_checks(facts, profile, today):
              if str(start) <= r["start"] < r["end"] < str(today)]
     checks = []
     for domain, label in labels.items():
+        reports = [m.get("quote", "") for m in reported
+                   if m.get("kind") == "milestone" and m.get("domain") == domain]
+        if any(not retrospective.dated_in(quote, None) for quote in reports):
+            continue
         for row in retrospective.likely_periods(table, facts, domain, limit=len(table)):
             if any(c["start"] <= row["end"] and row["start"] <= c["end"] for c in checks):
                 continue
             if not all(retrospective.lord_links(facts, lord, domain)["links"]
                        for lord in (row["maha"], row["antar"])):
                 continue
-            checks.append({**row, "domain": domain, "label": label})
+            if any(m.domain == domain and int(row["start"][:4]) <= m.year <= int(row["end"][:4])
+                   for m in getattr(profile, "milestones", ())):
+                continue
+            bounds = (date.fromisoformat(row["start"]), date.fromisoformat(row["end"]))
+            age = context.age_on(profile, bounds[0])
+            if age < 16 or any(retrospective.dated_in(quote, bounds) for quote in reports):
+                continue
+            if domain == "career" and age < 18:
+                label = say("a change in practical training or early work experience",
+                            "व्यावहारिक प्रशिक्षण या काम के शुरुआती अनुभव में बदलाव",
+                            "practical training ya kaam ke shuruaati tajurbe mein badlav")
+            checks.append({**row, "domain": domain, "label": label, "age_start": age})
             break
     return checks
 

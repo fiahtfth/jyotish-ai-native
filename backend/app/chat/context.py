@@ -30,21 +30,37 @@ def age_on(profile, today: date) -> int | None:
 def life_stage(age: int | None) -> str:
     if age is None:
         return "unknown"
+    if age < 0:
+        return "before birth"
     if age < 12:
         return "child (primary school age)"
     if age < 15:
         return "early adolescent (middle school; stream/subject choice is approaching)"
     if age < 18:
-        return "school student (senior secondary: stream/subject and college-entrance decisions)"
+        return "school student age (stream choice, training or college entrance may be relevant)"
     if age < 23:
-        return "undergraduate / early higher-education years"
+        return "young adult (study, training or early work are possible)"
     if age < 30:
-        return "early career / postgraduate / marriage-consideration years"
-    if age < 45:
-        return "established career and family-building years"
+        return "young adult"
     if age < 60:
-        return "peak responsibility, children's education, career consolidation"
-    return "senior years (retirement, health, legacy, spiritual focus)"
+        return "adult"
+    return "older adult"
+
+
+def period_note(profile, bounds):
+    if not bounds:
+        return ""
+    first, last = bounds
+    start, end = age_on(profile, first), age_on(profile, last)
+    if start is None or end is None:
+        return ""
+    if end < 0:
+        return "The entire requested period predates birth. Do not describe events in it."
+    ages = str(end) if start == end else f"{max(0, start)}–{end}"
+    return (f"During {first} to {last}, age {ages} ({life_stage(max(0, start))}). "
+            "Use opportunities, occupations and education appropriate to that era and age. "
+            "Do not carry today's role, location or family situation into another period. "
+            "Do not infer an actual event, job, marriage or retirement from age.")
 
 
 def residence_label(profile) -> str:
@@ -74,10 +90,14 @@ def time_note(profile, facts: dict | None = None) -> str:
     return ""
 
 
-def build(profile, today: date, facts: dict | None = None, milestones=None, stated_facts=()) -> str:
+def build(profile, today: date, facts: dict | None = None, milestones=None, stated_facts=(),
+          *, bounds=None, situation=None, historical=False) -> str:
     age = age_on(profile, today)
     country = (getattr(profile, "place_country", "") or "").strip()
-    is_india = country.lower() in ("india", "in", "bharat")
+    residence = "" if situation and situation.location else residence_label(profile)
+    resident_country = (getattr(profile, "residence_country", "") or "").strip()
+    is_india = bool(residence) and resident_country.casefold() in ("india", "in", "bharat")
+    historical = historical or bool(bounds and bounds[1] < today)
     run = (facts or {}).get("current_vimshottari") or []
     # engine.running_vimshottari returns rows of {"lords": [MD, AD, PD...], start, end}
     lords = (run[-1].get("lords") if run and isinstance(run, list) else None) or []
@@ -92,10 +112,15 @@ def build(profile, today: date, facts: dict | None = None, milestones=None, stat
         + (f", {profile.place_state}" if getattr(profile, "place_state", "") else "")
         + (f", {country}" if country else "")
         + ". Treat the birthplace as the chart anchor; never ask where they live. "
-        + (f"The native currently lives in {residence_label(profile)}: use that for transits, panchang and "
-           "practical timing advice. " if residence_label(profile) else "")
-        + "Education system assumed: " + (_EDU_INDIA if is_india else _EDU_GENERIC),
+        + (f"The profile says the person lives in {residence}. " if residence and not historical else "")
+        + "Use the reported location of the decision for practical advice. Current residence is a fallback. "
+        "Never infer a school system, work eligibility, finances or culture from birthplace. "
+        "Education examples only if applicable: " + (_EDU_INDIA if is_india and not historical else _EDU_GENERIC),
     ]
+    if during := period_note(profile, bounds):
+        lines.append(during)
+    if situation and not historical and (current := situation.note()):
+        lines.append(current)
     note = time_note(profile, facts)
     if note:
         lines.append(note)
@@ -107,27 +132,22 @@ def build(profile, today: date, facts: dict | None = None, milestones=None, stat
              if rel == "self" else
              f"- Patra (person/circumstances): chart is for the user's {rel}, not the user.")
     lines.append(patra)
-    events = [m for m in (milestones or []) if getattr(m, "description", "")]
+    events = [m for m in (milestones or []) if getattr(m, "description", "")
+              and (not historical or (bounds and bounds[0].year <= m.year <= bounds[1].year))]
     if events:
         lines.append("  Life events the user reported: " + "; ".join(
             f"{m.description} ({m.year}{'-%02d' % m.month if m.month else ''})" for m in events[:6]))
     stated = [s.strip() for s in stated_facts if isinstance(s, str) and s.strip()]
-    if stated:
+    if stated and not historical:
         # Most recent first; a later statement corrects an earlier one.
         lines.append("  Facts the user has stated about their life (most recent first; accept as true): "
                      + "; ".join(f'"{s[:200]}"' for s in stated[:5]))
     lines.append(
-        "RULES: (1) Resolve ambiguous words from this context — e.g. 'graduation stream' for a school-age native "
-        "means the school stream/subject track, for a college-age native it means degree specialisation; "
-        "do not ask which. (2) Never ask for information this context already provides (age, birthplace, "
-        "relation). (3) If the question is implausible for the age or stage (e.g. retirement at 15), say so "
-        "gently and answer the nearest sensible question. (4) Frame advice for the stage and country; "
-        "do not ask for location details. "
-        "(5) For 'which/what suits me' questions give 2–3 ranked options with the chart reasons, "
-        "not a timing window. (6) When the user states a fact about their life (a degree, job, move, "
-        "marriage, with a year), accept it as true, acknowledge it in one short clause, and respond with what "
-        "the chart indicates for their NEXT step given their age and that history. Do not repeat it back "
-        "with a chart justification, and do not ask what they want next. (7) NEVER ask the user for a time "
-        "frame. If timing matters and none was given, use the running Vimshottari period and the coming "
-        "12 months by default and name that period.")
+        "Never present a user report as an independent chart discovery or count it as a correct prediction. "
+        "Use current facts over age assumptions. Respect constraints and whose chart this is. "
+        "For a student, resolve 'stream' from their stated schooling or age. Gently flag any practical "
+        "mismatch. Ask one focused question only if a missing fact changes the answer. For aptitude give 2–3 options "
+        "with chart reasons. NEVER ask the user for a time frame. When the user states a fact, acknowledge it. "
+        + ("This is historical. Interpret only what was possible then." if historical else
+           "Address their NEXT step. Default future timing to the coming 12 months."))
     return "\n".join(lines)

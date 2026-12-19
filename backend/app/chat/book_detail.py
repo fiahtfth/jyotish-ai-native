@@ -118,6 +118,19 @@ def milestone(a, references, lang, *, question=None):
                 f"आपकी कुंडली में {topic} के भाव {house} के स्वामी {hindi} भाव {placed} में हैं।",
                 f"Aapki kundli mein {topic} ke house {house} ka lord {lord} house {placed} mein hai.")
     guidance = _DETAILS[target]
+    stage = (a.get("career_context") or {}).get("stage")
+    if target == "job_offer" and stage == "applying":
+        guidance = ("An invitation to interview is progress. A written offer is a later step.",
+                    "इंटरव्यू का बुलावा भी प्रगति है। लिखित प्रस्ताव उसके बाद का पड़ाव है।",
+                    "Interview call bhi progress hai. Written offer uske baad ka step hai.")
+    if target == "job_offer" and stage == "interviewing":
+        guidance = ("At the end of the interview, ask when to expect a written decision.",
+                    "इंटरव्यू के आखिर में पूछ लीजिए कि लिखित जवाब कब तक मिल सकता है।",
+                    "Interview ke end mein pooch lijiye ki written decision kab tak mil sakta hai.")
+    if target == "job_joining" and stage == "offer_received":
+        guidance = ("Check whether that date depends on any remaining approvals.",
+                    "देख लीजिए कि उस तारीख़ के लिए कोई मंज़ूरी अभी बाकी तो नहीं है।",
+                    "Dekh lijiye ki us date ke liye koi approval abhi baaki toh nahi hai.")
     if target == "marriage" and decision.get("disposition") == "abstain":
         guidance = _MARRIAGE.get(placed, guidance)
     # The same reference and placement checks apply to both renderings.

@@ -1,5 +1,6 @@
 """Capture user-reported context on its source message and recall it by topic."""
 from .number_requests import redact
+from . import circumstances
 import json
 import re
 
@@ -7,7 +8,7 @@ from ..astro.constants import DOMAINS
 from ..llm import providers
 
 KEY = "consultation_memory"
-_DECLARATION = re.compile(r"\b(?:i|my|we|our|he|she|they|his|her|their)\b|मैं|मेरा|मेरी|हम|मेरे|वह|उन्होंने|\b(?:mera|meri|maine|mere)\b", re.I)
+_DECLARATION = re.compile(r"\b(?:i|my|we|our|he|she|they|his|her|their)\b|मैं|मेरा|मेरी|हम|मेरे|वह|उन्होंने|मुझे|\b(?:mera|meri|maine|mere|main|mujhe)\b", re.I)
 _QUESTION = re.compile(
     r"^(?:[\s\"'“]*(?:can|could|will|would|should|might|did|do|does|is|are|am|was|were|"
     r"have|has|had|what|when|where|why|how|if|suppose|imagine)\b|क्या|अगर)", re.I)
@@ -37,7 +38,7 @@ _GOAL = re.compile(
     r"i (?:want|hope|aspire) to (?:become|study|learn|teach|work|start|join|switch|pursue|move)\b|"
     r"mera (?:goal|lakshya|sapna) |मेरा (?:लक्ष्य|सपना) )", re.I)
 _CURRENT = re.compile(
-    r"^\s*(?:(?:actually|correction)[:,]?\s+)?(?:i\s+(?:currently\s+)?"
+    r"^\s*(?:(?:actually|correction)[:,]?\s+)?(?:i\s+(?:(?:currently|now)\s+)?"
     r"(?:work as|work in|live in|am based in|have experience in|have worked with|prefer "
     r"(?:remote|hybrid|on.site)|(?:am|am now) (?:a |an )?(?:student|unemployed|retired)\b)"
     r"|my (?:current role|current job|profession|work background) is)\s*\S*", re.I)
@@ -55,7 +56,9 @@ SLOTS = {
     "relationship", "family", "marriage", "childbirth", "relocation", "graduation",
     "job_change", "retirement", "property", "health_event", "other",
 }
-_CURRENT_SLOTS = {"role", "employer", "location", "work_mode", "relationship", "goal"}
+_CURRENT_SLOTS = {"role", "employer", "location", "work_mode", "relationship", "goal",
+                  "employment", "review", "search", "study", "move"}
+SLOTS.update(_CURRENT_SLOTS)
 _RELATIONS = {
     "mother": "mother|mom|mum|mummy|माँ|मां|माता", "father": "father|dad|papa|पिता|पापा",
     "spouse": "wife|husband|spouse|partner|पति|पत्नी",
@@ -92,9 +95,16 @@ def is_recall(text):
 
 
 def _clauses(text):
-    return [part.strip() for part in re.split(
-        r"[;\n]|(?<=[.!?।])\s+|,?\s+and\s+(?=(?:I|my|we|our)\s)",
-        text, flags=re.I) if part.strip()]
+    parts = []
+    for sentence in re.split(r"[;\n]|(?<=[.!?।])\s+", text):
+        # An "and I..." within the condition is hypothetical, too.
+        if re.match(r"^\s*(?:if\b|what if\b|suppose\b|imagine\b|agar\b|अगर)", sentence, re.I):
+            parts.append(sentence)
+        else:
+            parts.extend(re.split(
+                r",?\s+and\s+(?=(?:I|my|we|our)\s)|,\s+(?=(?:when|will i|can i|how|kab|kya|कब|क्या|मुझे)\s)",
+                sentence, flags=re.I))
+    return [part.strip() for part in parts if part.strip()]
 
 
 def _declaration(clause):
@@ -103,10 +113,21 @@ def _declaration(clause):
             and not _SENSITIVE.search(clause))
 
 
+def after_current_facts(text):
+    """Do not take the year of a known constraint as the requested prediction year."""
+    clauses = _clauses(text)
+    for index, clause in enumerate(clauses):
+        if not circumstances.fact(clause):
+            return " ".join(clauses[index:]) if index else text
+    return text
+
+
 def _rule_entry(clause):
     if _GOAL.match(clause):
         domain = next((d for d, pattern in _KEYWORDS.items() if re.search(pattern, clause, re.I)), "general")
         return {"kind": "personal", "domain": domain, "slot": "goal", "quote": clause}
+    if current := circumstances.entry(clause):
+        return current
     if _FAMILY.search(clause):
         kind = "family"
     elif _PAST.search(clause):
@@ -207,7 +228,7 @@ def saved(messages, fingerprint):
             continue
         for item in reversed(reading_meta(message).get(KEY, [])):
             kind = item["kind"]
-            if kind == "feedback" and item.get("fingerprint") != fingerprint:
+            if (kind == "feedback" or "fingerprint" in item) and item.get("fingerprint") != fingerprint:
                 continue
             quote = item.get("quote", "")
             identity = (kind, quote.casefold()) if quote else (kind, item["reading_id"])
