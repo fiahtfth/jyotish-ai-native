@@ -1,6 +1,8 @@
-"""Checks on the final prose and retrospective feedback labels."""
+"""Checks on the final prose and optional, explicitly retrospective chart checks."""
+from datetime import date, timedelta
 import re
 
+from . import retrospective
 from .. import reply_language
 
 COMPARISONS = {
@@ -8,6 +10,9 @@ COMPARISONS = {
     "relationship": re.compile(r"love\s*(?:marriage\s*)?(?:or|vs\.?|/|ya)\s*arrang|arranged? (?:marriage )?or love|लव या अरेंज", re.I),
 }
 EXCEPTIONAL = re.compile(r"\b(?:crores?|billionaire|millionaire|ias|prime minister|chief minister|president|richest)\b|करोड़|प्रधानमंत्री", re.I)
+CHECK = re.compile(r"\b(?:kundli verification|kundali verification|verify my (?:kundali|kundli|chart)|"
+                   r"(?:past|life|previous|three|3) (?:\w+ ){0,3}events?\b.{0,90}(?:confirm|verify|check|birth time)|"
+                   r"(?:verify|check|confirm).{0,70}(?:past|life|three|3) (?:\w+ ){0,3}events?)|कुंडली सत्यापन", re.I)
 LABELS = ("match", "partial", "miss", "unsure")
 REASONS = {"Wrong question", "Wrong person", "Chart error", "Incomplete", "Too generic",
            "Contradiction", "Wrong language"}
@@ -77,6 +82,43 @@ def final_issues(question, text, *, completion="unknown", required_labels=()):
         findings.append({"code": "missing_requested_content",
                          "message": "Address every requested item separately."})
     return findings
+
+
+def historical_checks(facts, profile, today):
+    """Choose distinct completed periods from the saved chart without consulting user history."""
+    say = reply_language.choose
+    labels = {
+        "career": say("a change of work role", "काम की भूमिका में बदलाव", "kaam mein role badalna"),
+        "relocation": say("a change of residence", "घर बदलना", "ghar badalna"),
+        "education": say("a change in studies or training", "पढ़ाई या प्रशिक्षण में बदलाव", "padhai ya training mein badlav"),
+    }
+    start = max(date(profile.year, profile.month, profile.day) + timedelta(days=365*16),
+                today - timedelta(days=5479))
+    table = [r for r in retrospective.antardasha_table(facts, today)
+             if str(start) <= r["start"] < r["end"] < str(today)]
+    checks = []
+    for domain, label in labels.items():
+        for row in retrospective.likely_periods(table, facts, domain, limit=len(table)):
+            if any(c["start"] <= row["end"] and row["start"] <= c["end"] for c in checks):
+                continue
+            if not all(retrospective.lord_links(facts, lord, domain)["links"]
+                       for lord in (row["maha"], row["antar"])):
+                continue
+            checks.append({**row, "domain": domain, "label": label})
+            break
+    return checks
+
+
+def check_reply(rows):
+    say = reply_language.choose
+    if not rows:
+        return say("I can’t isolate a completed period with enough support for a check.",
+                   "जाँच के लिए कोई स्पष्ट पिछली अवधि नहीं मिली।",
+                   "Check ke liye koi clear past period nahi mila.")
+    return say("These are possibilities from past planetary periods. A match cannot verify your birth time.",
+               "ये पिछली दशाओं के अनुमान हैं। मेल मिलने से जन्म समय प्रमाणित नहीं होता।",
+               "Ye purani dashao se andaze hain. Match se birth time prove nahi hota.") + "\n" + "\n".join(
+        f"{i}. {r['start']} – {r['end']} · {r['label']}" for i, r in enumerate(rows, 1))
 
 
 def comparison_fallback(question):
